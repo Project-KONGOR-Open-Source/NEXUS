@@ -73,17 +73,17 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
     /// <summary>
     ///     Creates an account and then performs the complete SRP authentication flow against it.
     /// </summary>
-    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password, string? userAgent = null)
+    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password, string? userAgent = null, string? systemInformation = null)
     {
         (Account account, string _) = await CreateAccountWithSRPCredentials(emailAddress, accountName, password);
 
-        return await PerformFullAuthentication(account, password, userAgent);
+        return await PerformFullAuthentication(account, password, userAgent, systemInformation);
     }
 
     /// <summary>
     ///     Performs the complete SRP authentication flow without creating an account first.
     /// </summary>
-    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password, string? userAgent = null)
+    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password, string? userAgent = null, string? systemInformation = null)
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 
@@ -114,7 +114,7 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
         {
             { "login", account.Name },
             { "A", clientEphemeral.Public },
-            { "SysInfo", "MAC123|system|info|data|testhash" }
+            { "SysInfo", systemInformation ?? "MAC123|system|info|data|testhash" }
         };
 
         FormUrlEncodedContent preAuthContent = new (preAuthFormData);

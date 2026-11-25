@@ -172,34 +172,22 @@ public partial class ClientRequesterController
 
         /*
             Stage One (pre_auth) System Information Format:
-              - Windows: "MAC|OS|Processor|Video|RAM" (five pipe-separated data points)
-              - Linux: "not running on windows" (plain string)
+              - All Platforms: "MAC|OS|Processor|Video|RAM" (five pipe-separated data points, with "NULL" for a data point the client cannot obtain)
         */
-        bool isNonWindowsClient = systemInformation.Equals("not running on windows", StringComparison.Ordinal);
+        string[] systemInformationDataPoints = [.. systemInformation.Split('|', StringSplitOptions.RemoveEmptyEntries)];
 
-        if (isNonWindowsClient)
+        if (systemInformationDataPoints.Length is not 5 /* the expected count of data points */)
         {
-            if (account.SystemInformationCollection.Contains(systemInformation).Equals(false))
-                account.SystemInformationCollection.Add(systemInformation);
+            Logger.LogError($@"Account ""{account.NameWithClanTag}"" Has Made A Request To Log In Using Unexpected System Information ""{systemInformation}""");
+
+            return BadRequest(PhpSerialization.Serialize(new SRPAuthenticationFailureResponse(SRPAuthenticationFailureReason.IncorrectSystemInformationFormat)));
         }
 
-        else
-        {
-            string[] systemInformationDataPoints = [.. systemInformation.Split('|', StringSplitOptions.RemoveEmptyEntries)];
+        if (account.MACAddressCollection.Contains(systemInformationDataPoints.First()).Equals(false))
+            account.MACAddressCollection.Add(systemInformationDataPoints.First());
 
-            if (systemInformationDataPoints.Length is not 5 /* the expected count of data points */)
-            {
-                Logger.LogError($@"Account ""{account.NameWithClanTag}"" Has Made A Request To Log In Using Unexpected System Information ""{systemInformation}""");
-
-                return BadRequest(PhpSerialization.Serialize(new SRPAuthenticationFailureResponse(SRPAuthenticationFailureReason.IncorrectSystemInformationFormat)));
-            }
-
-            if (account.MACAddressCollection.Contains(systemInformationDataPoints.First()).Equals(false))
-                account.MACAddressCollection.Add(systemInformationDataPoints.First());
-
-            if (account.SystemInformationCollection.Contains(string.Join('|', systemInformationDataPoints.Skip(1))).Equals(false))
-                account.SystemInformationCollection.Add(string.Join('|', systemInformationDataPoints.Skip(1)));
-        }
+        if (account.SystemInformationCollection.Contains(string.Join('|', systemInformationDataPoints.Skip(1))).Equals(false))
+            account.SystemInformationCollection.Add(string.Join('|', systemInformationDataPoints.Skip(1)));
 
         /*
             The HWID hash implementation appears to be bugged in the client.
