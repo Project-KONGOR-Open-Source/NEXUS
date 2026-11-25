@@ -546,6 +546,28 @@ public sealed class SRPAuthenticationTests(KONGORIntegrationWebApplicationFactor
     }
 
     [Test]
+    [Arguments("nullhardwareid@kongor.com", "NullHardwareID", "SecurePassword123!", "NULL")]
+    [Arguments("notobtainable@kongor.com", "NotObtainable", "SecurePassword123!", "not obtainable")]
+    public async Task Authenticate_With_SRP_Without_A_Hardware_ID_Records_The_Value_Sent(string emailAddress, string accountName, string password, string systemInformationHashes)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformationHashes: systemInformationHashes);
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account recorded = await merrickContext.Accounts.SingleAsync(accountRecord => accountRecord.ID == result.Account.ID);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsTrue();
+            await Assert.That(recorded.SystemInformationHashCollection).IsEquivalentTo([systemInformationHashes]);
+        }
+    }
+
+    [Test]
     [Arguments("plainstring@kongor.com", "PlainString", "SecurePassword123!", "not running on windows")]
     [Arguments("fourpoints@kongor.com", "FourDataPoints", "SecurePassword123!", "MAC|OS|Processor|Video")]
     [Arguments("emptypoint@kongor.com", "EmptyDataPoint", "SecurePassword123!", "MAC|OS||Video|RAM")]

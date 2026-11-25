@@ -196,7 +196,7 @@ public partial class ClientRequesterController
 
             Stage Two (srpAuth) System Information Hashes Format:
               - All Platforms (HWID obtained): "hash|hash|hash|hash|hash" (same HWID hash repeated 5 times, likely a bug)
-              - All Platforms (HWID not obtained): "not obtainable" (plain string)
+              - All Platforms (HWID not obtained): "NULL" (plain string; any other single value, such as "not obtainable", is understood in the same way)
         */
         string? systemInformationHash = systemInformationHashes.Split('|', StringSplitOptions.RemoveEmptyEntries).Distinct().SingleOrDefault();
 
