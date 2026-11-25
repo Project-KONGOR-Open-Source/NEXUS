@@ -499,6 +499,93 @@ public sealed class SRPAuthenticationTests(KONGORIntegrationWebApplicationFactor
     }
 
     [Test]
+    [Arguments("fivepoints@kongor.com", "FiveDataPoints", "SecurePassword123!", "0a-1b-2c-3d-4e-5f|Linux 6.8.0 (x86_64)|Processor|Card|16.00 GB")]
+    [Arguments("nullpoints@kongor.com", "NullDataPoints", "SecurePassword123!", "0a-1b-2c-3d-4e-5f|Linux 6.8.0 (x86_64)|NULL|NULL|16.00 GB")]
+    public async Task Authenticate_With_SRP_With_Five_System_Information_Data_Points_Records_Them(string emailAddress, string accountName, string password, string systemInformation)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformation: systemInformation);
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account recorded = await merrickContext.Accounts.SingleAsync(accountRecord => accountRecord.ID == result.Account.ID);
+
+        string[] dataPoints = systemInformation.Split('|');
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsTrue();
+            await Assert.That(recorded.MACAddressCollection).IsEquivalentTo([dataPoints.First()]);
+            await Assert.That(recorded.SystemInformationCollection).IsEquivalentTo([string.Join('|', dataPoints.Skip(1))]);
+        }
+    }
+
+    [Test]
+    [Arguments("nullmacaddress@kongor.com", "NullMACAddress", "SecurePassword123!", "NULL|Linux 6.8.0 (x86_64)|NULL|NULL|16.00 GB")]
+    public async Task Authenticate_With_SRP_With_A_NULL_MAC_Address_Records_Only_The_Other_System_Information_Data_Points(string emailAddress, string accountName, string password, string systemInformation)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformation: systemInformation);
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account recorded = await merrickContext.Accounts.SingleAsync(accountRecord => accountRecord.ID == result.Account.ID);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsTrue();
+            await Assert.That(recorded.MACAddressCollection).IsEmpty();
+            await Assert.That(recorded.SystemInformationCollection).IsEquivalentTo([string.Join('|', systemInformation.Split('|').Skip(1))]);
+        }
+    }
+
+    [Test]
+    [Arguments("nullhardwareid@kongor.com", "NullHardwareID", "SecurePassword123!", "NULL")]
+    [Arguments("notobtainable@kongor.com", "NotObtainable", "SecurePassword123!", "not obtainable")]
+    public async Task Authenticate_With_SRP_Without_A_Hardware_ID_Records_The_Value_Sent(string emailAddress, string accountName, string password, string systemInformationHashes)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformationHashes: systemInformationHashes);
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account recorded = await merrickContext.Accounts.SingleAsync(accountRecord => accountRecord.ID == result.Account.ID);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsTrue();
+            await Assert.That(recorded.SystemInformationHashCollection).IsEquivalentTo([systemInformationHashes]);
+        }
+    }
+
+    [Test]
+    [Arguments("plainstring@kongor.com", "PlainString", "SecurePassword123!", "not running on windows")]
+    [Arguments("fourpoints@kongor.com", "FourDataPoints", "SecurePassword123!", "MAC|OS|Processor|Video")]
+    [Arguments("emptypoint@kongor.com", "EmptyDataPoint", "SecurePassword123!", "MAC|OS||Video|RAM")]
+    [Arguments("sixpoints@kongor.com", "SixDataPoints", "SecurePassword123!", "MAC|OS|Processor|Video|RAM|Extra")]
+    public async Task Authenticate_With_SRP_Without_Exactly_Five_System_Information_Data_Points_Returns_Incorrect_System_Information_Format(string emailAddress, string accountName, string password, string systemInformation)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformation: systemInformation);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsFalse();
+            await Assert.That(result.ErrorMessage).IsEqualTo("Incorrect System Information Format");
+        }
+    }
+
+    [Test]
     [Arguments("staffoldversion@kongor.com", "StaffOldVersion", "SecurePassword123!")]
     public async Task Authenticate_With_SRP_As_Staff_With_Another_Version_Is_Refused(string emailAddress, string accountName, string password)
     {
