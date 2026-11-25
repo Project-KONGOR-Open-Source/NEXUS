@@ -183,7 +183,8 @@ public partial class ClientRequesterController
             return BadRequest(PhpSerialization.Serialize(new SRPAuthenticationFailureResponse(SRPAuthenticationFailureReason.IncorrectSystemInformationFormat)));
         }
 
-        if (account.MACAddressCollection.Contains(systemInformationDataPoints.First()).Equals(false))
+        // A Client That Cannot Obtain Its MAC Address Sends "NULL", Which Is Not An Address, So It Is Not Recorded As One
+        if (systemInformationDataPoints.First() is not "NULL" && account.MACAddressCollection.Contains(systemInformationDataPoints.First()).Equals(false))
             account.MACAddressCollection.Add(systemInformationDataPoints.First());
 
         if (account.SystemInformationCollection.Contains(string.Join('|', systemInformationDataPoints.Skip(1))).Equals(false))

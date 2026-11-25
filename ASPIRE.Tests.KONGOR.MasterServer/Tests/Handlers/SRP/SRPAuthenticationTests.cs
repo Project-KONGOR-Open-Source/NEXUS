@@ -500,7 +500,7 @@ public sealed class SRPAuthenticationTests(KONGORIntegrationWebApplicationFactor
 
     [Test]
     [Arguments("fivepoints@kongor.com", "FiveDataPoints", "SecurePassword123!", "0a-1b-2c-3d-4e-5f|Linux 6.8.0 (x86_64)|Processor|Card|16.00 GB")]
-    [Arguments("nullpoints@kongor.com", "NullDataPoints", "SecurePassword123!", "NULL|Linux 6.8.0 (x86_64)|NULL|NULL|16.00 GB")]
+    [Arguments("nullpoints@kongor.com", "NullDataPoints", "SecurePassword123!", "0a-1b-2c-3d-4e-5f|Linux 6.8.0 (x86_64)|NULL|NULL|16.00 GB")]
     public async Task Authenticate_With_SRP_With_Five_System_Information_Data_Points_Records_Them(string emailAddress, string accountName, string password, string systemInformation)
     {
         SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
@@ -520,6 +520,28 @@ public sealed class SRPAuthenticationTests(KONGORIntegrationWebApplicationFactor
             await Assert.That(result.Success).IsTrue();
             await Assert.That(recorded.MACAddressCollection).IsEquivalentTo([dataPoints.First()]);
             await Assert.That(recorded.SystemInformationCollection).IsEquivalentTo([string.Join('|', dataPoints.Skip(1))]);
+        }
+    }
+
+    [Test]
+    [Arguments("nullmacaddress@kongor.com", "NullMACAddress", "SecurePassword123!", "NULL|Linux 6.8.0 (x86_64)|NULL|NULL|16.00 GB")]
+    public async Task Authenticate_With_SRP_With_A_NULL_MAC_Address_Records_Only_The_Other_System_Information_Data_Points(string emailAddress, string accountName, string password, string systemInformation)
+    {
+        SRPAuthenticationService srpAuthenticationService = new (webApplicationFactory);
+
+        SRPAuthenticationData result = await srpAuthenticationService.AuthenticateWithSRP(emailAddress, accountName, password, systemInformation: systemInformation);
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account recorded = await merrickContext.Accounts.SingleAsync(accountRecord => accountRecord.ID == result.Account.ID);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(result.Success).IsTrue();
+            await Assert.That(recorded.MACAddressCollection).IsEmpty();
+            await Assert.That(recorded.SystemInformationCollection).IsEquivalentTo([string.Join('|', systemInformation.Split('|').Skip(1))]);
         }
     }
 
