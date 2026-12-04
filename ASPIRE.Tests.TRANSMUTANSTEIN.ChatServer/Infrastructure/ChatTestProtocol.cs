@@ -379,6 +379,48 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildServerStatus(int serverID, ChatProtocol.ServerStatus status, string name)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_STATUS);
+        buffer.WriteInt32(serverID);
+        buffer.WriteString("127.0.0.1");  // Address
+        buffer.WriteInt16(11235);         // Port
+        buffer.WriteString("EU");         // Location
+        buffer.WriteString(name);         // Name
+        buffer.WriteInt32(1);             // Slave ID
+        buffer.WriteInt32(0);             // Match ID
+        buffer.WriteInt8((byte) status);  // Status
+        buffer.WriteInt8(0);              // Arranged Match Type
+        buffer.WriteInt16(0);             // Flags
+        buffer.WriteString(string.Empty); // Map Name
+        buffer.WriteString(string.Empty); // Game Name
+        buffer.WriteString(string.Empty); // Game Mode
+        buffer.WriteInt8(0);              // Team Size
+        buffer.WriteInt16(0);             // Minimum Rating
+        buffer.WriteInt16(0);             // Maximum Rating
+        buffer.WriteInt32(0);             // Current Game Time
+        buffer.WriteInt32(0);             // Current Game Phase
+
+        // The Legion And Hellbourne Team Information, Then The Information Of Ten Players
+        for (int index = 0; index < 12; index++)
+            buffer.WriteString(string.Empty);
+
+        buffer.WriteInt32(0);             // Server Load
+        buffer.WriteInt32(0);             // Long Server Frame Count
+        buffer.WriteInt64(0);             // Free Physical Memory
+        buffer.WriteInt64(0);             // Total Physical Memory
+        buffer.WriteInt64(0);             // Drive Free Space
+        buffer.WriteInt64(0);             // Drive Total Space
+        buffer.WriteString(string.Empty); // Server Version
+        buffer.WriteInt32(0);             // Client Count
+        buffer.WriteFloat32(0);           // Load Average
+        buffer.WriteString(string.Empty); // Host Name
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildWhisper(string targetName, string message)
     {
         ChatBuffer buffer = new ();

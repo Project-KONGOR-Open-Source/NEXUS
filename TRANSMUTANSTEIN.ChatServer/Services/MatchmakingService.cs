@@ -355,6 +355,25 @@ public class MatchmakingService : BackgroundService, IDisposable
     }
 
     /// <summary>
+    ///     Cleans up, as <see cref="CleanUpMatchesForServer"/> does, every active match which the given server has announced, returning those matches.
+    ///     Invoked when the server reports that it has reset, because its abandonment of such a match can be lost, as when its process was killed mid-match and then respawned, and the match would otherwise keep the server out of matchmaking.
+    ///     A match which the server has not announced yet is kept, because the server still reports IDLE until it has set that match up.
+    /// </summary>
+    public static List<MatchmakingMatch> CleanUpAnnouncedMatchesForServer(int serverID)
+    {
+        List<MatchmakingMatch> announcedMatches = [.. ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && match.State is MatchmakingMatchState.ServerAllocated)];
+
+        foreach (MatchmakingMatch match in announcedMatches)
+        {
+            ActiveMatches.TryRemove(match.GUID, out _);
+
+            ReturnMatchGroupsToAvailableState(match);
+        }
+
+        return announcedMatches;
+    }
+
+    /// <summary>
     ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state.
     ///     Solo-queued groups are disbanded silently (the client implicitly drops a solo group once it connects to the match).
     ///     A pre-made party is kept alive so it can re-queue together.

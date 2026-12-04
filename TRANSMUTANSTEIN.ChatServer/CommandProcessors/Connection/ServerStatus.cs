@@ -47,6 +47,13 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
             return;
         }
 
+        // A Match Server Reports IDLE Or SLEEPING Only Once It Has Reset, So A Match It Announced Is Over Even When Its Abandonment Never Arrived, As When Its Process Was Killed Mid-Match And Then Respawned
+        if (requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_IDLE or ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING)
+        {
+            foreach (MatchmakingMatch releasedMatch in MatchmakingService.CleanUpAnnouncedMatchesForServer(session.Metadata.ServerID))
+                Log.Warning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Reported ""{Status}"" Without Abandoning It", releasedMatch.GUID, session.Metadata.ServerID, requestData.Status);
+        }
+
         // Broadcast The Status Update To The Terminal
         Terminal.Broadcast(@$"Match Server {requestData.ServerID} Heartbeat With Status ""{requestData.Status}"" In Region ""{GameRegions.NormaliseServerLocation(requestData.Location)}""", Terminal.ServersPerRegion());
 
