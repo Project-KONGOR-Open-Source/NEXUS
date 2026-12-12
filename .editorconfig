@@ -15,7 +15,7 @@ indent_size = 4
 tab_width = 4
 
 # New Line Preferences
-end_of_line = crlf
+end_of_line = lf
 insert_final_newline = true
 
 # Text
