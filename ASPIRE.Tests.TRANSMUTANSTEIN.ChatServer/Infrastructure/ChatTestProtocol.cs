@@ -177,9 +177,9 @@ internal static class ChatTestProtocol
         => await ReadUntilCommand(stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, timeout) is { } frame ? ParseAutoMatchConnect(frame) : null;
 
     /// <summary>
-    ///     Reads frames until a matchmaking failure reply arrives, returning its reason and seconds, or <see langword="null"/> if the connection closed or the timeout elapsed first.
+    ///     Reads frames until a matchmaking failure reply arrives, returning its reason and the number of bytes which follow it, or <see langword="null"/> if the connection closed or the timeout elapsed first.
     /// </summary>
-    public static async Task<(ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)?> ReadMatchmakingFailure(NetworkStream stream, TimeSpan timeout)
+    public static async Task<(ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)?> ReadMatchmakingFailure(NetworkStream stream, TimeSpan timeout)
         => await ReadUntilCommand(stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN, timeout) is { } frame ? ParseMatchmakingFailure(frame) : null;
 
     /// <summary>
@@ -196,14 +196,13 @@ internal static class ChatTestProtocol
         => (frame.ReadInt8(), frame.ReadInt32(), frame.ReadString(), frame.ReadInt16(), frame.ReadInt32());
 
     /// <summary>
-    ///     Reads the reason of a matchmaking failure reply which is positioned immediately after its command bytes, and the seconds which follow it.
-    ///     The seconds are read only for <see cref="ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED"/>, as the game client reads them, and are zero otherwise.
+    ///     Reads the reason of a matchmaking failure reply which is positioned immediately after its command bytes, and counts the bytes which follow it, which the game client reads only for some reasons.
     /// </summary>
-    public static (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds) ParseMatchmakingFailure(ChatBuffer frame)
+    public static (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason) ParseMatchmakingFailure(ChatBuffer frame)
     {
         ChatProtocol.TMMFailedToJoinReason reason = (ChatProtocol.TMMFailedToJoinReason) frame.ReadInt8();
 
-        return (reason, reason is ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED ? unchecked((uint) frame.ReadInt32()) : 0);
+        return (reason, frame.Size - frame.Offset);
     }
 
     /// <summary>

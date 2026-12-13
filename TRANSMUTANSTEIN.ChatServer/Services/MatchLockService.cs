@@ -169,7 +169,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     ///     A refused player is told why, and the account which holds the slot is sent back to the locked match and reminded to return until it does, unless the game client reports being in a game, in which case it is refused and left undisturbed.
     ///     A relayed refusal, of the server list or of a client connection which the locked account makes on another match server or another account of its user makes on any, proves that the game client is trying to play elsewhere, so it is always sent back, whatever the game client reports.
     ///     While the slot account is still connected to the match from another machine, it is told to close the game there instead, and is sent back only once that connection has left.
-    ///     A refused queue or group join which does not send the player back at once is answered with the game client's "Temporary Ban" popup before the notice, and the player leaves its group, because the game client's matchmaking screen covers the chat in which the notice appears.
+    ///     A refused queue or group join which does not send the player back at once is answered with the game client's "Match Lock" popup before the notice, and the player leaves its group, because the game client's matchmaking screen covers the chat in which the notice appears.
     ///     While a return to the same match is pending, an attempt neither starts another return nor queries the match server again within <see cref="ReturnResendInterval"/> of the last verification, and the player is told why again only once <see cref="NoticeRepeatInterval"/> has passed since the last notice.
     /// </summary>
     /// <param name="session">The chat session of the player whose attempt to play another game is decided.</param>
@@ -217,11 +217,11 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         bool isSlotAccount = matchLock.AccountID == session.Account.ID;
 
-        // Only A Slot Account Which This Attempt Sends Back At Once Releases Its Matchmaking Screen By Itself, So Every Other Refused Queue Or Group Join Gets The "Temporary Ban" Popup Before Its Notice, Even When The Notice Repeat Interval Holds The Notice Back
+        // Only A Slot Account Which This Attempt Sends Back At Once Releases Its Matchmaking Screen By Itself, So Every Other Refused Queue Or Group Join Gets The "Match Lock" Popup Before Its Notice, Even When The Notice Repeat Interval Holds The Notice Back
         if (continuedReturn is not null)
         {
             if (matchmaking)
-                RefuseMatchmaking(session, matchLock);
+                RefuseMatchmaking(session);
 
             ContinueReturn(session, matchLock, isSlotAccount, continuedReturn, verdict, verificationIsDue);
 
@@ -243,7 +243,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             if (IsContinuable(concurrentReturn, matchLock))
             {
                 if (matchmaking)
-                    RefuseMatchmaking(session, matchLock);
+                    RefuseMatchmaking(session);
 
                 ContinueReturn(session, matchLock, isSlotAccount, concurrentReturn, verdict, verified: true);
 
@@ -257,7 +257,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
                     session.Account.NameWithClanTag, matchLock.MatchID);
 
                 if (matchmaking)
-                    RefuseMatchmaking(session, matchLock);
+                    RefuseMatchmaking(session);
 
                 Notify(session, matchLock, isSlotAccount, verdict);
 
@@ -266,7 +266,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         }
 
         if (matchmaking && (isSlotAccount is false || slotConnected))
-            RefuseMatchmaking(session, matchLock);
+            RefuseMatchmaking(session);
 
         Notify(session, matchLock, isSlotAccount, verdict);
 
@@ -527,17 +527,6 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     internal static bool KeepsLock(MatchLockVerdict verdict) => verdict is MatchLockVerdict.SendBack or MatchLockVerdict.WaitForSlot;
 
     /// <summary>
-    ///     The whole seconds left until the match lock's safety limit, which the game client's "Temporary Ban" popup counts down, and zero once the limit has passed.
-    ///     The seconds are rounded up, so that a lock with a fraction of a second left still shows one.
-    /// </summary>
-    internal static uint BanSecondsRemaining(MatchLock matchLock, DateTimeOffset now)
-    {
-        TimeSpan timeRemaining = matchLock.TimestampExpires - now;
-
-        return timeRemaining > TimeSpan.Zero ? (uint) Math.Ceiling(timeRemaining.TotalSeconds) : 0;
-    }
-
-    /// <summary>
     ///     Queries the match server for the time remaining on the player's slot, and reads the reply with the game phase which the match server last reported.
     ///     An unanswered query is logged as lifting the lock only when <paramref name="unconfirmedSlotLifts"/> holds, because a waiting return, and an invite to the player, keep the lock through it.
     /// </summary>
@@ -672,17 +661,17 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     }
 
     /// <summary>
-    ///     Answers a refused queue or group join with the game client's "Temporary Ban" popup, counting down to the match lock's safety limit, and removes the player from its group, before the player is told why.
-    ///     The game client's matchmaking screen covers the chat in which the notice appears, and the "Temporary Ban" popup is the only refusal of the game client whose text fits a match lock.
+    ///     Answers a refused queue or group join with the game client's "Match Lock" popup, and removes the player from its group, before the player is told why.
+    ///     The game client's matchmaking screen covers the chat in which the notice appears.
     ///     The game client leaves its group on that reply without telling the chat server, so the player is removed without a group update, which would make the game client leave its group again.
     ///     A slot account which is sent back at once needs none of this, because the game client leaves a solo group by itself when it acts on a send to a match, with the reason "foundmatch" ("CChatManager::MatchmakingConnect"), which <see cref="HandleReturnAcknowledgement"/> mirrors.
     /// </summary>
-    private static void RefuseMatchmaking(ClientChatSession session, MatchLock matchLock)
+    private static void RefuseMatchmaking(ClientChatSession session)
     {
         // The Player Is Removed Before The Popup Is Sent, Because Another Refused Member's Removal Updates Every Member Still In The Group, And Such An Update After The Popup Would Put The Game Client Back Into The Group
         MatchmakingService.GetMatchmakingGroup(session.Account.ID)?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
-        session.SendMatchmakingBan(BanSecondsRemaining(matchLock, DateTimeOffset.UtcNow));
+        session.SendMatchLockRefusal();
     }
 
     /// <summary>

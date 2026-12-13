@@ -354,16 +354,15 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
-    ///     Tells the game client that it cannot join matchmaking because it is temporarily banned, which the game client shows as its "Temporary Ban" popup, counting down the given seconds.
-    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), and its countdown is for display only, clearing on the next group update.
+    ///     Tells the game client that it cannot join matchmaking because its user is locked to a match in progress, which the game client shows as its "Match Lock" popup.
+    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), and reads nothing after this reason, because the lock ends with its match rather than at a time which the popup could count down to.
     /// </summary>
-    public ClientChatSession SendMatchmakingBan(uint secondsRemaining)
+    public ClientChatSession SendMatchLockRefusal()
     {
         ChatBuffer failure = new ();
 
         failure.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
-        failure.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED)); // Failure Reason
-        failure.WriteInt32(unchecked((int) secondsRemaining));                                 // Seconds Remaining, Which The Game Client Reads As Unsigned
+        failure.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK)); // Failure Reason
 
         Send(failure);
 

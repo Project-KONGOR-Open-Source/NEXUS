@@ -418,7 +418,8 @@ public static class ChatProtocol
         TMMFTJR_BANNED,             // The Account Is Banned From Matchmaking
         TMMFTJR_LOBBY_FULL,
         TMMFTJR_WRONG_PASSWORD,
-        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE
+        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE,
+        TMMFTJR_MATCH_LOCK          // The User Is Locked To A Match In Progress
     };
 
     public enum ScheduledMatchUpdateType
