@@ -265,6 +265,65 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task A_Report_Whose_Leave_The_Statistics_Store_While_It_Is_Being_Recorded_Is_Acknowledged_And_Counts_Nothing()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
+            await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
+
+            await using IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync();
+
+            IQueryable<AccountStatistics> publicStatistics = databaseContext.AccountStatistics
+                .Where(statistics => statistics.AccountID == accountID && statistics.Type == AccountStatisticsType.Public);
+
+            // A Change To The Player's Statistics Holds Them Until The Transaction Ends, So That The Report Waits After It Has Found No Leave Stored, And Before It Stores Its Own
+            await publicStatistics.ExecuteUpdateAsync(setters => setters.SetProperty(statistics => statistics.MatchesConceded, statistics => statistics.MatchesConceded + 1));
+
+            Task<(int AccountID, int MatchID)?> report = ReportLeaver(matchServer, accountID, matchID);
+
+            bool reportWaited = await ChatTestProtocol.WaitUntil(async () => await IsBlockingAnotherSession(databaseContext), FrameTimeout);
+
+            await publicStatistics.ExecuteUpdateAsync(setters => setters.SetProperty(statistics => statistics.MatchesConceded, statistics => statistics.MatchesConceded - 1));
+
+            // The Statistics Of The Match Store The Same Leave In The Meantime
+            databaseContext.MatchLeaves.Add(new MatchLeave { AccountID = accountID, MatchID = matchID, StatisticsType = AccountStatisticsType.Public });
+
+            await databaseContext.SaveChangesAsync();
+
+            await transaction.CommitAsync();
+
+            (int AccountID, int MatchID)? acknowledgement = await report;
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            // The Unique Index Refuses The Report's Leave, So Its Counts Are Undone With It, And The Leave Is Counted Only Where The Statistics Count It
+            using (Assert.Multiple())
+            {
+                await Assert.That(reportWaited).IsTrue();
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(0);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task A_Match_Which_Never_Sends_Statistics_Keeps_The_Leave_Counted_Among_The_Matches_Of_Its_Kind_Without_A_Result()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -637,6 +696,12 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
 
         return await databaseContext.AccountStatistics.AsNoTracking().SingleAsync(statistics => statistics.AccountID == accountID && statistics.Type == statisticsType);
     }
+
+    /// <summary>
+    ///     Whether a request of another database session waits for a lock which the database session of the database context holds.
+    /// </summary>
+    private static async Task<bool> IsBlockingAnotherSession(MerrickContext databaseContext)
+        => await databaseContext.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID").SingleAsync() > 0;
 
     private static async Task RemoveMatchAndMatchServer(ChatServerHost host, IEnumerable<int> matchIDs, int serverID, TcpClient matchServer)
     {

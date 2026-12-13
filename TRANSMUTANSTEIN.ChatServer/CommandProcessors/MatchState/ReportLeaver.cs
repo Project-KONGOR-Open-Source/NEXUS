@@ -3,7 +3,8 @@ namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;
 /// <summary>
 ///     Handles the match server's report of a player whom it removed from its match with a leave.
 ///     The leave is recorded once per account and match, against the kind of match, and only for a match which the reporting match server hosted.
-///     Every well-formed report is acknowledged, whether it is recorded, was recorded before, or is refused, because the match server keeps each report, and sends it again after every reconnection, until it is acknowledged.
+///     Every well-formed report is acknowledged once it is recorded, found recorded before, or refused, because the match server keeps each report, and sends it again after every reconnection, until it is acknowledged.
+///     A report whose handling fails, as when the database cannot be reached, is not acknowledged, so that the match server sends it again.
 /// </summary>
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_REPORT_LEAVER)]
 public class ReportLeaver(IDatabase distributedCacheStore, MerrickContext merrick) : IAsynchronousCommandProcessor<MatchServerChatSession>
@@ -45,11 +46,23 @@ public class ReportLeaver(IDatabase distributedCacheStore, MerrickContext merric
 
         ReportedLeaveOutcome outcome = await MatchCompletionRewardsHandler.ApplyReportedLeave(merrick, accountID, matchID, match.Value.StatisticsType);
 
+        if (outcome is ReportedLeaveOutcome.Recorded)
+        {
+            try
+            {
+                await merrick.SaveChangesAsync();
+            }
+
+            catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+            {
+                // The Leave Is The Only Row Which This Save Adds, So A Duplicate Key Means That The Statistics Of The Match Stored The Same Leave After It Was Checked, And The Whole Save, Counts Included, Is Undone
+                outcome = ReportedLeaveOutcome.AlreadyRecorded;
+            }
+        }
+
         switch (outcome)
         {
             case ReportedLeaveOutcome.Recorded:
-                await merrick.SaveChangesAsync();
-
                 Log.Information(@"Recorded The Leave Of Account ID ""{AccountID}"" In Match ID ""{MatchID}"" On Server ID ""{MatchServerID}"" As ""{StatisticsType}""",
                     accountID, matchID, serverID, match.Value.StatisticsType);
 
