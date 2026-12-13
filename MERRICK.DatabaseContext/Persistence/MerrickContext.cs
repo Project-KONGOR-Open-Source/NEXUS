@@ -15,6 +15,8 @@ public sealed class MerrickContext : DbContext
     public const string StatisticsSchema = "stat";
     public const string MiscellaneousSchema = "misc";
 
+    public const string MatchIDSequence = "MatchIDs";
+
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<AccountStatistics> AccountStatistics => Set<AccountStatistics>();
     public DbSet<Clan> Clans => Set<Clan>();
@@ -36,6 +38,7 @@ public sealed class MerrickContext : DbContext
         base.OnModelCreating(builder);
 
         ConfigureSchemas(builder);
+        ConfigureSequences(builder);
 
         ConfigureRoles(builder.Entity<Role>());
         ConfigureUsers(builder.Entity<User>());
@@ -68,6 +71,12 @@ public sealed class MerrickContext : DbContext
         builder.Entity<Role>().ToTable("Roles", AuthenticationSchema);
         builder.Entity<Token>().ToTable("Tokens", AuthenticationSchema);
         builder.Entity<User>().ToTable("Users", CoreSchema);
+    }
+
+    private static void ConfigureSequences(ModelBuilder builder)
+    {
+        // The Match Server And The Game Client Hold A Match ID In A 32-Bit Integer
+        builder.HasSequence<int>(MatchIDSequence, StatisticsSchema).StartsAt(1);
     }
 
     private static void ConfigureRoles(EntityTypeBuilder<Role> builder)

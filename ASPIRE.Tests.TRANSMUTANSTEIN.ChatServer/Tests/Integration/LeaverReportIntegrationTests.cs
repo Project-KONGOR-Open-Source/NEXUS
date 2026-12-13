@@ -606,9 +606,6 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
         {
             TimeSpan? firstLifetimeDuringItsMatch = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
 
-            // The Master Server Derives A Match ID From The Second In Which The Match Starts, So The Next Match Starts In A Later Second, As A Real One Always Does
-            await Task.Delay(TimeSpan.FromSeconds(1));
-
             // A Match Which Never Sends Statistics Keeps Its Match Information Until The Match Server Starts Its Next Match, After Which It Is Still Kept For A While, For A Report Sent Again After A Reconnection
             int secondMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
 
@@ -640,6 +637,71 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
         finally
         {
             await RemoveMatchAndMatchServer(host, [firstMatchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task Matches_Started_In_The_Same_Second_On_Two_Match_Servers_Keep_Their_Own_Information_Statistics_And_Leaves()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int firstAccountID, string firstAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+        (int secondAccountID, string secondAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int firstServerID, string firstSession, TcpClient firstMatchServer) = await SeedConnectedMatchServer(host);
+        (int secondServerID, string secondSession, TcpClient secondMatchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        // Both Matches Start Early In The Next Second, So That They Start In The Same Second
+        await Task.Delay(TimeSpan.FromMilliseconds(1000 - DateTimeOffset.UtcNow.Millisecond));
+
+        int firstMatchID = await StartMatch(masterServer, firstSession, MatchType.AM_PUBLIC, "caldavar");
+        int secondMatchID = await StartMatch(masterServer, secondSession, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            MatchInformation? firstMatchInformation = await distributedCache.GetMatchInformation(firstMatchID);
+            MatchInformation? secondMatchInformation = await distributedCache.GetMatchInformation(secondMatchID);
+
+            (int AccountID, int MatchID)? firstAcknowledgement = await ReportLeaver(firstMatchServer, firstAccountID, firstMatchID);
+            (int AccountID, int MatchID)? secondAcknowledgement = await ReportLeaver(secondMatchServer, secondAccountID, secondMatchID);
+
+            HttpResponseMessage firstSubmission = await SubmitStatistics(masterServer, firstSession, firstServerID, firstMatchID, "caldavar", firstAccountName, leaver: true);
+            HttpResponseMessage secondSubmission = await SubmitStatistics(masterServer, secondSession, secondServerID, secondMatchID, "caldavar", secondAccountName, leaver: true);
+
+            List<MatchLeave> firstLeaves = await ReadLeaves(host, firstAccountID);
+            List<MatchLeave> secondLeaves = await ReadLeaves(host, secondAccountID);
+            MatchStatistics? firstMatchStatistics = await ReadMatchStatistics(host, firstMatchID);
+            MatchStatistics? secondMatchStatistics = await ReadMatchStatistics(host, secondMatchID);
+            List<MatchParticipantStatistics> firstMatchParticipantStatistics = await ReadParticipantStatisticsOfMatch(host, firstMatchID);
+            List<MatchParticipantStatistics> secondMatchParticipantStatistics = await ReadParticipantStatisticsOfMatch(host, secondMatchID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(firstMatchID).IsNotEqualTo(secondMatchID);
+                await Assert.That(firstMatchID > 0 && secondMatchID > 0).IsTrue();
+                await Assert.That(firstMatchInformation?.ServerID).IsEqualTo(firstServerID);
+                await Assert.That(secondMatchInformation?.ServerID).IsEqualTo(secondServerID);
+                await Assert.That(firstAcknowledgement).IsEqualTo((firstAccountID, firstMatchID));
+                await Assert.That(secondAcknowledgement).IsEqualTo((secondAccountID, secondMatchID));
+                await Assert.That(firstLeaves.Select(leave => leave.MatchID)).IsEquivalentTo([firstMatchID]);
+                await Assert.That(secondLeaves.Select(leave => leave.MatchID)).IsEquivalentTo([secondMatchID]);
+                await Assert.That(firstSubmission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(secondSubmission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(firstMatchStatistics?.ServerID).IsEqualTo(firstServerID);
+                await Assert.That(secondMatchStatistics?.ServerID).IsEqualTo(secondServerID);
+                await Assert.That(firstMatchParticipantStatistics.Select(participant => participant.AccountID)).IsEquivalentTo([firstAccountID]);
+                await Assert.That(secondMatchParticipantStatistics.Select(participant => participant.AccountID)).IsEquivalentTo([secondAccountID]);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [firstMatchID, secondMatchID], firstServerID, firstMatchServer);
+            await RemoveMatchAndMatchServer(host, [], secondServerID, secondMatchServer);
         }
     }
 
@@ -842,6 +904,24 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
         return await databaseContext.MatchParticipantStatistics.AsNoTracking().Where(participant => participant.AccountID == accountID).ToListAsync();
+    }
+
+    private static async Task<List<MatchParticipantStatistics>> ReadParticipantStatisticsOfMatch(ChatServerHost host, int matchID)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        return await databaseContext.MatchParticipantStatistics.AsNoTracking().Where(participant => participant.MatchID == matchID).ToListAsync();
+    }
+
+    private static async Task<MatchStatistics?> ReadMatchStatistics(ChatServerHost host, int matchID)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        return await databaseContext.MatchStatistics.AsNoTracking().SingleOrDefaultAsync(statistics => statistics.MatchID == matchID);
     }
 
     private static async Task<AccountStatistics> ReadAccountStatistics(ChatServerHost host, int accountID, AccountStatisticsType statisticsType)

@@ -17,7 +17,7 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213105523_AddMatchLeaves";
+    public override string LastMigrationId => "20261213173756_AddMatchIDSequence";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -28,6 +28,8 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
             .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
         SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
+
+        modelBuilder.HasSequence<int>("MatchIDs", "stat");
 
         modelBuilder.Entity("MERRICK.DatabaseContext.Entities.Core.Account", b =>
             {

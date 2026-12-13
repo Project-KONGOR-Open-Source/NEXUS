@@ -106,7 +106,7 @@ file class MatchAnnounceRequestData
     public int GroupCount { get; init; }
 
     /// <summary>
-    ///     The match ID assigned by the match server.
+    ///     The match ID, which the master server issued when the match server started the match.
     /// </summary>
     public int MatchID { get; init; }
 }

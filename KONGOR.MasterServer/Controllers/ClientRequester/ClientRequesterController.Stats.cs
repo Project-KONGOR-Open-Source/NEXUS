@@ -94,7 +94,7 @@ public partial class ClientRequesterController
         if (account is null)
             return NotFound($@"Account With Name ""{accountName}"" Was Not Found");
 
-        // Match IDs Are Not Chronological, So The Most Recent Matches Are Resolved By The Recorded Timestamp Rather Than By The Largest Match ID
+        // The Most Recent Matches Are Resolved By The Recorded Timestamp
         List<int> matchIDs = await MerrickContext.MatchParticipantStatistics
             .Where(participant => participant.AccountID == account.ID)
             .Join(MerrickContext.MatchStatistics, participant => participant.MatchID, match => match.MatchID, (participant, match) => match)
