@@ -223,7 +223,6 @@ public class MatchmakingGroup
 
             error.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
             error.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_FULL));
-            error.WriteInt32(0); // Ban Duration (Not Applicable)
 
             session.Send(error);
 
@@ -237,7 +236,6 @@ public class MatchmakingGroup
 
             error.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
             error.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED));
-            error.WriteInt32(0); // Ban Duration (Not Applicable)
 
             session.Send(error);
 
