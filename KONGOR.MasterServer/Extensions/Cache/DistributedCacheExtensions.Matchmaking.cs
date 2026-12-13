@@ -236,18 +236,34 @@ public static partial class DistributedCacheExtensions
     public static async Task RemoveCopyOnWriteMaster(this IDatabase distributedCacheStore, string hostAccountName)
         => await distributedCacheStore.HashDeleteAsync(CopyOnWriteMastersKey, hostAccountName);
 
-    private static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
+    internal static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
+
+    /// <summary>
+    ///     How long the match information of a match is kept once its match server has started its next match, which shows that the match has ended, so that a leaver report which the match server sends again after a reconnection still finds the match.
+    /// </summary>
+    private static readonly TimeSpan MatchInformationLifetimeAfterTheMatch = TimeSpan.FromHours(1);
 
     /// <summary>
     ///     Stores match information in the cache.
-    ///     This data is used for creating tentative matches and is removed once the associated tentative match is confirmed and materialises into a real match.
+    ///     The match information of a new match never expires, because a match has no time limit, and its kind must be known for every leaver report, however late in the match.
+    ///     It is removed once the statistics of the match have been stored, and it expires once the match server has started its next match, so that the match information of a match which never sends statistics is not kept for ever.
+    ///     Storing it again, as every heartbeat of the match server does, keeps its expiry, if it has one.
     /// </summary>
     public static async Task SetMatchInformation(this IDatabase distributedCacheStore, MatchInformation matchInformation)
     {
         string serializedMatchInformation = JsonSerializer.Serialize(matchInformation);
 
-        // One Hour Is More Than Sufficient For Any Tentative Match To Materialise Into A Real Match; This Time Span Should Essentially Always Be Longer Than Any Possible/Realistic Queue Time
-        await distributedCacheStore.StringSetAsync(ConstructMatchInformationKey(matchInformation.MatchID), serializedMatchInformation, TimeSpan.FromHours(1));
+        await distributedCacheStore.StringSetAsync(ConstructMatchInformationKey(matchInformation.MatchID), serializedMatchInformation, Expiration.KeepTtl);
+    }
+
+    /// <summary>
+    ///     Makes the match information of every match which the match server has hosted expire, once <see cref="MatchInformationLifetimeAfterTheMatch"/> has passed, because a match server hosts one match at a time, so its next match shows that they have ended.
+    ///     Match information which already expires keeps its expiry, so that a later match never extends the life of an earlier one.
+    /// </summary>
+    public static async Task ExpireMatchInformationOfMatchServer(this IDatabase distributedCacheStore, int serverID)
+    {
+        foreach ((RedisKey key, _) in await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID))
+            await distributedCacheStore.KeyExpireAsync(key, MatchInformationLifetimeAfterTheMatch, ExpireWhen.HasNoExpiry);
     }
 
     /// <summary>
@@ -267,11 +283,21 @@ public static partial class DistributedCacheExtensions
     /// </summary>
     public static async Task<MatchInformation?> GetMatchInformationByMatchServerID(this IDatabase distributedCacheStore, int serverID)
     {
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID);
+
+        return entries.Select(entry => entry.MatchInformation).OrderByDescending(match => match.TimestampStarted).FirstOrDefault();
+    }
+
+    /// <summary>
+    ///     Retrieves the match information of every match on the specified match server which is still in the distributed cache, each with its key.
+    /// </summary>
+    private static async Task<List<(RedisKey Key, MatchInformation MatchInformation)>> GetMatchInformationEntriesByMatchServerID(this IDatabase distributedCacheStore, int serverID)
+    {
         EndPoint endPoint = distributedCacheStore.Multiplexer.GetEndPoints().Single();
 
         IServer server = distributedCacheStore.Multiplexer.GetServer(endPoint);
 
-        List<MatchInformation> matches = [];
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = [];
 
         foreach (RedisKey key in server.Keys(pattern: "MATCH-INFORMATION:*"))
         {
@@ -283,12 +309,12 @@ public static partial class DistributedCacheExtensions
 
                 if (matchInformation is not null && matchInformation.ServerID == serverID)
                 {
-                    matches.Add(matchInformation);
+                    entries.Add((key, matchInformation));
                 }
             }
         }
 
-        return matches.OrderByDescending(match => match.TimestampStarted).FirstOrDefault();
+        return entries;
     }
 
     public static async Task<MatchInformation?> GetMatchInformationByMatchServerSessionCookie(this IDatabase distributedCacheStore, string sessionCookie)

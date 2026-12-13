@@ -584,22 +584,25 @@ public sealed partial class HostingAuthenticationTests
     }
 
     [Test]
-    public async Task Account_IDs_To_Cookie_Answers_With_The_Session_Cookie_And_The_Game_Cookie_Of_Each_Served_Client()
+    public async Task Account_IDs_To_Cookie_Answers_A_Served_Client_In_Another_Match_With_Its_Session_Cookie_And_Its_Game_Cookie()
     {
         await InitialiseIn("Development");
 
         (string session, int _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+
+        string otherGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, cookie)))["game_cookie"];
 
         int accountID = await GetAccountID(NonHostAccountName);
 
         IDictionary<object, object> body = await DeserialisePHPResponse(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
         await Assert.That((string) ((IDictionary<object, object>) body["aids2cookie"])[accountID.ToString()]).IsEqualTo(cookie);
-        await Assert.That((string) ((IDictionary<object, object>) body["aids2gcookie"])[accountID.ToString()]).IsEqualTo(gameCookie);
+        await Assert.That((string) ((IDictionary<object, object>) body["aids2gcookie"])[accountID.ToString()]).IsEqualTo(otherGameCookie);
     }
 
     [Test]
@@ -610,9 +613,17 @@ public sealed partial class HostingAuthenticationTests
         await CreateSubAccount(NonHostAccountName, NonHostSubAccountName);
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
-        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, await CreateClientSessionCookie(NonHostAccountName)), NonHostAccountName);
-        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, await CreateClientSessionCookie(NonHostSubAccountName)), NonHostSubAccountName);
+        string cookie = await CreateClientSessionCookie(NonHostAccountName);
+        string subAccountCookie = await CreateClientSessionCookie(NonHostSubAccountName);
+
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, subAccountCookie), NonHostSubAccountName);
+
+        // Both Accounts Join Another Match, So That The Match Server Is Answered For Both
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(otherSession, cookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(otherSession, subAccountCookie), NonHostSubAccountName);
 
         (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, await GetAccountID(NonHostSubAccountName), await GetAccountID(NonHostAccountName)));
 
@@ -634,6 +645,7 @@ public sealed partial class HostingAuthenticationTests
         await EnsureAccountExists(OtherNonHostAccountName, "other-non-host@kongor.test", AccountType.Normal);
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         int firstAccountID = await GetAccountID(NonHostAccountName);
         int omittedAccountID = await GetAccountID(NonHostSubAccountName);
@@ -643,9 +655,14 @@ public sealed partial class HostingAuthenticationTests
         string omittedCookie = await CreateClientSessionCookie(NonHostSubAccountName);
         string lastCookie = await CreateClientSessionCookie(OtherNonHostAccountName);
 
-        string firstGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, firstCookie)))["game_cookie"];
-        string omittedGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, omittedCookie)))["game_cookie"];
-        string lastGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, lastCookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, firstCookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, omittedCookie), NonHostSubAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, lastCookie), OtherNonHostAccountName);
+
+        // Every Account Joins Another Match, So That Each Is Answered Unless It Lacks Its Game Cookie
+        string firstGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, firstCookie)))["game_cookie"];
+        string omittedGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, omittedCookie)))["game_cookie"];
+        string lastGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, lastCookie)))["game_cookie"];
 
         // The Middle Account Lacks Its Game Cookie, So That It Is Left Out While Accounts Are Answered On Either Side Of It
         await webApplicationFactory.Services.GetRequiredService<IDatabase>().KeyDeleteAsync(DistributedCacheExtensions.ConstructAccountGameCookieKey(omittedAccountID));
@@ -670,18 +687,20 @@ public sealed partial class HostingAuthenticationTests
 
         (string askingSession, _) = await RegisterMatchServer(1);
         (string servingSession, _) = await RegisterMatchServer(2);
+        (string otherSession, _) = await RegisterMatchServer(3);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
         await AssertClientConnectionReturnsTheAccount(await ConnectClient(servingSession, cookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(otherSession, cookie), NonHostAccountName);
 
         (IDictionary<object, object> askingSessionCookies, IDictionary<object, object> askingGameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(askingSession, accountID));
 
         (IDictionary<object, object> servingSessionCookies, _) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(servingSession, accountID));
 
-        // The Match Server Which Served The Account Is Answered, So That The Other Is Answered Nothing Only Because It Never Served The Account
+        // The Match Server Which Served The Account Is Answered, Because The Account Has Since Joined Another Match, So That The Other Is Answered Nothing Only Because It Never Served The Account
         using (Assert.Multiple())
         {
             await Assert.That(askingSessionCookies.Count).IsEqualTo(0);
@@ -696,26 +715,29 @@ public sealed partial class HostingAuthenticationTests
         await InitialiseIn("Development");
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+
+        string otherGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, cookie)))["game_cookie"];
 
         IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
 
-        // The Session Cookie Ends, As A Logout, A Login Elsewhere, Or Its Expiry Ends It, While Its Client Plays On In The Match
+        // The Session Cookie Ends, As A Logout, A Login Elsewhere, Or Its Expiry Ends It, While Its Client Plays On In The Other Match
         await distributedCache.KeyDeleteAsync(DistributedCacheExtensions.ConstructAccountSessionCookieKey(cookie));
         await distributedCache.KeyDeleteAsync(DistributedCacheExtensions.ConstructAccountLatestSessionCookieKey(accountID));
 
         (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
-        // The Client Still Holds The Session Cookie Which It Posted, So Answering With It Never Kicks The Client, While The Game Cookie Is Still Checked
+        // The Game Cookie Of The Other Match Still Removes The Player From The Match Which They Left
         using (Assert.Multiple())
         {
             await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(otherGameCookie);
         }
     }
 
@@ -725,12 +747,14 @@ public sealed partial class HostingAuthenticationTests
         await InitialiseIn("Development");
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
         await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(otherSession, cookie), NonHostAccountName);
 
         // The Game Cookie Has Expired During A Long Match Without A Reconnect
         await webApplicationFactory.Services.GetRequiredService<IDatabase>().KeyDeleteAsync(DistributedCacheExtensions.ConstructAccountGameCookieKey(accountID));
@@ -750,18 +774,21 @@ public sealed partial class HostingAuthenticationTests
     {
         await InitialiseIn("Development");
 
-        (string session, int serverID) = await RegisterMatchServer(1);
+        (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, int otherServerID) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+
+        string otherGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, cookie)))["game_cookie"];
 
         IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
 
-        // The Record Is Valid JSON In The Shape Which The Game Cookie Had Before It Carried A Session Cookie, As A Record Stored Before An Upgrade Would Be
-        await distributedCache.StringSetAsync(DistributedCacheExtensions.ConstructAccountGameCookieKey(accountID), JsonSerializer.Serialize(new { Cookie = gameCookie, ServerID = serverID }), DistributedCacheExtensions.SessionCookieLifetime);
+        // The Record Is Valid JSON In The Shape Which The Game Cookie Had Before It Carried A Session Cookie, As A Record Stored Before An Upgrade Would Be, And Names The Other Match Server, So That Only Its Shape Leaves The Account Out
+        await distributedCache.StringSetAsync(DistributedCacheExtensions.ConstructAccountGameCookieKey(accountID), JsonSerializer.Serialize(new { Cookie = otherGameCookie, ServerID = otherServerID }), DistributedCacheExtensions.SessionCookieLifetime);
 
         (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
@@ -779,7 +806,7 @@ public sealed partial class HostingAuthenticationTests
     }
 
     [Test]
-    public async Task Account_IDs_To_Cookie_After_A_Reconnect_Returns_The_Cookies_The_Reconnect_Used()
+    public async Task Account_IDs_To_Cookie_Leaves_Out_A_Player_Who_Reconnected_To_The_Asking_Server()
     {
         await InitialiseIn("Development");
 
@@ -789,9 +816,8 @@ public sealed partial class HostingAuthenticationTests
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
 
-        // The Match Server Holds The Cookies Of Each Player's Latest Client Connection, So Answering With Those Never Removes A Reconnecting Player
         string ownServerReconnectGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
 
         (IDictionary<object, object> ownServerReconnectSessionCookies, IDictionary<object, object> ownServerReconnectGameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
@@ -801,12 +827,90 @@ public sealed partial class HostingAuthenticationTests
 
         (IDictionary<object, object> unrecognisedSessionReconnectSessionCookies, IDictionary<object, object> unrecognisedSessionReconnectGameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
+        // A Game Cookie Issued For The Asking Match Server Never Shows That The Player Has Joined Another Match, So The Player Is Left Out And Never Removed
         using (Assert.Multiple())
         {
-            await Assert.That((string) ownServerReconnectSessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) ownServerReconnectGameCookies[accountID.ToString()]).IsEqualTo(ownServerReconnectGameCookie);
-            await Assert.That((string) unrecognisedSessionReconnectSessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) unrecognisedSessionReconnectGameCookies[accountID.ToString()]).IsEqualTo(unrecognisedSessionReconnectGameCookie);
+            await Assert.That(ownServerReconnectGameCookie).IsEqualTo(gameCookie);
+            await Assert.That(unrecognisedSessionReconnectGameCookie).IsEqualTo(gameCookie);
+            await Assert.That(ownServerReconnectSessionCookies.Count).IsEqualTo(0);
+            await Assert.That(ownServerReconnectGameCookies.Count).IsEqualTo(0);
+            await Assert.That(unrecognisedSessionReconnectSessionCookies.Count).IsEqualTo(0);
+            await Assert.That(unrecognisedSessionReconnectGameCookies.Count).IsEqualTo(0);
+        }
+    }
+
+    [Test]
+    public async Task Account_IDs_To_Cookie_Leaves_Out_A_Game_Cookie_Issued_Again_For_The_Asking_Server_And_Keeps_Both_Lists_Paired()
+    {
+        await InitialiseIn("Development");
+
+        await CreateSubAccount(NonHostAccountName, NonHostSubAccountName);
+
+        await EnsureAccountExists(OtherNonHostAccountName, "other-non-host@kongor.test", AccountType.Normal);
+
+        (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
+
+        int firstAccountID = await GetAccountID(NonHostAccountName);
+        int returningAccountID = await GetAccountID(NonHostSubAccountName);
+        int lastAccountID = await GetAccountID(OtherNonHostAccountName);
+
+        string firstCookie = await CreateClientSessionCookie(NonHostAccountName);
+        string returningCookie = await CreateClientSessionCookie(NonHostSubAccountName);
+        string lastCookie = await CreateClientSessionCookie(OtherNonHostAccountName);
+
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, firstCookie), NonHostAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, returningCookie), NonHostSubAccountName);
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, lastCookie), OtherNonHostAccountName);
+
+        string firstGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, firstCookie)))["game_cookie"];
+        string returningOtherGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, returningCookie)))["game_cookie"];
+        string lastGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, lastCookie)))["game_cookie"];
+
+        // The Middle Account Returns To The Asking Match Server, Which Issues Its Game Cookie Again, While The Others Stay In The Other Match
+        string returningGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, returningCookie)))["game_cookie"];
+
+        (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, firstAccountID, returningAccountID, lastAccountID));
+
+        // The Match Server Pairs Both Lists By Position, So The Returning Account Is Left Out Of Both, Rather Than Answered With An Empty Game Cookie, Which Would Remove The Player
+        using (Assert.Multiple())
+        {
+            await Assert.That(returningGameCookie).IsNotEqualTo(returningOtherGameCookie);
+            await Assert.That(sessionCookies.Keys.Select(key => (string) key)).IsEquivalentTo([firstAccountID.ToString(), lastAccountID.ToString()], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(gameCookies.Keys.Select(key => (string) key)).IsEquivalentTo([firstAccountID.ToString(), lastAccountID.ToString()], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(sessionCookies.Values.Select(value => (string) value)).IsEquivalentTo([firstCookie, lastCookie], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(gameCookies.Values.Select(value => (string) value)).IsEquivalentTo([firstGameCookie, lastGameCookie], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        }
+    }
+
+    [Test]
+    public async Task Account_IDs_To_Cookie_Keeps_A_Player_Whose_Reconnection_Dropped_After_A_New_Game_Cookie_Was_Issued()
+    {
+        await InitialiseIn("Development");
+
+        (string session, _) = await RegisterMatchServer(1);
+
+        string cookie = await CreateClientSessionCookie(NonHostAccountName);
+
+        int accountID = await GetAccountID(NonHostAccountName);
+
+        // The Match Server Holds The Game Cookie Of The Player's First Client Connection
+        string heldGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+
+        // The Record Of The Game Cookie Is Lost During The Match
+        await webApplicationFactory.Services.GetRequiredService<IDatabase>().KeyDeleteAsync(DistributedCacheExtensions.ConstructAccountGameCookieKey(accountID));
+
+        // The Player Reconnects, And A New Game Cookie Is Issued, But The Attempt Drops Before The Match Server Takes It, So It Still Holds The First One
+        string issuedGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+
+        (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
+
+        // Answering With The New Game Cookie Would Read As Another Match And Remove The Player, Who Can Still Rejoin
+        using (Assert.Multiple())
+        {
+            await Assert.That(issuedGameCookie).IsNotEqualTo(heldGameCookie);
+            await Assert.That(sessionCookies.Count).IsEqualTo(0);
+            await Assert.That(gameCookies.Count).IsEqualTo(0);
         }
     }
 
@@ -816,12 +920,15 @@ public sealed partial class HostingAuthenticationTests
         await InitialiseIn("Development");
 
         (string expiredSession, int serverID) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(expiredSession, cookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(expiredSession, cookie), NonHostAccountName);
+
+        string otherGameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, cookie)))["game_cookie"];
 
         // The Match Server Renews Its Session While Its Match Is In Progress
         (string renewedSession, int renewedServerID) = await RegisterMatchServer(1);
@@ -833,13 +940,13 @@ public sealed partial class HostingAuthenticationTests
             await Assert.That(renewedSession).IsNotEqualTo(expiredSession);
             await Assert.That(renewedServerID).IsEqualTo(serverID);
             await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(otherGameCookie);
         }
     }
 
     [Test]
     [NotInParallel(DistributedCacheExtensions.MatchLockRefusalChannel)]
-    public async Task Account_IDs_To_Cookie_After_A_Refused_Connection_Elsewhere_Returns_The_Original_Game_Cookie()
+    public async Task Account_IDs_To_Cookie_After_A_Refused_Connection_Elsewhere_Leaves_The_Player_Out()
     {
         await InitialiseIn("Development");
 
@@ -861,11 +968,12 @@ public sealed partial class HostingAuthenticationTests
 
         (IDictionary<object, object> otherSessionCookies, IDictionary<object, object> otherGameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(otherSession, accountID));
 
-        // A Refused Attempt Never Makes The Locked Match Server Remove The Player, So That They Can Still Reconnect To Their Match
+        // A Refused Attempt Keeps The Game Cookie Of The Locked Match, So The Locked Match Server Never Removes The Player, Who Can Still Reconnect To Their Match
         using (Assert.Multiple())
         {
-            await Assert.That((string) lockedSessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) lockedGameCookies[accountID.ToString()]).IsEqualTo(lockedGameCookie);
+            await Assert.That(await webApplicationFactory.Services.GetRequiredService<IDatabase>().GetGameCookie(accountID)).IsEqualTo(lockedGameCookie);
+            await Assert.That(lockedSessionCookies.Count).IsEqualTo(0);
+            await Assert.That(lockedGameCookies.Count).IsEqualTo(0);
             await Assert.That(otherSessionCookies.Count).IsEqualTo(0);
             await Assert.That(otherGameCookies.Count).IsEqualTo(0);
         }
@@ -937,7 +1045,7 @@ public sealed partial class HostingAuthenticationTests
     }
 
     [Test]
-    public async Task Account_IDs_To_Cookie_After_A_Login_Elsewhere_Still_Answers_The_Session_Cookie_Of_The_Client_On_The_Match_Server()
+    public async Task Account_IDs_To_Cookie_After_A_Login_Elsewhere_Leaves_The_Player_Out()
     {
         await InitialiseIn("Development");
 
@@ -947,25 +1055,25 @@ public sealed partial class HostingAuthenticationTests
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, firstCookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, firstCookie), NonHostAccountName);
 
         // The Player Logs In On Another Machine, Which Retires The First Machine's Login But Not Its Connection To The Match
         string secondCookie = await CreateClientSessionCookie(NonHostAccountName);
 
         (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
-        // The Match Server Holds The First Machine's Session Cookie, So Answering With It Never Kicks That Connection As A Duplicate Login, Which Would Count Toward The Engine's Kick Ban
+        // Leaving The Player Out Never Kicks The First Machine's Connection As A Duplicate Login, Which Would Count Toward The Engine's Kick Ban
         using (Assert.Multiple())
         {
             await Assert.That(secondCookie).IsNotEqualTo(firstCookie);
             await Assert.That(await webApplicationFactory.Services.GetRequiredService<IDatabase>().GetAccountNameForSessionCookie(firstCookie)).IsNull();
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(firstCookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(sessionCookies.Count).IsEqualTo(0);
+            await Assert.That(gameCookies.Count).IsEqualTo(0);
         }
     }
 
     [Test]
-    public async Task Account_IDs_To_Cookie_After_A_Reconnect_From_Another_Machine_Answers_Its_Session_Cookie()
+    public async Task Account_IDs_To_Cookie_After_A_Reconnect_From_Another_Machine_Leaves_The_Player_Out()
     {
         await InitialiseIn("Development");
 
@@ -984,17 +1092,17 @@ public sealed partial class HostingAuthenticationTests
 
         (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
 
-        // The Match Server Now Holds The Second Machine's Session Cookie, While The Same Game Cookie Keeps The Player In Their Match
+        // The Same Game Cookie Keeps The Player In Their Match
         using (Assert.Multiple())
         {
             await Assert.That(reconnectGameCookie).IsEqualTo(gameCookie);
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(secondCookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(sessionCookies.Count).IsEqualTo(0);
+            await Assert.That(gameCookies.Count).IsEqualTo(0);
         }
     }
 
     [Test]
-    public async Task Account_IDs_To_Cookie_After_A_Reconnect_Through_An_Unrecognised_Session_Answers_Its_Session_Cookie()
+    public async Task Account_IDs_To_Cookie_After_A_Reconnect_Through_An_Unrecognised_Session_Leaves_The_Player_Out()
     {
         await InitialiseIn("Development");
 
@@ -1016,13 +1124,13 @@ public sealed partial class HostingAuthenticationTests
         using (Assert.Multiple())
         {
             await Assert.That(reconnectGameCookie).IsEqualTo(gameCookie);
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(secondCookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(sessionCookies.Count).IsEqualTo(0);
+            await Assert.That(gameCookies.Count).IsEqualTo(0);
         }
     }
 
     [Test]
-    public async Task Refreshing_The_Session_Cookie_For_The_Match_Server_Of_The_Game_Cookie_Is_Answered()
+    public async Task Refreshing_The_Session_Cookie_For_The_Match_Server_Of_The_Game_Cookie_Records_It()
     {
         await InitialiseIn("Development");
 
@@ -1037,15 +1145,17 @@ public sealed partial class HostingAuthenticationTests
         // The Client Logs In Again During Its Match, And Pushes Its New Session Cookie To The Match Server
         string secondCookie = await CreateClientSessionCookie(NonHostAccountName);
 
-        bool refreshed = await webApplicationFactory.Services.GetRequiredService<IDatabase>().RefreshClientSessionCookie(accountID, serverID, secondCookie);
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
 
-        (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
+        bool refreshed = await distributedCache.RefreshClientSessionCookie(accountID, serverID, secondCookie);
+
+        GameCookie? record = await distributedCache.GetStoredGameCookie(accountID);
 
         using (Assert.Multiple())
         {
             await Assert.That(refreshed).IsTrue();
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(secondCookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(record?.SessionCookie).IsEqualTo(secondCookie);
+            await Assert.That(record?.Cookie).IsEqualTo(gameCookie);
         }
     }
 
@@ -1101,16 +1211,18 @@ public sealed partial class HostingAuthenticationTests
 
         string secondCookie = await CreateClientSessionCookie(NonHostAccountName);
 
-        // The Client With The New Session Cookie Joins Another Match Server, Which Never Served The Account, So The Match Server Which Did Still Holds The First Session Cookie
-        bool refreshed = await webApplicationFactory.Services.GetRequiredService<IDatabase>().RefreshClientSessionCookie(accountID, otherServerID, secondCookie);
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
 
-        (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
+        // The Client With The New Session Cookie Joins Another Match Server, Which Never Served The Account, So The Match Server Which Did Still Holds The First Session Cookie
+        bool refreshed = await distributedCache.RefreshClientSessionCookie(accountID, otherServerID, secondCookie);
+
+        GameCookie? record = await distributedCache.GetStoredGameCookie(accountID);
 
         using (Assert.Multiple())
         {
             await Assert.That(refreshed).IsFalse();
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(firstCookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(record?.SessionCookie).IsEqualTo(firstCookie);
+            await Assert.That(record?.Cookie).IsEqualTo(gameCookie);
         }
     }
 
@@ -1127,16 +1239,18 @@ public sealed partial class HostingAuthenticationTests
 
         string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
 
-        // The Client Reports Joining The Match Server Which Served It With The Same Login, As Every Chat Connection During The Match Does, Which Changes Nothing And So Is Not Logged As A Refresh
-        bool refreshed = await webApplicationFactory.Services.GetRequiredService<IDatabase>().RefreshClientSessionCookie(accountID, serverID, cookie);
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
 
-        (IDictionary<object, object> sessionCookies, IDictionary<object, object> gameCookies) = await ReadAccountCookies(await RequestAccountCookiesInTheRequestBody(session, accountID));
+        // The Client Reports Joining The Match Server Which Served It With The Same Login, As Every Chat Connection During The Match Does, Which Changes Nothing And So Is Not Logged As A Refresh
+        bool refreshed = await distributedCache.RefreshClientSessionCookie(accountID, serverID, cookie);
+
+        GameCookie? record = await distributedCache.GetStoredGameCookie(accountID);
 
         using (Assert.Multiple())
         {
             await Assert.That(refreshed).IsFalse();
-            await Assert.That((string) sessionCookies[accountID.ToString()]).IsEqualTo(cookie);
-            await Assert.That((string) gameCookies[accountID.ToString()]).IsEqualTo(gameCookie);
+            await Assert.That(record?.SessionCookie).IsEqualTo(cookie);
+            await Assert.That(record?.Cookie).IsEqualTo(gameCookie);
         }
     }
 
@@ -1146,10 +1260,14 @@ public sealed partial class HostingAuthenticationTests
         await InitialiseIn("Development");
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+
+        // The Account Joins Another Match, So That Only Where The Account IDs Are Read From Leaves It Out
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(otherSession, cookie), NonHostAccountName);
 
         HttpResponseMessage response = await RequestAccountCookies(session, await GetAccountID(NonHostAccountName));
 
@@ -1170,12 +1288,15 @@ public sealed partial class HostingAuthenticationTests
         await InitialiseIn("Development");
 
         (string session, _) = await RegisterMatchServer(1);
+        (string otherSession, _) = await RegisterMatchServer(2);
 
         string cookie = await CreateClientSessionCookie(NonHostAccountName);
 
         int accountID = await GetAccountID(NonHostAccountName);
 
-        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(session, cookie)))["game_cookie"];
+        await AssertClientConnectionReturnsTheAccount(await ConnectClient(session, cookie), NonHostAccountName);
+
+        string gameCookie = (string) (await DeserialisePHPResponse(await ConnectClient(otherSession, cookie)))["game_cookie"];
 
         HttpResponseMessage response = await RequestAccountCookiesInTheRequestBody(session, "ACCOUNT", "1.5", string.Empty, "0", "-1", "12345678901", accountID.ToString(), accountID.ToString());
 

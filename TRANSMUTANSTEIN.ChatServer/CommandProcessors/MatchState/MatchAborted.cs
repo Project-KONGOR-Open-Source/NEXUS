@@ -30,15 +30,15 @@ public class MatchAborted(IDatabase distributedCacheStore) : IAsynchronousComman
         //
         // There Are Two Distinct Leaver Signals From The Game Server:
         //   1. This Match-Aborted "Reason" Field, Which Can Indicate That A Player Left During Loading Or Timed Out
-        //   2. The Separate NET_CHAT_GS_REPORT_LEAVER (0x0518) Command, Which Carries A Single Int32 (The Leaver's Account ID) And Is Sent To Flag An In-Match Leaver
+        //   2. The Separate NET_CHAT_GS_REPORT_LEAVER (0x0518) Command, Which "ReportLeaver" Records As A Leave Counted In The Player's Statistics
         //
         // In The Original HoN Chat Server, NET_CHAT_GS_REPORT_LEAVER Bans The Reported Account From Team Matchmaking
-        // NEXUS Has No Matchmaking Penalty Subsystem Yet, So Neither Signal Currently Results In A Penalty, And 0x0518 Is Deliberately Left Unmapped (It Logs A "Missing Type Mapping" Error Until This Feature Is Built; Adding A Do-Nothing Handler Would Be A Stub)
+        // NEXUS Has No Matchmaking Penalty Subsystem Yet, So Neither Signal Currently Results In A Penalty
         //
         // A Minimal Implementation Would:
         //   - Record A Per-Account Leaver Ban As A Distributed-Cache Entry With An Expiry (The Ban Duration And Any Escalation Is A Policy Decision)
         //   - Check For An Active Ban On The Matchmaking Group Queue-Join Path And Reject Or Hold The Affected Player
-        //   - Add A NET_CHAT_GS_REPORT_LEAVER Command Processor That Reads The Int32 Account ID And Records The Ban
+        //   - Record The Ban Where "ReportLeaver" Records The Leave
     }
 }
 

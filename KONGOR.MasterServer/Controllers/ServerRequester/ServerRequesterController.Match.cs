@@ -64,6 +64,9 @@ public partial class ServerRequesterController
             TimestampStarted = timestampStarted
         };
 
+        // The Match Server's Earlier Matches Have Ended, So Their Match Information Now Expires
+        await DistributedCache.ExpireMatchInformationOfMatchServer(matchServer.ID);
+
         await DistributedCache.SetMatchInformation(matchInformation);
 
         Dictionary<string, object> response = new ()

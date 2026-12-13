@@ -379,6 +379,17 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildReportLeaver(int accountID, int matchID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_REPORT_LEAVER);
+        buffer.WriteInt32(accountID);
+        buffer.WriteInt32(matchID);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildServerStatus(int serverID, ChatProtocol.ServerStatus status, string name)
     {
         ChatBuffer buffer = new ();

@@ -26,6 +26,8 @@ global using Microsoft.Extensions.Hosting;
 global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Logging.Abstractions;
 
+global using PhpSerializerNET;
+
 global using StackExchange.Redis;
 
 global using ASPIRE.Common;
@@ -36,6 +38,7 @@ global using ASPIRE.Common.Extensions.Cryptography;
 
 global using MERRICK.DatabaseContext.Entities.Core;
 global using MERRICK.DatabaseContext.Entities.Relational;
+global using MERRICK.DatabaseContext.Entities.Statistics;
 global using MERRICK.DatabaseContext.Entities.Utility;
 
 global using System.Buffers;

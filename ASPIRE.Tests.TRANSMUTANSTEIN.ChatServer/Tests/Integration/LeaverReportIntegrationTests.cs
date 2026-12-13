@@ -1,0 +1,604 @@
+namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Integration;
+
+/// <summary>
+///     Tests for the match server's report of a player whom it removed from its match with a leave, and for the count of that leave in the player's statistics.
+///     Every well-formed report is acknowledged, whether it is recorded, was recorded before, or is refused, because the match server sends each report again after every reconnection until it is acknowledged.
+///     A leave is stored once per account and match, and counted once, whichever of the report and the match's statistics arrives first, against the kind of match, which is known for the match's whole life.
+///     Every test removes the match information and the match servers which it seeds, because every chat server host shares the unprefixed distributed cache, where match information is kept until the match's statistics arrive.
+/// </summary>
+[NotInParallel(nameof(ChatServerHost))]
+public sealed class LeaverReportIntegrationTests(ServiceContainerContext containerContext)
+{
+    private const string HeroIdentifier = "Hero_Legionnaire";
+
+    private const double RatingChange = -5.0;
+
+    /// <summary>
+    ///     How long a frame which is expected to arrive is awaited.
+    /// </summary>
+    private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
+
+    [Test]
+    public async Task A_Report_Records_The_Leave_Once_And_Is_Acknowledged()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(leaves.Single().MatchID).IsEqualTo(matchID);
+                await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.Public);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Repeated_Report_Changes_Nothing_And_Is_Acknowledged_Again()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            (int AccountID, int MatchID)? first = await ReportLeaver(matchServer, accountID, matchID);
+            (int AccountID, int MatchID)? repeat = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(first).IsEqualTo((accountID, matchID));
+                await Assert.That(repeat).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Report_For_A_Match_The_Reporting_Server_Did_Not_Host_Is_Not_Recorded_But_Is_Acknowledged()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int otherServerID = ChatTestData.NextSeededServerID();
+
+        int otherServerMatchID = await SeedMatchInformation(host, otherServerID, MatchType.AM_PUBLIC, "caldavar");
+
+        // A Match Of Which NEXUS Has No Record At All Was Not Hosted By The Reporting Server Either
+        int unknownMatchID = NextMatchID();
+
+        try
+        {
+            (int AccountID, int MatchID)? otherServerAcknowledgement = await ReportLeaver(matchServer, accountID, otherServerMatchID);
+            (int AccountID, int MatchID)? unknownMatchAcknowledgement = await ReportLeaver(matchServer, accountID, unknownMatchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(otherServerAcknowledgement).IsEqualTo((accountID, otherServerMatchID));
+                await Assert.That(unknownMatchAcknowledgement).IsEqualTo((accountID, unknownMatchID));
+                await Assert.That(leaves.Count).IsEqualTo(0);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(0);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [otherServerMatchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Repeat_Sent_After_The_Match_Has_Ended_Is_Acknowledged_And_Its_Leave_Stays_Recorded_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            await ReportLeaver(matchServer, accountID, matchID);
+
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: true);
+
+            bool matchInformationRemoved = await host.Services.GetRequiredService<IDatabase>().GetMatchInformation(matchID) is null;
+
+            // The Match Server Sends Every Report Which It Has Not Seen Acknowledged Again Once Its Chat Connection Is Accepted Again, Which May Be After Its Match Has Ended
+            (int AccountID, int MatchID)? repeat = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(matchInformationRemoved).IsTrue();
+                await Assert.That(repeat).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task Statistics_Arriving_After_A_Report_Count_The_Leave_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: true);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            // The Statistics Still Count The Match's Result, Which The Report Cannot Know
+            using (Assert.Multiple())
+            {
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                await Assert.That(statistics.MatchesLost).IsEqualTo(1);
+                await Assert.That(statistics.SkillRating).IsEqualTo(1500.0 + RatingChange);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task Statistics_Arriving_Before_A_Report_Count_The_Leave_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: true);
+
+            List<MatchLeave> leavesBeforeReport = await ReadLeaves(host, accountID);
+
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(leavesBeforeReport.Count).IsEqualTo(1);
+                await Assert.That(leavesBeforeReport.Single().StatisticsType).IsEqualTo(AccountStatisticsType.Public);
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                await Assert.That(statistics.MatchesLost).IsEqualTo(1);
+                await Assert.That(statistics.SkillRating).IsEqualTo(1500.0 + RatingChange);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Which_Never_Sends_Statistics_Keeps_The_Leave_Counted_Among_The_Matches_Of_Its_Kind_Without_A_Result()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_MATCHMAKING_MIDWARS, "midwars");
+
+        try
+        {
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.MidWars);
+            AccountStatistics publicStatistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That((await ReadLeaves(host, accountID)).Single().StatisticsType).IsEqualTo(AccountStatisticsType.MidWars);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                await Assert.That(statistics.MatchesWon).IsEqualTo(0);
+                await Assert.That(statistics.MatchesLost).IsEqualTo(0);
+                await Assert.That(statistics.SkillRating).IsEqualTo(1500.0);
+                await Assert.That(publicStatistics.MatchesPlayed).IsEqualTo(0);
+                await Assert.That(publicStatistics.MatchesDisconnected).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Report_Late_In_A_Long_Match_Still_Has_Its_Kind()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await StartMatch(masterServer, session, MatchType.AM_MATCHMAKING_MIDWARS, "midwars");
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        try
+        {
+            // The Match Server's Heartbeats During The Match Refresh Its Match Information
+            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, "midwars");
+
+            // A Match Has No Time Limit, So Its Match Information Must Not Expire While It Is In Progress, However Long Ago It Started
+            TimeSpan? lifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchID));
+
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(lifetime).IsNull();
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.MidWars);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task The_Match_Information_Of_A_Match_Server_Expires_Only_Once_Its_Next_Match_Starts()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        int firstMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            TimeSpan? firstLifetimeDuringItsMatch = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+
+            // The Master Server Derives A Match ID From The Second In Which The Match Starts, So The Next Match Starts In A Later Second, As A Real One Always Does
+            await Task.Delay(TimeSpan.FromSeconds(1));
+
+            // A Match Which Never Sends Statistics Keeps Its Match Information Until The Match Server Starts Its Next Match, After Which It Is Still Kept For A While, For A Report Sent Again After A Reconnection
+            int secondMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+            try
+            {
+                TimeSpan? firstLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+                TimeSpan? secondLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID));
+
+                // A Heartbeat Refreshes The Match Information Of The Match Server's Latest Match Only, And Never Extends The Life Of An Earlier One
+                await SendHeartbeat(masterServer, session, "caldavar");
+
+                TimeSpan? firstLifetimeAfterHeartbeat = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+
+                using (Assert.Multiple())
+                {
+                    await Assert.That(firstLifetimeDuringItsMatch).IsNull();
+                    await Assert.That(firstLifetime > TimeSpan.Zero).IsTrue();
+                    await Assert.That(secondLifetime).IsNull();
+                    await Assert.That(firstLifetimeAfterHeartbeat > TimeSpan.Zero && firstLifetimeAfterHeartbeat <= firstLifetime).IsTrue();
+                }
+            }
+
+            finally
+            {
+                await distributedCache.RemoveMatchInformation(secondMatchID);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [firstMatchID], serverID, matchServer);
+        }
+    }
+
+    /// <summary>
+    ///     Seeds a match server and connects it to the chat server, returning its identifier, its session cookie, and its connection.
+    /// </summary>
+    private static async Task<(int ServerID, string Session, TcpClient MatchServer)> SeedConnectedMatchServer(ChatServerHost host)
+    {
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+        string session = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, session);
+
+        return (serverID, session, await host.ConnectAndAuthenticateMatchServerAsync(serverID, session));
+    }
+
+    /// <summary>
+    ///     Issues a match ID which, being random and large, no other test's match shares in the shared distributed cache.
+    /// </summary>
+    private static int NextMatchID() => Random.Shared.Next(1_000_000_000, int.MaxValue);
+
+    /// <summary>
+    ///     Stores the match information of a new match of the given kind on the given match server, as the master server does when the match starts, and returns the match's ID.
+    /// </summary>
+    private static async Task<int> SeedMatchInformation(ChatServerHost host, int serverID, MatchType matchType, string map)
+    {
+        int matchID = NextMatchID();
+
+        MatchInformation matchInformation = new ()
+        {
+            MatchID = matchID,
+            MatchName = "TEST-MATCH",
+            ServerID = serverID,
+            ServerName = $"server-{serverID}",
+            HostAccountName = "TEST-HOST",
+            Map = map,
+            Version = Distributions.Version,
+            IsCasual = false,
+            MatchType = matchType,
+            MatchMode = PublicMatchMode.GAME_MODE_NORMAL
+        };
+
+        await host.Services.GetRequiredService<IDatabase>().SetMatchInformation(matchInformation);
+
+        return matchID;
+    }
+
+    /// <summary>
+    ///     Reports the player as a leaver of the match, as the match server does when it removes the player with a leave, and returns the account ID and the match ID which the acknowledgement carries, or <see langword="null"/> when none arrived in time.
+    /// </summary>
+    private static async Task<(int AccountID, int MatchID)?> ReportLeaver(TcpClient matchServer, int accountID, int matchID)
+    {
+        NetworkStream stream = matchServer.GetStream();
+
+        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildReportLeaver(accountID, matchID));
+
+        ChatBuffer? acknowledgement = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_LEAVER_RECORDED, FrameTimeout);
+
+        if (acknowledgement is null)
+            return null;
+
+        int acknowledgedAccountID = acknowledgement.ReadInt32();
+        int acknowledgedMatchID = acknowledgement.ReadInt32();
+
+        return (acknowledgedAccountID, acknowledgedMatchID);
+    }
+
+    /// <summary>
+    ///     Starts a match of the given kind on the match server with the given session, as the match server does through the master server, and returns the match's ID.
+    /// </summary>
+    private static async Task<int> StartMatch(MasterServerHost masterServer, string session, MatchType matchType, string map)
+    {
+        Dictionary<string, string> formData = new ()
+        {
+            { "session", session },
+            { "map", map },
+            { "version", Distributions.Version },
+            { "mname", "TEST-MATCH" },
+            { "mstr", "TEST-HOST:" },
+            { "casual", "0" },
+            { "arrangedmatchtype", ((int) matchType).ToString() },
+            { "match_mode", "1" }
+        };
+
+        HttpResponseMessage response = await SendMasterServerRequest(masterServer, "server_requester.php?f=start_game", formData);
+
+        IDictionary<object, object> fields = PhpSerialization.Deserialize(await response.Content.ReadAsStringAsync()) as IDictionary<object, object>
+            ?? throw new InvalidOperationException("The Match Start Reply Was Not A PHP Array");
+
+        return Convert.ToInt32(fields["match_id"]);
+    }
+
+    /// <summary>
+    ///     Sends the periodic heartbeat which a match server sends during its match on the given map.
+    /// </summary>
+    private static async Task<HttpResponseMessage> SendHeartbeat(MasterServerHost masterServer, string session, string map)
+    {
+        Dictionary<string, string> formData = new ()
+        {
+            { "session", session },
+            { "num_conn", "1" },
+            { "cgt", "01:00:00" },
+            { "map", map },
+            { "private", "0" },
+            { "vip", "0" },
+            { "c_state", "3" },
+            { "prev_c_state", "3" }
+        };
+
+        return await SendMasterServerRequest(masterServer, "server_requester.php?f=set_online", formData);
+    }
+
+    /// <summary>
+    ///     Submits the statistics of a match with a single player, who lost the match with the given rating change, and who is marked as a leaver when they were charged with a leave, as the match server submits them at the match's end.
+    /// </summary>
+    private static async Task<HttpResponseMessage> SubmitStatistics(MasterServerHost masterServer, string session, int serverID, int matchID, string map, string accountName, bool leaver)
+    {
+        string player = $"player_stats[0][{HeroIdentifier}]";
+
+        Dictionary<string, string> formData = new ()
+        {
+            ["f"]                               = "submit_stats",
+            ["session"]                         = session,
+            ["match_stats[server_id]"]          = $"{serverID}",
+            ["match_stats[match_id]"]           = $"{matchID}",
+            ["match_stats[map]"]                = map,
+            ["match_stats[map_version]"]        = "0.0.0",
+            ["match_stats[time_played]"]        = "600",
+            ["match_stats[file_size]"]          = "0",
+            ["match_stats[file_name]"]          = $"M{matchID}.honreplay",
+            ["match_stats[c_state]"]            = "0",
+            ["match_stats[version]"]            = Distributions.Version,
+            ["match_stats[avgpsr]"]             = "0",
+            ["match_stats[avgpsr_team1]"]       = "0",
+            ["match_stats[avgpsr_team2]"]       = "0",
+            ["match_stats[gamemode]"]           = "normal",
+            ["match_stats[teamscoregoal]"]      = "0",
+            ["match_stats[playerscoregoal]"]    = "0",
+            ["match_stats[numrounds]"]          = "0",
+            ["match_stats[release_stage]"]      = "stable",
+            ["match_stats[awd_mann]"]           = "0",
+            ["match_stats[awd_mqk]"]            = "0",
+            ["match_stats[awd_lgks]"]           = "0",
+            ["match_stats[awd_msd]"]            = "0",
+            ["match_stats[awd_mkill]"]          = "0",
+            ["match_stats[awd_masst]"]          = "0",
+            ["match_stats[awd_ledth]"]          = "0",
+            ["match_stats[awd_mbdmg]"]          = "0",
+            ["match_stats[awd_mwk]"]            = "0",
+            ["match_stats[awd_mhdd]"]           = "0",
+            ["match_stats[awd_hcs]"]            = "0",
+            ["match_stats[submission_debug]"]   = "test",
+            ["team_stats[1][score]"]            = "0",
+            ["team_stats[2][score]"]            = "1",
+            [$"{player}[nickname]"]             = accountName,
+            [$"{player}[clan_id]"]              = "0",
+            [$"{player}[team]"]                 = "1",
+            [$"{player}[position]"]             = "0",
+            [$"{player}[group_num]"]            = "-1",
+            [$"{player}[benefit]"]              = "0",
+            [$"{player}[hero_id]"]              = "0",
+            [$"{player}[wins]"]                 = "0",
+            [$"{player}[losses]"]               = "1",
+            [$"{player}[discos]"]               = leaver ? "1" : "0",
+            [$"{player}[concedes]"]             = "0",
+            [$"{player}[kicked]"]               = "0",
+            [$"{player}[level]"]                = "1",
+            [$"{player}[secs]"]                 = "600",
+            [$"{player}[pub_count]"]            = "1",
+            [$"{player}[pub_skill]"]            = FormattableString.Invariant($"{RatingChange}")
+        };
+
+        return await SendMasterServerRequest(masterServer, "stats_requester.php", formData);
+    }
+
+    private static async Task<HttpResponseMessage> SendMasterServerRequest(MasterServerHost masterServer, string endpoint, Dictionary<string, string> formData)
+    {
+        HttpClient httpClient = masterServer.CreateClient();
+
+        httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
+
+        return await httpClient.PostAsync(endpoint, new FormUrlEncodedContent(formData));
+    }
+
+    private static async Task<List<MatchLeave>> ReadLeaves(ChatServerHost host, int accountID)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        return await databaseContext.MatchLeaves.AsNoTracking().Where(leave => leave.AccountID == accountID).ToListAsync();
+    }
+
+    private static async Task<AccountStatistics> ReadAccountStatistics(ChatServerHost host, int accountID, AccountStatisticsType statisticsType)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        return await databaseContext.AccountStatistics.AsNoTracking().SingleAsync(statistics => statistics.AccountID == accountID && statistics.Type == statisticsType);
+    }
+
+    private static async Task RemoveMatchAndMatchServer(ChatServerHost host, IEnumerable<int> matchIDs, int serverID, TcpClient matchServer)
+    {
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        foreach (int matchID in matchIDs)
+            await distributedCache.RemoveMatchInformation(matchID);
+
+        await distributedCache.RemoveMatchServerByID(serverID);
+
+        matchServer.Dispose();
+    }
+}
