@@ -412,6 +412,65 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task Statistics_Whose_Leave_A_Report_Records_While_They_Are_Being_Stored_Are_Accepted_And_Count_The_Leave_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
+            await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
+
+            await using IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync();
+
+            // The Leave Is Recorded As The Match Server's Report Records It, In A Transaction Which Stays Open, So That The Statistics, Which Read Only What Is Committed, Find No Leave, And Their Save Waits Until The Transaction Ends
+            ReportedLeaveOutcome outcome = await MatchCompletionRewardsHandler.ApplyReportedLeave(databaseContext, accountID, matchID, AccountStatisticsType.Public);
+
+            await databaseContext.SaveChangesAsync();
+
+            Task<HttpResponseMessage> submission = SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: true);
+
+            bool submissionWaited = await ChatTestProtocol.WaitUntil(async () => await IsBlockingAnotherSession(databaseContext), FrameTimeout);
+
+            await transaction.CommitAsync();
+
+            HttpResponseMessage response = await submission;
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            List<MatchParticipantStatistics> participantStatistics = await ReadParticipantStatistics(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            // The Unique Index Refuses The Leave Of The Statistics, Which Are Then Stored Against The Recorded Leave, Which Has Already Counted The Match And The Leave
+            using (Assert.Multiple())
+            {
+                await Assert.That(outcome).IsEqualTo(ReportedLeaveOutcome.Recorded);
+                await Assert.That(submissionWaited).IsTrue();
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(participantStatistics.Count).IsEqualTo(1);
+                await Assert.That(participantStatistics.Single().MatchID).IsEqualTo(matchID);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                await Assert.That(statistics.MatchesLost).IsEqualTo(1);
+                await Assert.That(statistics.SkillRating).IsEqualTo(1500.0 + RatingChange);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task A_Match_Which_Never_Sends_Statistics_Keeps_The_Leave_Counted_Among_The_Matches_Of_Its_Kind_Without_A_Result()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -774,6 +833,15 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
         return await databaseContext.MatchLeaves.AsNoTracking().Where(leave => leave.AccountID == accountID).ToListAsync();
+    }
+
+    private static async Task<List<MatchParticipantStatistics>> ReadParticipantStatistics(ChatServerHost host, int accountID)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        return await databaseContext.MatchParticipantStatistics.AsNoTracking().Where(participant => participant.AccountID == accountID).ToListAsync();
     }
 
     private static async Task<AccountStatistics> ReadAccountStatistics(ChatServerHost host, int accountID, AccountStatisticsType statisticsType)

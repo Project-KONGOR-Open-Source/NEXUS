@@ -20,59 +20,17 @@ public partial class StatisticsRequesterController
             ? JsonSerializer.Serialize(matchInformation)
             : null;
 
-        MatchStatistics? existingMatchStatistics = await MerrickContext.MatchStatistics.SingleOrDefaultAsync(stats => stats.MatchID == form.MatchStats.MatchID);
-
-        MatchStatistics matchStatistics;
-
-        if (existingMatchStatistics is null)
+        IActionResult? refusal = await StoreStatistics(form, matchInformation, () =>
         {
-            matchStatistics = form.ToMatchStatistics(matchServer.ID, matchServer.HostAccountName);
+            MatchStatistics matchStatistics = form.ToMatchStatistics(matchServer.ID, matchServer.HostAccountName);
 
             matchStatistics.MatchInformationSnapshot = matchInformationSnapshot;
 
-            await MerrickContext.MatchStatistics.AddAsync(matchStatistics);
-        }
+            return matchStatistics;
+        });
 
-        else
-        {
-            Logger.LogError($"[BUG] Match Statistics For Match ID {form.MatchStats.MatchID} Have Already Been Submitted");
-
-            matchStatistics = existingMatchStatistics;
-        }
-
-        foreach (int playerIndex in form.PlayerStats.Keys)
-        {
-            // The Match Server Sends The Account Name With The Clan Tag Combined Into A Single String Value So We Need To Separate Them
-            string accountName = Account.SeparateClanTagFromAccountName(form.PlayerStats[playerIndex].Values.Single().AccountName).AccountName;
-
-            MatchParticipantStatistics? existingMatchParticipantStatistics = await MerrickContext.MatchParticipantStatistics
-                .SingleOrDefaultAsync(stats => stats.MatchID == form.MatchStats.MatchID && stats.AccountName == accountName);
-
-            if (existingMatchParticipantStatistics is null)
-            {
-                Account? account = await MerrickContext.Accounts
-                    .Include(account => account.Clan)
-                    .Include(account => account.User)
-                    .SingleOrDefaultAsync(account => account.Name.Equals(accountName));
-
-                if (account is null)
-                {
-                    Logger.LogError($@"[BUG] Unable To Retrieve Account For Account Name ""{accountName}""");
-
-                    return NotFound($@"Unable To Retrieve Account For Account Name ""{accountName}""");
-                }
-
-                MatchParticipantStatistics matchParticipantStatistics = form.ToMatchParticipantStatistics(playerIndex, account.ID, account.Name, account.Clan?.ID, account.Clan?.Tag);
-
-                await MerrickContext.MatchParticipantStatistics.AddAsync(matchParticipantStatistics);
-
-                await MatchCompletionRewardsHandler.Apply(MerrickContext, Logger, account, matchInformation, matchStatistics, matchParticipantStatistics);
-            }
-
-            else Logger.LogError($@"[BUG] Player Statistics For Account Name ""{accountName}"" In Match ID {form.MatchStats.MatchID} Have Already Been Submitted");
-        }
-
-        await MerrickContext.SaveChangesAsync();
+        if (refusal is not null)
+            return refusal;
 
         // Remove The Match Information From The Distributed Cache Now That The Database Snapshot Is The Single Source Of Truth
         await DistributedCache.RemoveMatchInformation(form.MatchStats.MatchID);
@@ -123,13 +81,63 @@ public partial class StatisticsRequesterController
         if (matchServer is null)
             Logger.LogInformation($@"Match Server ID {form.ServerID} Hosted By ""{hostAccount.Name}"" Is No Longer Online While Match Statistics For Match ID {form.MatchStats.MatchID} Are Being Resubmitted");
 
+        IActionResult? refusal = await StoreStatistics(form, matchInformation: null, () => form.ToMatchStatistics());
+
+        if (refusal is not null)
+            return refusal;
+
+        // Resubmitted Statistics Show That The Match Is Over, So Its Locks Are Lifted
+        await LiftMatchLocks(form.ServerID.Value, form.MatchStats.MatchID);
+
+        return Ok(PhpSerialization.Serialize(new StatisticsResubmissionResponse(form.MatchStats.MatchID)));
+    }
+
+    /// <summary>
+    ///     Stores the statistics which <see cref="StageStatistics"/> stages.
+    ///     Another request can store a row which the save adds after the statistics have checked for it, as when the match server's report of a leave records the leave of a participant, and a unique index then refuses the whole save, so the statistics are staged again, once, against the stored rows, which counts nothing twice.
+    ///     Returns the response to send instead when the statistics cannot be staged, or <see langword="null"/> once they are stored.
+    /// </summary>
+    private async Task<IActionResult?> StoreStatistics(StatsForSubmissionRequestForm form, MatchInformation? matchInformation, Func<MatchStatistics> createMatchStatistics)
+    {
+        IActionResult? refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
+
+        if (refusal is not null)
+            return refusal;
+
+        try
+        {
+            await MerrickContext.SaveChangesAsync();
+        }
+
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            // The Staged Changes Were Computed From What Was Stored Before The Other Request's Row, So They Are Discarded Rather Than Saved Again
+            MerrickContext.ChangeTracker.Clear();
+
+            refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
+
+            if (refusal is not null)
+                return refusal;
+
+            await MerrickContext.SaveChangesAsync();
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    ///     Stages the statistics of the match, unless they have been stored before, and those of each participant whose statistics have not been stored before, together with the rewards and the counts which they bring.
+    ///     Returns the response to send instead when the account of a participant cannot be found, or <see langword="null"/> once the statistics are staged.
+    /// </summary>
+    private async Task<IActionResult?> StageStatistics(StatsForSubmissionRequestForm form, MatchInformation? matchInformation, Func<MatchStatistics> createMatchStatistics)
+    {
         MatchStatistics? existingMatchStatistics = await MerrickContext.MatchStatistics.SingleOrDefaultAsync(stats => stats.MatchID == form.MatchStats.MatchID);
 
         MatchStatistics matchStatistics;
 
         if (existingMatchStatistics is null)
         {
-            matchStatistics = form.ToMatchStatistics();
+            matchStatistics = createMatchStatistics();
 
             await MerrickContext.MatchStatistics.AddAsync(matchStatistics);
         }
@@ -167,18 +175,13 @@ public partial class StatisticsRequesterController
 
                 await MerrickContext.MatchParticipantStatistics.AddAsync(matchParticipantStatistics);
 
-                await MatchCompletionRewardsHandler.Apply(MerrickContext, Logger, account, matchInformation: null, matchStatistics, matchParticipantStatistics);
+                await MatchCompletionRewardsHandler.Apply(MerrickContext, Logger, account, matchInformation, matchStatistics, matchParticipantStatistics);
             }
 
             else Logger.LogError($@"[BUG] Player Statistics For Account Name ""{accountName}"" In Match ID {form.MatchStats.MatchID} Have Already Been Submitted");
         }
 
-        await MerrickContext.SaveChangesAsync();
-
-        // Resubmitted Statistics Show That The Match Is Over, So Its Locks Are Lifted
-        await LiftMatchLocks(form.ServerID.Value, form.MatchStats.MatchID);
-
-        return Ok(PhpSerialization.Serialize(new StatisticsResubmissionResponse(form.MatchStats.MatchID)));
+        return null;
     }
 
     /// <summary>
