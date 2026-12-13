@@ -15,7 +15,7 @@ public static class SerilogExtensions
                 .Enrich.WithMachineName()
                 .Enrich.WithEnvironmentName()
                 .Enrich.WithThreadId()
-                .Enrich.WithExceptionDetails()
+                .Enrich.WithExceptionDetails(new DestructuringOptionsBuilder().WithDefaultDestructurers().WithDestructurers([new DatabaseUpdateExceptionDestructurer()]))
                 .WriteTo.File($"logs/{applicationName}..log", rollingInterval: RollingInterval.Day, retainedFileCountLimit: 30, flushToDiskInterval: TimeSpan.FromSeconds(1));
 
             // TODO: Move Logs To Repository Root Once The Source Code Moves To A "source" Directory

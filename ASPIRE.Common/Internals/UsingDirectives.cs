@@ -15,6 +15,8 @@ global using OpenTelemetry;
 
 global using Serilog;
 global using Serilog.Exceptions;
+global using Serilog.Exceptions.Core;
+global using Serilog.Exceptions.Destructurers;
 
 global using System.Linq.Expressions;
 global using System.Security.Cryptography;
