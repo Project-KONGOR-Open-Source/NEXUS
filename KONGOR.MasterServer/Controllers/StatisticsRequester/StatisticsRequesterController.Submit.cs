@@ -120,6 +120,8 @@ public partial class StatisticsRequesterController
                 return refusal;
 
             await MerrickContext.SaveChangesAsync();
+
+            Logger.LogInformation(@"A Leaver Report Recorded A Leave In Match ID ""{MatchID}"" While Its Statistics Were Being Stored, So The Statistics Were Staged Again", form.MatchStats.MatchID);
         }
 
         return null;
