@@ -650,7 +650,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         return new MatchInformation
         {
             MatchID = matchID,
-            MatchName = $"TMM Match #{matchID}",
+            MatchName = $"TMM Match #{matchID:D10}",
             ServerID = server.ID,
             ServerName = server.Name,
             HostAccountName = server.HostAccountName,

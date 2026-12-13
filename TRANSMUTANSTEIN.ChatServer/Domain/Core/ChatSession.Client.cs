@@ -163,7 +163,7 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
         // The Match Server Should Already Be Set From PrepareToJoinMatch
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME, Metadata.MatchServerConnectedTo);
 
-        string matchDescription = matchID >= 0 ? $"Match {matchID}" : "A Match";
+        string matchDescription = matchID >= 0 ? $"Match {matchID:D10}" : "A Match";
 
         // Broadcast A Join Message To The Terminal, With The Player's Name, The Match They Joined, And The Region They Are In
         Terminal.Broadcast(@$"Player ""{Account.Name}"" Joined {matchDescription} In Region ""{GameRegions.NormaliseServerLocation(Metadata.MatchServerConnectedTo?.Location ?? string.Empty)}""", Terminal.UsersInMatchesPerRegion());
