@@ -22,6 +22,7 @@ public sealed class MerrickContext : DbContext
     public DbSet<HeroGuide> HeroGuides => Set<HeroGuide>();
     public DbSet<Mastery> Masteries => Set<Mastery>();
     public DbSet<MasteryRewards> MasteryRewards => Set<MasteryRewards>();
+    public DbSet<MatchLeave> MatchLeaves => Set<MatchLeave>();
     public DbSet<MatchStatistics> MatchStatistics => Set<MatchStatistics>();
     public DbSet<MatchParticipantStatistics> MatchParticipantStatistics => Set<MatchParticipantStatistics>();
     public DbSet<Message> Messages => Set<Message>();
@@ -59,6 +60,7 @@ public sealed class MerrickContext : DbContext
         builder.Entity<HeroGuide>().ToTable("HeroGuides", MiscellaneousSchema);
         builder.Entity<Mastery>().ToTable("Masteries", StatisticsSchema);
         builder.Entity<MasteryRewards>().ToTable("MasteryRewards", StatisticsSchema);
+        builder.Entity<MatchLeave>().ToTable("MatchLeaves", StatisticsSchema);
         builder.Entity<MatchParticipantStatistics>().ToTable("MatchParticipantStatistics", StatisticsSchema);
         builder.Entity<MatchStatistics>().ToTable("MatchStatistics", StatisticsSchema);
         builder.Entity<Message>().ToTable("Messages", CoreSchema);
