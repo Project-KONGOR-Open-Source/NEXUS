@@ -138,10 +138,12 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+        (int unlockedUserID, int unlockedAccountID, string unlockedAccountName, string unlockedCookie) = await ChatTestData.SeedPlayer(host);
 
         await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
 
         using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+        using TcpClient unlockedClient = await host.ConnectAndAuthenticateClientAsync(unlockedAccountID, unlockedAccountName, unlockedCookie, RemoteIP);
 
         NetworkStream stream = client.GetStream();
 
@@ -153,6 +155,11 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
 
         await PublishRefusal(host, userID, accountName);
 
+        // The Monitor Handles Refusals One At A Time In The Order In Which They Were Published, So The Answer To An Unlocked Player's Later Refusal Shows That The Ignored Refusal Was Handled Before The Player Leaves
+        await PublishRefusal(host, unlockedUserID, unlockedAccountName);
+
+        bool refusalHandled = await ChatTestProtocol.ReadNotice(unlockedClient.GetStream(), FrameTimeout) is { Message: MatchLockService.RefusalLiftedMessage };
+
         await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildLeftGame());
 
         bool left = await ChatTestProtocol.WaitUntil(() => session.ReportedGameServerAddress is null, FrameTimeout);
@@ -162,6 +169,7 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
         using (Assert.Multiple())
         {
             await Assert.That(reported).IsTrue();
+            await Assert.That(refusalHandled).IsTrue();
             await Assert.That(left).IsTrue();
             await Assert.That(noticeMessages.Count).IsEqualTo(0);
             await Assert.That(connectRandomIntegers.Count).IsEqualTo(0);
