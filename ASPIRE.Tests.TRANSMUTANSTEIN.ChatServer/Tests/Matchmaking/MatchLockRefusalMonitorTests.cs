@@ -1,5 +1,3 @@
-using PhpSerializerNET;
-
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
