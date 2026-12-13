@@ -246,7 +246,7 @@ public static partial class DistributedCacheExtensions
     /// <summary>
     ///     Stores match information in the cache.
     ///     The match information of a new match never expires, because a match has no time limit, and its kind must be known for every leaver report, however late in the match.
-    ///     It is removed once the statistics of the match have been stored, and it expires once the match server has started its next match, so that the match information of a match which never sends statistics is not kept for ever.
+    ///     It is removed once the statistics of the match have been stored, and it expires once the match server has started its next match, so that the match information of a match which never sends statistics does not outlive the server's next match.
     ///     Storing it again, as every heartbeat of the match server does, keeps its expiry, if it has one.
     /// </summary>
     public static async Task SetMatchInformation(this IDatabase distributedCacheStore, MatchInformation matchInformation)

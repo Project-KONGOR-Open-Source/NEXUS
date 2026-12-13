@@ -55,7 +55,7 @@ public class ReportLeaver(IDatabase distributedCacheStore, MerrickContext merric
 
             catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
             {
-                // The Leave Is The Only Row Which This Save Adds, So A Duplicate Key Means That The Statistics Of The Match Stored The Same Leave After It Was Checked, And The Whole Save, Counts Included, Is Undone
+                // The Leave Is The Only Row Which This Save Adds, So A Duplicate Key Means That The Statistics Of The Match, Or The Same Report Sent Again On Another Connection, Stored The Same Leave After It Was Checked, And The Whole Save, Counts Included, Is Undone
                 outcome = ReportedLeaveOutcome.AlreadyRecorded;
             }
         }
