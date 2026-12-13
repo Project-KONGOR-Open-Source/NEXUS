@@ -569,10 +569,10 @@ public partial class ServerRequesterController
             // Regular Heartbeat — The Server May Be Idle (Sleeping/No World) Or In An Active Match That Was Already Initialised
             MatchInformation? matchInformation = await DistributedCache.GetMatchInformationByMatchServerSessionCookie(session);
 
+            // The Map Stays As The Match Started On It, Because The Heartbeats Of A Match Server Whose Match Has Ended Name No Map, Or The Next World's, While The Map Tells A MidWars Match From A Reborn One For A Leaver Report Sent Late
             if (matchInformation is not null)
             {
                 matchInformation.ConnectedPlayersCount = int.Parse(connectionsCount);
-                matchInformation.Map = map;
 
                 await DistributedCache.SetMatchInformation(matchInformation);
             }

@@ -14,6 +14,16 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     private const double RatingChange = -5.0;
 
     /// <summary>
+    ///     The connection state ("c_state") which a match server's heartbeat sends during its match.
+    /// </summary>
+    private const string InMatchConnectionState = "3";
+
+    /// <summary>
+    ///     The connection state ("c_state") which a match server's heartbeat sends while it has no world loaded, as after its match has ended.
+    /// </summary>
+    private const string IdleConnectionState = "1";
+
+    /// <summary>
     ///     How long a frame which is expected to arrive is awaited.
     /// </summary>
     private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
@@ -310,7 +320,7 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
         try
         {
             // The Match Server's Heartbeats During The Match Refresh Its Match Information
-            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, "midwars");
+            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, "midwars", InMatchConnectionState);
 
             // A Match Has No Time Limit, So Its Match Information Must Not Expire While It Is In Progress, However Long Ago It Started
             TimeSpan? lifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchID));
@@ -323,6 +333,44 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
             {
                 await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(lifetime).IsNull();
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.MidWars);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Report_Sent_Again_After_A_Match_Without_Statistics_Has_Ended_Still_Has_Its_Kind()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await StartMatch(masterServer, session, MatchType.AM_MATCHMAKING_MIDWARS, "midwars");
+
+        try
+        {
+            // The Match Ends Without Statistics, And The Match Server, Which Has No World Loaded Any Longer, Sends Its Heartbeats With No Map
+            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, string.Empty, IdleConnectionState);
+
+            // The Match Server Sends Every Report Which It Has Not Seen Acknowledged Again Once Its Chat Connection Is Accepted Again, Which May Be After Its Match Has Ended
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
                 await Assert.That(leaves.Count).IsEqualTo(1);
                 await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.MidWars);
@@ -364,7 +412,7 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
                 TimeSpan? secondLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID));
 
                 // A Heartbeat Refreshes The Match Information Of The Match Server's Latest Match Only, And Never Extends The Life Of An Earlier One
-                await SendHeartbeat(masterServer, session, "caldavar");
+                await SendHeartbeat(masterServer, session, "caldavar", InMatchConnectionState);
 
                 TimeSpan? firstLifetimeAfterHeartbeat = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
 
@@ -481,9 +529,9 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     /// <summary>
-    ///     Sends the periodic heartbeat which a match server sends during its match on the given map.
+    ///     Sends the periodic heartbeat which a match server sends, naming the map of the world which it has loaded, which is empty when it has none, and its connection state.
     /// </summary>
-    private static async Task<HttpResponseMessage> SendHeartbeat(MasterServerHost masterServer, string session, string map)
+    private static async Task<HttpResponseMessage> SendHeartbeat(MasterServerHost masterServer, string session, string map, string connectionState)
     {
         Dictionary<string, string> formData = new ()
         {
@@ -493,8 +541,8 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
             { "map", map },
             { "private", "0" },
             { "vip", "0" },
-            { "c_state", "3" },
-            { "prev_c_state", "3" }
+            { "c_state", connectionState },
+            { "prev_c_state", InMatchConnectionState }
         };
 
         return await SendMasterServerRequest(masterServer, "server_requester.php?f=set_online", formData);
