@@ -136,6 +136,50 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task A_Report_For_A_Match_Whose_Stored_Statistics_Name_Another_Server_Is_Not_Recorded_But_Is_Acknowledged()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, _, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+        (int otherServerID, string otherSession, TcpClient otherMatchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, otherServerID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, otherSession, otherServerID, matchID, "caldavar", accountName, leaver: false);
+
+            // The Stored Statistics Have Replaced The Match Information, So Only They Name The Match Server Which Hosted The Match
+            bool matchInformationRemoved = await host.Services.GetRequiredService<IDatabase>().GetMatchInformation(matchID) is null;
+
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(matchInformationRemoved).IsTrue();
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(0);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(0);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+            await RemoveMatchAndMatchServer(host, [], otherServerID, otherMatchServer);
+        }
+    }
+
+    [Test]
     public async Task A_Repeat_Sent_After_The_Match_Has_Ended_Is_Acknowledged_And_Its_Leave_Stays_Recorded_Once()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -255,6 +299,50 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
                 await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
                 await Assert.That(statistics.MatchesLost).IsEqualTo(1);
                 await Assert.That(statistics.SkillRating).IsEqualTo(1500.0 + RatingChange);
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_First_Report_After_Statistics_Which_Did_Not_Mark_The_Player_As_A_Leaver_Counts_The_Leave_But_Not_The_Match_Again()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            // The Statistics Count The Match, But Store No Leave, Because They Do Not Mark The Player As A Leaver
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: false);
+
+            List<MatchLeave> leavesBeforeReport = await ReadLeaves(host, accountID);
+
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(matchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(leavesBeforeReport.Count).IsEqualTo(0);
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.Public);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                await Assert.That(statistics.MatchesLost).IsEqualTo(1);
             }
         }
 
