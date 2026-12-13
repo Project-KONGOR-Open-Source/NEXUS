@@ -138,7 +138,7 @@ public static partial class DistributedCacheExtensions
     /// <summary>
     ///     Finds the match lock which refuses an account's request, which is the lock of the account's user when its match server is still registered, unless the request is the locked account's own and names that match server.
     ///     A request which names no match server, as the server list does, is refused by any such lock, while a client connection names the registered match server which asks for it, so that the locked account is always served on the locked match server.
-    ///     Another account of the same user is refused on the locked match server too, because it cannot take the slot and could only spectate its user's own match, and its join would make the chat server refresh the locked account's recorded login cookie with its own, which gets the locked account kicked by the duplicate-session check.
+    ///     Another account of the same user is refused on the locked match server too, because it cannot take the slot and could only spectate its user's own match.
     ///     A lock on a match server which is no longer registered is removed instead, and returned as the lifted lock, because a match lock must never outlive its match server.
     ///     Returns no refusing lock when the request is to be served, which it always is for a guest or staff account.
     /// </summary>

@@ -82,7 +82,7 @@ public static class SRPAuthenticationHandlers
     }
 
     /// <summary>
-    ///     Decides whether a login of an account of the type affects the other accounts of its user as well: it retires their logins, it ends their chat sessions, and a client which logs in again in place can push its new login cookie to its match server in place of any of theirs.
+    ///     Decides whether a login of an account of the type affects the other accounts of its user as well: it retires their logins, and it ends their chat sessions.
     ///     Every guest account shares one user, as does every staff account, so the other accounts of such a user belong to other players, and each guest or staff account stands alone.
     ///     This is not the match lock's exemption (<see cref="MatchLock.IsExempt"/>), which keeps guest and staff accounts out of the match lock altogether, although it rests on the same shared users.
     /// </summary>
