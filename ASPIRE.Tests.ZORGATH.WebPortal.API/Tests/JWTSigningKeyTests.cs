@@ -1,5 +1,3 @@
-using Microsoft.Extensions.Configuration;
-
 namespace ASPIRE.Tests.ZORGATH.WebPortal.API.Tests;
 
 /// <summary>
