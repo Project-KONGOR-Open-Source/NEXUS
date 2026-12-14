@@ -46,6 +46,21 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
+    ///     Refuses the match server's connection with the reason which the match server reports.
+    /// </summary>
+    public MatchServerChatSession Reject(ChatProtocol.ChatRejectReason reason)
+    {
+        ChatBuffer reject = new ();
+
+        reject.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
+        reject.WriteInt8(Convert.ToByte(reason)); // Rejection Reason
+
+        Send(reject);
+
+        return this;
+    }
+
+    /// <summary>
     ///     Sends server configuration options to the match server.
     /// </summary>
     /// <param name="remoteCommands">Additional remote commands to execute on the server.</param>

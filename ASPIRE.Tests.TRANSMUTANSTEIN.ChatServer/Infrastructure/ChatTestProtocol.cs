@@ -319,14 +319,14 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
-    public static ChatBuffer BuildServerHandshake(int serverID, string cookie)
+    public static ChatBuffer BuildServerHandshake(int serverID, string cookie, int chatProtocolVersion = (int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION)
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_CONNECT);
         buffer.WriteInt32(serverID);
         buffer.WriteString(cookie);
-        buffer.WriteInt32((int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION);
+        buffer.WriteInt32(chatProtocolVersion);
 
         return buffer;
     }
