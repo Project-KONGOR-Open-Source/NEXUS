@@ -13,7 +13,20 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.RemoveMatchServerBySessionCookie(session);
 
         if (matchServer is not null)
+        {
             Logger.LogInformation(@"Match Server ID ""{MatchServerID}"" Was Removed On Its Shutdown", matchServer.ID);
+
+            return Ok();
+        }
+
+        // A Copy-On-Write Master Requests This With Its Own Session Cookie As It Exits, Whereas A Match Server Forked From It Has Its Own
+        CopyOnWriteMaster? copyOnWriteMaster = await DistributedCache.RemoveCopyOnWriteMasterBySessionCookie(session);
+
+        if (copyOnWriteMaster is not null)
+        {
+            Logger.LogInformation(@"Copy-On-Write Master ID ""{CopyOnWriteMasterID}"" For Host Account ""{HostAccountName}"" Was Removed On Its Shutdown",
+                copyOnWriteMaster.ID, copyOnWriteMaster.HostAccountName);
+        }
 
         return Ok();
     }
