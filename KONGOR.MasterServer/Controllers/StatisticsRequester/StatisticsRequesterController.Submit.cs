@@ -81,10 +81,27 @@ public partial class StatisticsRequesterController
         if (matchServer is null)
             Logger.LogInformation($@"Match Server ID {form.ServerID} Hosted By ""{hostAccount.Name}"" Is No Longer Online While Match Statistics For Match ID {form.MatchStats.MatchID} Are Being Resubmitted");
 
-        IActionResult? refusal = await StoreStatistics(form, matchInformation: null, () => form.ToMatchStatistics());
+        // Snapshot The Match Information From The Distributed Cache Before Removing It, As For Submitted Statistics
+        MatchInformation? matchInformation = await DistributedCache.GetMatchInformation(form.MatchStats.MatchID);
+
+        string? matchInformationSnapshot = matchInformation is not null
+            ? JsonSerializer.Serialize(matchInformation)
+            : null;
+
+        IActionResult? refusal = await StoreStatistics(form, matchInformation, () =>
+        {
+            MatchStatistics matchStatistics = form.ToMatchStatistics();
+
+            matchStatistics.MatchInformationSnapshot = matchInformationSnapshot;
+
+            return matchStatistics;
+        });
 
         if (refusal is not null)
             return refusal;
+
+        // Remove The Match Information From The Distributed Cache Now That The Database Snapshot Is The Single Source Of Truth
+        await DistributedCache.RemoveMatchInformation(form.MatchStats.MatchID);
 
         // Resubmitted Statistics Show That The Match Is Over, So Its Locks Are Lifted
         await LiftMatchLocks(form.ServerID.Value, form.MatchStats.MatchID);

@@ -68,4 +68,32 @@ internal static class StatisticsSubmissionTestsHelper
 
         return resubmission;
     }
+
+    /// <summary>
+    ///     Adds a player who lost the match to a form which <see cref="BuildSubmission"/> or <see cref="BuildResubmission"/> builds, marked as a leaver when they were charged with a leave.
+    /// </summary>
+    public static void AddLosingPlayer(Dictionary<string, string> form, int position, string accountName, bool leaver)
+    {
+        string player = $"player_stats[{position}][Hero_Legionnaire]";
+
+        // The Player Statistics Take The Place Of The Empty Field Which Satisfies The Model Binder Without Them
+        form.Remove("player_stats");
+
+        form[$"{player}[nickname]"]     = accountName;
+        form[$"{player}[clan_id]"]      = "0";
+        form[$"{player}[team]"]         = "1";
+        form[$"{player}[position]"]     = $"{position}";
+        form[$"{player}[group_num]"]    = "-1";
+        form[$"{player}[benefit]"]      = "0";
+        form[$"{player}[hero_id]"]      = "0";
+        form[$"{player}[wins]"]         = "0";
+        form[$"{player}[losses]"]       = "1";
+        form[$"{player}[discos]"]       = leaver ? "1" : "0";
+        form[$"{player}[concedes]"]     = "0";
+        form[$"{player}[kicked]"]       = "0";
+        form[$"{player}[level]"]        = "1";
+        form[$"{player}[secs]"]         = "600";
+        form[$"{player}[pub_count]"]    = "1";
+        form[$"{player}[pub_skill]"]    = "0";
+    }
 }

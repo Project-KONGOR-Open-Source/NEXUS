@@ -338,7 +338,7 @@ public static class MatchCompletionRewardsHandler
     /// <summary>
     ///     Resolves the single <see cref="AccountStatisticsType"/> that every statistic for this match should accumulate into.
     ///     The cached <see cref="MatchInformation"/> is the authoritative signal when present.
-    ///     During a resubmission (after the distributed cache entry has been purged) it is unavailable, so the type is derived from the submitted match details instead.
+    ///     During a resubmission after the distributed cache entry has been purged, it is unavailable, so the type is derived from the submitted match details instead.
     /// </summary>
     private static AccountStatisticsType ResolveStatisticsType(MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics? matchParticipantStatistics)
     {
@@ -363,7 +363,7 @@ public static class MatchCompletionRewardsHandler
     /// <summary>
     ///     Derives the <see cref="AccountStatisticsType"/> from the submitted match details when no <see cref="MatchInformation"/> snapshot is available.
     ///     Mirrors the original API's classification (the public/ranked flags plus the map name) and never throws, defaulting to <see cref="AccountStatisticsType.Public"/>.
-    ///     The cooperative and reborn distinctions live only in the <see cref="MatchInformation.MatchType"/> enumeration, so a resubmission of one of those collapses to its closest flag-based equivalent.
+    ///     The cooperative and reborn distinctions live only in the <see cref="MatchInformation.MatchType"/> enumeration, so a resubmission of one of those without its match information collapses to its closest flag-based equivalent.
     ///     Without the participant's statistics, the match counts as unranked.
     /// </summary>
     private static AccountStatisticsType ResolveStatisticsTypeFromSubmission(string map, MatchParticipantStatistics? matchParticipantStatistics)

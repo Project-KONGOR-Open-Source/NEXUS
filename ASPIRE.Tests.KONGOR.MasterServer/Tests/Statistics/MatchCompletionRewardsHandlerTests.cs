@@ -305,7 +305,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
     {
         Account account = await SeedMainAccount("ranked.fallback@kongor.com", "RankedFallback");
 
-        // A Resubmission Has No Match Information Snapshot, So The Type Is Derived From The Submitted Flags And Map: A Ranked Match On "caldavar" Resolves To The Matchmaking Row, Not The Public Row
+        // A Resubmission Without Match Information Has No Snapshot, So The Type Is Derived From The Submitted Flags And Map: A Ranked Match On "caldavar" Resolves To The Matchmaking Row, Not The Public Row
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, publicMatch: 0, rankedMatch: 1, rankedSkillRatingChange: 7.0);
 
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
