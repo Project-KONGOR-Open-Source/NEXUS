@@ -185,6 +185,46 @@ public static partial class DistributedCacheExtensions
 
         await distributedCacheStore.HashDeleteAsync(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}");
 
+        await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
+    }
+
+    /// <summary>
+    ///     Removes the match server whose registration carries the session cookie, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries that session cookie, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
+    ///     Returns the match server which was removed, or <see langword="null"/> when no registration carries the session cookie.
+    /// </summary>
+    public static async Task<MatchServer?> RemoveMatchServerBySessionCookie(this IDatabase distributedCacheStore, string sessionCookie)
+    {
+        MatchServer? matchServer = await distributedCacheStore.GetMatchServerBySessionCookie(sessionCookie);
+
+        if (matchServer is null)
+            return null;
+
+        string field = $"{matchServer.HostAccountName}:{matchServer.Instance}";
+
+        RedisValue serializedMatchServer = await distributedCacheStore.HashGetAsync(MatchServersKey, field);
+
+        if (serializedMatchServer.IsNull || JsonSerializer.Deserialize<MatchServer>(serializedMatchServer.ToString())?.Cookie.Equals(sessionCookie) is not true)
+            return null;
+
+        // The Registration Is Deleted Only If It Is Still Exactly What Was Read, So That A Registration Which Replaced It After The Read Is Never Deleted
+        ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+        transaction.AddCondition(Condition.HashEqual(MatchServersKey, field, serializedMatchServer));
+
+        _ = transaction.HashDeleteAsync(MatchServersKey, field);
+
+        if (await transaction.ExecuteAsync() is false)
+            return null;
+
+        await distributedCacheStore.RemoveMatchLocksForServer(matchServer.ID);
+
+        await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
+
+        return matchServer;
+    }
+
+    private static async Task RemoveMatchServerFromItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
+    {
         // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
         // The Manager Is Left In Place Even When Its Last Server Is Removed, Because A Manager Legitimately Has No Servers While It Is Starting Up Or Respawning Them
         // An Idle Manager With No Live Session Is Reaped Separately On Its Own Liveness

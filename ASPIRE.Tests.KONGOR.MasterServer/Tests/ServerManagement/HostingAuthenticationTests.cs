@@ -561,6 +561,32 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     }
 
     [Test]
+    public async Task Shutdown_With_The_Session_Of_A_Match_Server_Which_Has_Registered_Again_Keeps_Its_New_Registration()
+    {
+        await InitialiseIn("Development");
+
+        string replacedSession = await AuthenticateMatchServer();
+
+        // The Replacement Registers Under The Same Server ID, With A New Session Cookie
+        string session = await AuthenticateMatchServer();
+
+        HttpResponseMessage response = await SendServerRequest("shutdown", new () { { "session", replacedSession } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServer.Cookie).IsEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(matchServer.ID);
+        }
+    }
+
+    [Test]
     public async Task Client_Connection_With_An_Unrecognised_Session_Returns_The_Account()
     {
         await InitialiseIn("Development");
