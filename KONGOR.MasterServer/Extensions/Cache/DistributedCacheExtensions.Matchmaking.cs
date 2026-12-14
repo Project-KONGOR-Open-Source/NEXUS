@@ -81,17 +81,15 @@ public static partial class DistributedCacheExtensions
         return matchServerManager;
     }
 
-    public static async Task RemoveMatchServerManagerByID(this IDatabase distributedCacheStore, int serverManagerID)
+    /// <summary>
+    ///     Removes the match server manager's registration, but only while it still carries the session cookie with which it was read, so that a match server manager which registered again in the meantime keeps its new registration.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveMatchServerManagerRegistration(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
     {
-        MatchServerManager? matchServerManager = await distributedCacheStore.GetMatchServerManagerByID(serverManagerID);
-
-        if (matchServerManager is null)
-            return;
-
         // Remove Only The Manager's Own Cache Entry; Its Match Servers Are Independent Hosts With Their Own Chat Sessions, And Are Reaped On Their Own Liveness (Sessionless Past The Grace Period, Or A Stale Status Heartbeat)
         // A Manager Going Away Must Not Tear Down Its Still-Live Servers, Which Would Otherwise Interrupt In-Progress Matches Whenever The Manager Merely Reconnects After A Transient Disconnect
         // The Same Holds For Its Copy-On-Write Master, A Non-Joinable Match Server Which The Manager Keeps Forking Its Match Servers From, And Which Is Reaped Once Its Heartbeat Is Stale
-        await distributedCacheStore.HashDeleteAsync(MatchServerManagersKey, matchServerManager.HostAccountName);
+        return await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServerManager>(MatchServerManagersKey, matchServerManager.HostAccountName, matchServerManager.Cookie, registration => registration.Cookie);
     }
 
     private const string MatchServersKey = "MATCH-SERVERS";

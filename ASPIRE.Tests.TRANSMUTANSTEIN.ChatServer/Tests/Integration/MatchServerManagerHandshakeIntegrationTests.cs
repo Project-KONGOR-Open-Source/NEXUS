@@ -64,7 +64,8 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
 
         finally
         {
-            await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
+            if (await distributedCache.GetMatchServerManagerByID(serverManagerID) is MatchServerManager cachedMatchServerManager)
+                await distributedCache.RemoveMatchServerManagerRegistration(cachedMatchServerManager);
         }
     }
 
@@ -121,7 +122,8 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
 
         finally
         {
-            await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
+            if (await distributedCache.GetMatchServerManagerByID(serverManagerID) is MatchServerManager cachedMatchServerManager)
+                await distributedCache.RemoveMatchServerManagerRegistration(cachedMatchServerManager);
         }
     }
 
@@ -196,7 +198,8 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
 
         finally
         {
-            await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
+            if (await distributedCache.GetMatchServerManagerByID(serverManagerID) is MatchServerManager cachedMatchServerManager)
+                await distributedCache.RemoveMatchServerManagerRegistration(cachedMatchServerManager);
         }
     }
 }

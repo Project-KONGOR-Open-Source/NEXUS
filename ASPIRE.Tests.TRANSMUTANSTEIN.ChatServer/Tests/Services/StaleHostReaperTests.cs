@@ -2,7 +2,7 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Services;
 
 /// <summary>
 ///     Tests for the reconciliation logic that decides which cached hosts the stale host reaper removes.
-///     Also tests that reaping a match server manager leaves its copy-on-write master in place, and that a copy-on-write master is reaped once its heartbeat is stale.
+///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, and that a host which registers again after a sweep has read its registration keeps its new registration.
 /// </summary>
 public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicationFactory webApplicationFactory)
 {
@@ -163,6 +163,46 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     }
 
     [Test]
+    public async Task A_Host_Which_Registers_Again_After_The_Sweep_Reads_Its_Registration_Keeps_Its_New_Registration()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        const string hostAccountName = "RELAUNCHED-HOST";
+
+        await distributedCache.SetMatchServer(hostAccountName, CreateMatchServer(hostAccountName));
+        await distributedCache.SetMatchServerManager(hostAccountName, CreateMatchServerManager(hostAccountName));
+
+        // Each Host Is Relaunched And Registers Again With A New Session Cookie Right After The Sweep Reads Its Registration, So The Sweep Judges The Registration Which It Read
+        MatchServer relaunchedMatchServer = CreateMatchServer(hostAccountName);
+        MatchServerManager relaunchedMatchServerManager = CreateMatchServerManager(hostAccountName);
+
+        bool relaunching = false;
+
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(
+            InterleavedDistributedCache.Wrap(distributedCache,
+                (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+                async cache => await cache.SetMatchServer(hostAccountName, relaunchedMatchServer)),
+            (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
+            async cache => await cache.SetMatchServerManager(hostAccountName, relaunchedMatchServerManager));
+
+        StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        await staleHostReaper.Sweep(Now);
+
+        relaunching = true;
+
+        await staleHostReaper.Sweep(Now + GracePeriod);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That((await distributedCache.GetMatchServerByID(relaunchedMatchServer.ID))?.Cookie).IsEqualTo(relaunchedMatchServer.Cookie);
+            await Assert.That((await distributedCache.GetMatchServerManagerByID(relaunchedMatchServerManager.ID))?.Cookie).IsEqualTo(relaunchedMatchServerManager.Cookie);
+        }
+    }
+
+    [Test]
     public async Task A_Copy_On_Write_Master_Is_Reaped_Only_Once_Its_Heartbeat_Is_Stale()
     {
         await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
@@ -187,6 +227,29 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
             await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(staleCopyOnWriteMaster.Cookie)).IsNull();
         }
     }
+
+    private static MatchServer CreateMatchServer(string hostAccountName) => new ()
+    {
+        HostAccountID = 1,
+        HostAccountName = hostAccountName,
+        ID = $"{hostAccountName}:1".GetDeterministicInt32Hash(),
+        Name = "TEST-SERVER",
+        MatchServerManagerID = null,
+        Instance = 1,
+        IPAddress = "127.0.0.1",
+        Port = 11235,
+        Location = "EU",
+        Description = "Test Server"
+    };
+
+    private static MatchServerManager CreateMatchServerManager(string hostAccountName) => new ()
+    {
+        HostAccountID = 1,
+        HostAccountName = hostAccountName,
+        ID = hostAccountName.GetDeterministicInt32Hash(),
+        MatchServerIDs = [],
+        IPAddress = "127.0.0.1"
+    };
 
     private static CopyOnWriteMaster CreateCopyOnWriteMaster(string hostAccountName, int? matchServerManagerID, DateTimeOffset lastHeartbeat) => new ()
     {

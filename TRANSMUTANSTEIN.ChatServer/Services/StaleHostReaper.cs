@@ -108,9 +108,18 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
         foreach (int matchServerID in staleMatchServerIDs)
         {
-            logger.LogInformation(@"Reaping Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerID);
+            // A Match Server Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
+            if (Context.MatchServerChatSessions.ContainsKey(matchServerID))
+                continue;
 
-            await distributedCacheStore.RemoveMatchServerByID(matchServerID);
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Which Registered Again In The Meantime Keeps Its New Registration
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
+
+            if (removal is RegistrationRemoval.Removed)
+                logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerID);
+
+            else
+                logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
         }
 
         // Reconcile Match Server Managers
@@ -126,9 +135,18 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
         foreach (int matchServerManagerID in staleMatchServerManagerIDs)
         {
-            logger.LogInformation(@"Reaping Stale Match Server Manager ID ""{MatchServerManagerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerManagerID);
+            // A Match Server Manager Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
+            if (Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID))
+                continue;
 
-            await distributedCacheStore.RemoveMatchServerManagerByID(matchServerManagerID);
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Manager Which Registered Again In The Meantime Keeps Its New Registration
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerManagerRegistration(matchServerManagers.Single(matchServerManager => matchServerManager.ID == matchServerManagerID));
+
+            if (removal is RegistrationRemoval.Removed)
+                logger.LogInformation(@"Reaped Stale Match Server Manager ID ""{MatchServerManagerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerManagerID);
+
+            else
+                logger.LogInformation(@"Stale Match Server Manager ID ""{MatchServerManagerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerManagerID, removal);
         }
 
         // Reap Stale Copy-On-Write Masters: A Copy-On-Write Master Has No Chat Session To Reconcile, So Its Heartbeat To The Master Server Is Its Only Sign Of Life, And It Outlives Its Manager Like A Match Server Does

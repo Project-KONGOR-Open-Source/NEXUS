@@ -459,7 +459,7 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
 
         MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
 
-        await distributedCache.RemoveMatchServerManagerByID(matchServerManager.ID);
+        await distributedCache.RemoveMatchServerManagerRegistration(matchServerManager);
 
         HttpResponseMessage heartbeatResponse = await SendHeartbeat(session);
 
