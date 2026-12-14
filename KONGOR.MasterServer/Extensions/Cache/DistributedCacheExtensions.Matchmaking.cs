@@ -239,7 +239,7 @@ public static partial class DistributedCacheExtensions
     internal static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
 
     /// <summary>
-    ///     How long the match information of a match is kept once its match server has started its next match, which shows that the match has ended, so that a leaver report which the match server sends again after a reconnection still finds the match.
+    ///     How long the match information of a match is kept once its match server has started its next match, which shows that the match has ended, or once the chat connection of its match server has closed, so that a leaver report which the match server sends again after a reconnection still finds the match.
     /// </summary>
     private static readonly TimeSpan MatchInformationLifetimeAfterTheMatch = TimeSpan.FromHours(1);
 
@@ -247,6 +247,7 @@ public static partial class DistributedCacheExtensions
     ///     Stores match information in the cache.
     ///     The match information of a new match never expires, because a match has no time limit, and its kind must be known for every leaver report, however late in the match.
     ///     It is removed once the statistics of the match have been stored, and it expires once the match server has started its next match, so that the match information of a match which never sends statistics does not outlive the server's next match.
+    ///     It also expires once the chat connection of the match server has closed, so that it does not outlive a match server which never comes back, but the match server's next accepted connection takes the expiry off the match information of its newest match, which may still be in progress.
     ///     Storing it again, as every heartbeat of the match server does, keeps its expiry, if it has one.
     /// </summary>
     public static async Task SetMatchInformation(this IDatabase distributedCacheStore, MatchInformation matchInformation)
@@ -257,13 +258,29 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
-    ///     Makes the match information of every match which the match server has hosted expire, once <see cref="MatchInformationLifetimeAfterTheMatch"/> has passed, because a match server hosts one match at a time, so its next match shows that they have ended.
+    ///     Makes the match information of every match which the match server has hosted expire, once <see cref="MatchInformationLifetimeAfterTheMatch"/> has passed, because a match server hosts one match at a time, so its next match shows that they have ended, and because a match server whose chat connection has closed may never come back to end them.
     ///     Match information which already expires keeps its expiry, so that a later match never extends the life of an earlier one.
     /// </summary>
     public static async Task ExpireMatchInformationOfMatchServer(this IDatabase distributedCacheStore, int serverID)
     {
         foreach ((RedisKey key, _) in await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID))
             await distributedCacheStore.KeyExpireAsync(key, MatchInformationLifetimeAfterTheMatch, ExpireWhen.HasNoExpiry);
+    }
+
+    /// <summary>
+    ///     Takes the expiry off the match information of the newest match which the match server has hosted, the only one which can still be in progress, because the match may have gone on while the chat connection of the match server was closed.
+    ///     The match information of its earlier matches keeps its expiry.
+    /// </summary>
+    public static async Task KeepMatchInformationOfNewestMatch(this IDatabase distributedCacheStore, int serverID)
+    {
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID);
+
+        if (entries.Count is 0)
+            return;
+
+        (RedisKey newestKey, _) = entries.MaxBy(entry => entry.MatchInformation.TimestampStarted);
+
+        await distributedCacheStore.KeyPersistAsync(newestKey);
     }
 
     /// <summary>

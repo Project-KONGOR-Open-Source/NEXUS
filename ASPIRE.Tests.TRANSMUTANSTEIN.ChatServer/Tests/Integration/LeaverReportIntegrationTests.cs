@@ -740,6 +740,143 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task A_Closed_Chat_Connection_Starts_The_Expiry_Of_The_Match_Information_Of_Its_Match_Server()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        int firstMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+        int secondMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            TimeSpan? firstLifetimeBeforeTheClose = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+
+            // A Match Server Which Closes Its Chat Connection And Never Comes Back Sends Neither Statistics Nor Another Match, So Its Match Information Must Not Be Kept For Ever
+            matchServer.Dispose();
+
+            bool secondExpires = await ChatTestProtocol.WaitUntil(async () => await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID)) is not null, FrameTimeout);
+
+            TimeSpan? firstLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+            TimeSpan? secondLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(secondExpires).IsTrue();
+                await Assert.That(secondLifetime > TimeSpan.Zero && secondLifetime <= TimeSpan.FromHours(1)).IsTrue();
+                await Assert.That(firstLifetime > TimeSpan.Zero && firstLifetime <= firstLifetimeBeforeTheClose).IsTrue();
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [firstMatchID, secondMatchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Reconnection_Of_A_Match_Server_Takes_The_Expiry_Off_The_Match_Information_Of_Its_Newest_Match_Only()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        int firstMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+        int secondMatchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+        TcpClient? reconnectedMatchServer = null;
+
+        try
+        {
+            matchServer.Dispose();
+
+            bool secondExpires = await ChatTestProtocol.WaitUntil(async () => await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID)) is not null, FrameTimeout);
+
+            // The Newest Match Is The Only One Which Can Still Be In Progress, So Its Match Information Must Not Expire Once The Match Server Is Back, While The Earlier Match Has Ended
+            reconnectedMatchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, session);
+
+            TimeSpan? firstLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(firstMatchID));
+            TimeSpan? secondLifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(secondMatchID));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(secondExpires).IsTrue();
+                await Assert.That(secondLifetime).IsNull();
+                await Assert.That(firstLifetime > TimeSpan.Zero).IsTrue();
+            }
+        }
+
+        finally
+        {
+            reconnectedMatchServer?.Dispose();
+
+            await RemoveMatchAndMatchServer(host, [firstMatchID, secondMatchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Which_Runs_On_After_Its_Match_Server_Reconnects_Keeps_Its_Match_Information_And_Its_Kind()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        int matchID = await StartMatch(masterServer, session, MatchType.AM_MATCHMAKING_MIDWARS, "midwars");
+
+        TcpClient? reconnectedMatchServer = null;
+
+        try
+        {
+            // The Chat Connection Drops And Comes Back While The Match Goes On
+            matchServer.Dispose();
+
+            bool expires = await ChatTestProtocol.WaitUntil(async () => await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchID)) is not null, FrameTimeout);
+
+            reconnectedMatchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, session);
+
+            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, "midwars", InMatchConnectionState);
+
+            TimeSpan? lifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchID));
+
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(reconnectedMatchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(expires).IsTrue();
+                await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(lifetime).IsNull();
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
+                await Assert.That(leaves.Single().StatisticsType).IsEqualTo(AccountStatisticsType.MidWars);
+            }
+        }
+
+        finally
+        {
+            reconnectedMatchServer?.Dispose();
+
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task Matches_Started_In_The_Same_Second_On_Two_Match_Servers_Keep_Their_Own_Information_Statistics_And_Leaves()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

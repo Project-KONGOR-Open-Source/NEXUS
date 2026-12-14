@@ -256,9 +256,65 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     private int CleanupCompleted;
 
     /// <summary>
+    ///     Guards each change of a match server's entry in the pool together with the change of its match information which it brings, so that the changes of its match information are applied in the order of the changes of its entry.
+    /// </summary>
+    private static readonly Lock PoolChanges = new ();
+
+    /// <summary>
+    ///     The latest change of the match information of each match server, by its ID, after which its next change is applied.
+    /// </summary>
+    private static readonly Dictionary<int, Task> MatchInformationChanges = [];
+
+    /// <summary>
+    ///     Applies a change of the match information of the match server once its earlier changes have been applied, and returns it.
+    ///     Must be called while <see cref="PoolChanges"/> is held, with the change of the match server's entry in the pool which brings it.
+    /// </summary>
+    private Task ChangeMatchInformation(int serverID, Func<IDatabase, Task> change)
+    {
+        Task earlierChanges = MatchInformationChanges.GetValueOrDefault(serverID) ?? Task.CompletedTask;
+
+        IDatabase distributedCacheStore = ServiceProvider.GetRequiredService<IDatabase>();
+
+        Task matchInformationChange = Task.Run(async () =>
+        {
+            await earlierChanges;
+
+            try
+            {
+                await change(distributedCacheStore);
+            }
+
+            catch (Exception exception)
+            {
+                Log.Error(exception, @"Failed To Change The Match Information Of Match Server ID ""{MatchServerID}""", serverID);
+            }
+        });
+
+        MatchInformationChanges[serverID] = matchInformationChange;
+
+        return matchInformationChange;
+    }
+
+    /// <summary>
+    ///     Makes this session the holder of its match server's entry in the pool, returning the session which held it before, if any, and the change which takes the expiry off the match information of the match server's newest match, which the close of an earlier connection started.
+    /// </summary>
+    public (MatchServerChatSession? ExistingSession, Task MatchInformationKept) RegisterInPool()
+    {
+        lock (PoolChanges)
+        {
+            Context.MatchServerChatSessions.TryGetValue(Metadata.ServerID, out MatchServerChatSession? existingSession);
+
+            Context.MatchServerChatSessions[Metadata.ServerID] = this;
+
+            return (existingSession, ChangeMatchInformation(Metadata.ServerID, distributedCacheStore => distributedCacheStore.KeepMatchInformationOfNewestMatch(Metadata.ServerID)));
+        }
+    }
+
+    /// <summary>
     ///     Removes this session from the in-memory pool, but only if the pool entry still maps to this exact session.
     ///     Returns whether this session was the current pool holder, so the caller tears down the shared host state (the distributed cache entry) only when this session genuinely owned it.
     ///     A session that has been superseded by a reconnecting one returns <see langword="false"/> and leaves the shared host state for its replacement.
+    ///     Removing the current holder starts the expiry of the match information of its match server, which the match server's next accepted connection takes off its newest match again.
     /// </summary>
     private bool RemoveFromPoolIfCurrentHolder()
     {
@@ -270,8 +326,19 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
         if (Metadata is null)
             return false;
 
-        // Remove The Pool Entry Only If It Still Maps To This Exact Session
-        if (Context.MatchServerChatSessions.TryRemove(new KeyValuePair<int, MatchServerChatSession>(Metadata.ServerID, this)))
+        bool removed;
+
+        lock (PoolChanges)
+        {
+            // Remove The Pool Entry Only If It Still Maps To This Exact Session
+            removed = Context.MatchServerChatSessions.TryRemove(new KeyValuePair<int, MatchServerChatSession>(Metadata.ServerID, this));
+
+            // The Match Server May Never Come Back To Send Statistics Or Start Another Match, So The Expiry Of Its Match Information Starts Now, Until Its Next Accepted Connection
+            if (removed)
+                ChangeMatchInformation(Metadata.ServerID, distributedCacheStore => distributedCacheStore.ExpireMatchInformationOfMatchServer(Metadata.ServerID));
+        }
+
+        if (removed)
         {
             Log.Information(@"Match Server ID ""{MatchServerID}"" Was Removed From The Match Server Pool", Metadata.ServerID);
 

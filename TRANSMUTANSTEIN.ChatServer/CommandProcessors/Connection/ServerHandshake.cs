@@ -117,10 +117,7 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         }
 
         // Register This Session As The Current Holder Before Superseding Any Previous One, So The Pool Never Briefly Exposes A Disposed Session To Concurrent Readers Such As Matchmaking Server Selection
-        Context.MatchServerChatSessions.TryGetValue(requestData.ServerID, out MatchServerChatSession? existingSession);
-
-        // Register Match Server
-        Context.MatchServerChatSessions[requestData.ServerID] = session;
+        (MatchServerChatSession? existingSession, Task matchInformationKept) = session.RegisterInPool();
 
         // Supersede Any Existing Session For This Match Server
         // The Host Is Reconnecting With Its Reused Session Cookie, So The Stale Socket Is Torn Down But The Distributed Cache Entry Is Preserved For This New Session
@@ -171,6 +168,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
 
         // Confirmation Echo Is Always Last So That It Only Appears After All Commands Have Been Processed
         remoteCommands.Add("echo Project KONGOR Remote Configuration Was Injected Successfully");
+
+        // The Match Server's Newest Match May Still Be In Progress, So Its Match Information No Longer Expires By The Time The Connection Is Accepted
+        await matchInformationKept;
 
         // Accept Connection And Send Configuration
         session
