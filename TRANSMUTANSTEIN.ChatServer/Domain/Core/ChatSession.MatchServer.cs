@@ -302,11 +302,13 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     {
         lock (PoolChanges)
         {
-            Context.MatchServerChatSessions.TryGetValue(Metadata.ServerID, out MatchServerChatSession? existingSession);
+            int serverID = Metadata.ServerID;
 
-            Context.MatchServerChatSessions[Metadata.ServerID] = this;
+            Context.MatchServerChatSessions.TryGetValue(serverID, out MatchServerChatSession? existingSession);
 
-            return (existingSession, ChangeMatchInformation(Metadata.ServerID, distributedCacheStore => distributedCacheStore.KeepMatchInformationOfNewestMatch(Metadata.ServerID)));
+            Context.MatchServerChatSessions[serverID] = this;
+
+            return (existingSession, ChangeMatchInformation(serverID, distributedCacheStore => distributedCacheStore.KeepMatchInformationOfNewestMatch(serverID)));
         }
     }
 
@@ -330,12 +332,14 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
         lock (PoolChanges)
         {
+            int serverID = Metadata.ServerID;
+
             // Remove The Pool Entry Only If It Still Maps To This Exact Session
-            removed = Context.MatchServerChatSessions.TryRemove(new KeyValuePair<int, MatchServerChatSession>(Metadata.ServerID, this));
+            removed = Context.MatchServerChatSessions.TryRemove(new KeyValuePair<int, MatchServerChatSession>(serverID, this));
 
             // The Match Server May Never Come Back To Send Statistics Or Start Another Match, So The Expiry Of Its Match Information Starts Now, Until Its Next Accepted Connection
             if (removed)
-                ChangeMatchInformation(Metadata.ServerID, distributedCacheStore => distributedCacheStore.ExpireMatchInformationOfMatchServer(Metadata.ServerID));
+                ChangeMatchInformation(serverID, distributedCacheStore => distributedCacheStore.ExpireMatchInformationOfMatchServer(serverID));
         }
 
         if (removed)
