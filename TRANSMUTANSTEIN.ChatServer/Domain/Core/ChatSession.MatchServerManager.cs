@@ -31,6 +31,21 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     }
 
     /// <summary>
+    ///     Refuses the server manager's connection with the reason which the server manager reports.
+    /// </summary>
+    public MatchServerManagerChatSession Reject(ChatProtocol.ChatRejectReason reason)
+    {
+        ChatBuffer reject = new ();
+
+        reject.WriteCommand(ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_REJECT);
+        reject.WriteInt8(Convert.ToByte(reason)); // Rejection Reason
+
+        Send(reject);
+
+        return this;
+    }
+
+    /// <summary>
     ///     Sends server manager configuration options.
     /// </summary>
     /// <param name="remoteCommands">Additional remote commands to execute.</param>

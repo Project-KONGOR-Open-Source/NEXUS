@@ -79,16 +79,14 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
 
         await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID: 1, Guid.CreateVersion7().ToString()));
 
-        ushort reply;
-
-        using (CancellationTokenSource timeout = new (FrameTimeout))
-            reply = await ChatTestProtocol.ReadCommand(stream, timeout.Token);
+        ChatBuffer? reject = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_REJECT, FrameTimeout);
 
         bool disconnected = await ChatTestProtocol.WaitForClose(stream, FrameTimeout);
 
         using (Assert.Multiple())
         {
-            await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
+            await Assert.That(reject).IsNotNull();
+            await Assert.That((ChatProtocol.ChatRejectReason?) reject?.ReadInt8()).IsEqualTo(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED);
             await Assert.That(disconnected).IsTrue();
         }
     }
