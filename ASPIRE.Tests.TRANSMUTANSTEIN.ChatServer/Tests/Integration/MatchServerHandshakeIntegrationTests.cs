@@ -104,6 +104,63 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
+    public async Task A_Match_Server_Accepted_Since_It_Was_Observed_Missing_Is_Given_A_Full_Grace_Period_When_It_Drops_Again()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = host.Services.GetRequiredService<StaleHostReaper>();
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        try
+        {
+            // The Match Server Has No Chat Session Yet, So The Sweep Observes It Missing
+            await staleHostReaper.Sweep(now);
+
+            using TcpClient client = await host.ConnectMatchServerAsync();
+
+            NetworkStream stream = client.GetStream();
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerHandshake(serverID, cookie));
+
+            ushort reply;
+
+            using (CancellationTokenSource timeout = new (TimeSpan.FromSeconds(10)))
+                reply = await ChatTestProtocol.ReadCommand(stream, timeout.Token);
+
+            // The Connection Drops Again Before Any Sweep Sees Its Session
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerDisconnect());
+
+            bool leftThePool = await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.ContainsKey(serverID) is false, TimeSpan.FromSeconds(10));
+
+            await staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
+
+            MatchServer? registration = await distributedCache.GetMatchServerByID(serverID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_ACCEPT);
+                await Assert.That(leftThePool).IsTrue();
+                await Assert.That(registration?.Cookie).IsEqualTo(cookie);
+            }
+        }
+
+        finally
+        {
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
     public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

@@ -1,7 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_CONNECT)]
-public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext) : IAsynchronousCommandProcessor<MatchServerManagerChatSession>
+public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerManagerChatSession>
 {
     public async Task Process(MatchServerManagerChatSession session, ChatBuffer buffer)
     {
@@ -106,6 +106,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
 
             existingSession.Supersede();
         }
+
+        // The Accepted Handshake Shows That The Manager Is Running, So A Later Absence Is Given A Full Grace Period Before Its Registration Is Reaped
+        staleHostReaper.ForgetMissingMatchServerManager(requestData.ServerManagerID);
 
         Log.Information(@"Match Server Manager Connection Accepted - Manager ID: ""{MatchServerManagerID}"", Host Account: ""{HostAccountName}"", Address: ""{MatchServerManagerAddress}""",
             requestData.ServerManagerID, manager.HostAccountName, manager.IPAddress);

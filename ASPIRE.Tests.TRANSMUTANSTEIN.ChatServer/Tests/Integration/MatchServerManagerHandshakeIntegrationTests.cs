@@ -69,6 +69,63 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
     }
 
     [Test]
+    public async Task A_Match_Server_Manager_Accepted_Since_It_Was_Observed_Missing_Is_Given_A_Full_Grace_Period_When_It_Drops_Again()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverManagerID = hostAccountName.GetDeterministicInt32Hash();
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServerManager(host.Services, serverManagerID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = host.Services.GetRequiredService<StaleHostReaper>();
+
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+
+        try
+        {
+            // The Manager Has No Chat Session Yet, So The Sweep Observes It Missing
+            await staleHostReaper.Sweep(now);
+
+            using TcpClient manager = await host.ConnectMatchServerManagerAsync();
+
+            NetworkStream stream = manager.GetStream();
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID, cookie));
+
+            ushort reply;
+
+            using (CancellationTokenSource timeout = new (FrameTimeout))
+                reply = await ChatTestProtocol.ReadCommand(stream, timeout.Token);
+
+            // The Connection Drops Again Before Any Sweep Sees Its Session
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerDisconnect());
+
+            bool leftThePool = await ChatTestProtocol.WaitUntil(() => Context.MatchServerManagerChatSessions.ContainsKey(serverManagerID) is false, FrameTimeout);
+
+            await staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
+
+            MatchServerManager? registration = await distributedCache.GetMatchServerManagerByID(serverManagerID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_ACCEPT);
+                await Assert.That(leftThePool).IsTrue();
+                await Assert.That(registration?.Cookie).IsEqualTo(cookie);
+            }
+        }
+
+        finally
+        {
+            await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
+        }
+    }
+
+    [Test]
     public async Task A_Match_Server_Manager_With_An_Unknown_Cookie_Receives_Its_Reject_And_Is_Disconnected()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

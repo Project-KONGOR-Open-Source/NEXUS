@@ -129,7 +129,8 @@ public class TRANSMUTANSTEIN
         builder.Services.AddHostedService<MatchLockRefusalMonitor>();
 
         // Register The Stale Host Reaper That Removes Cached Match Servers And Managers With No Live Chat Session
-        builder.Services.AddHostedService<StaleHostReaper>();
+        builder.Services.AddSingleton<StaleHostReaper>();
+        builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<StaleHostReaper>());
 
         // Register The General Chat Channel Compactor That Consolidates The Members Of The General Channels Into As Few Channels As They Need
         builder.Services.AddHostedService<GeneralChatChannelCompactor>();

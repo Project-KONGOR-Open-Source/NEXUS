@@ -1,7 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_CONNECT)]
-public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, IOptions<MatchServerSettings> matchServerSettings) : IAsynchronousCommandProcessor<MatchServerChatSession>
+public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, IOptions<MatchServerSettings> matchServerSettings, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerChatSession>
 {
     public async Task Process(MatchServerChatSession session, ChatBuffer buffer)
     {
@@ -127,6 +127,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
 
             existingSession.Supersede();
         }
+
+        // The Accepted Handshake Shows That The Match Server Is Running, So A Later Absence Is Given A Full Grace Period Before Its Registration Is Reaped
+        staleHostReaper.ForgetMissingMatchServer(requestData.ServerID);
 
         // Hydrate The Session Metadata With The Server's Advertised Location From The Distributed Cache, So That Operational Telemetry Can Aggregate Servers Per Region Before The First Status Update Arrives
         session.Metadata.Location = server.Location;

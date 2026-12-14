@@ -10,11 +10,13 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
 
     private static readonly TimeSpan GracePeriod = TimeSpan.FromMinutes(2);
 
+    private const string SessionCookie = "SESSION-COOKIE";
+
     [Test]
     public async Task A_Host_With_A_Live_Session_Is_Never_Reaped()
     {
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([1, 2], [1, 2], new Dictionary<int, DateTimeOffset>(), Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, SessionCookie), (2, SessionCookie)], [1, 2], new Dictionary<int, StaleHostReaper.MissingHost>(), Now, GracePeriod);
 
         using (Assert.Multiple())
         {
@@ -26,14 +28,14 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     [Test]
     public async Task A_Missing_Host_Is_Marked_On_First_Observation_And_Not_Reaped()
     {
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([1], [], new Dictionary<int, DateTimeOffset>(), Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, SessionCookie)], [], new Dictionary<int, StaleHostReaper.MissingHost>(), Now, GracePeriod);
 
         using (Assert.Multiple())
         {
             await Assert.That(toReap.Count).IsEqualTo(0);
             await Assert.That(nextFirstObservedMissing.ContainsKey(1)).IsTrue();
-            await Assert.That(nextFirstObservedMissing[1]).IsEqualTo(Now);
+            await Assert.That(nextFirstObservedMissing[1]).IsEqualTo(new StaleHostReaper.MissingHost(SessionCookie, Now));
         }
     }
 
@@ -42,21 +44,21 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     {
         DateTimeOffset firstObserved = Now - TimeSpan.FromSeconds(30);
 
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([1], [], new Dictionary<int, DateTimeOffset> { [1] = firstObserved }, Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, SessionCookie)], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, firstObserved) }, Now, GracePeriod);
 
         using (Assert.Multiple())
         {
             await Assert.That(toReap.Count).IsEqualTo(0);
-            await Assert.That(nextFirstObservedMissing[1]).IsEqualTo(firstObserved);
+            await Assert.That(nextFirstObservedMissing[1]).IsEqualTo(new StaleHostReaper.MissingHost(SessionCookie, firstObserved));
         }
     }
 
     [Test]
     public async Task A_Missing_Host_Beyond_The_Grace_Period_Is_Reaped()
     {
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([1], [], new Dictionary<int, DateTimeOffset> { [1] = Now - TimeSpan.FromMinutes(3) }, Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, SessionCookie)], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, Now - TimeSpan.FromMinutes(3)) }, Now, GracePeriod);
 
         using (Assert.Multiple())
         {
@@ -66,10 +68,24 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     }
 
     [Test]
+    public async Task A_Missing_Host_Whose_Registration_Was_Renewed_Starts_Its_Grace_Period_Afresh()
+    {
+        // The Host Exited And Was Relaunched, And Its New Registration Under The Same Identifier Carries A New Session Cookie
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, "RENEWED-SESSION-COOKIE")], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, Now - TimeSpan.FromMinutes(3)) }, Now, GracePeriod);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(toReap.Count).IsEqualTo(0);
+            await Assert.That(nextFirstObservedMissing[1]).IsEqualTo(new StaleHostReaper.MissingHost("RENEWED-SESSION-COOKIE", Now));
+        }
+    }
+
+    [Test]
     public async Task A_Host_That_Reconnected_Within_The_Grace_Period_Clears_Its_Mark()
     {
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([1], [1], new Dictionary<int, DateTimeOffset> { [1] = Now - TimeSpan.FromSeconds(90) }, Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([(1, SessionCookie)], [1], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, Now - TimeSpan.FromSeconds(90)) }, Now, GracePeriod);
 
         using (Assert.Multiple())
         {
@@ -81,8 +97,8 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     [Test]
     public async Task A_Host_No_Longer_In_The_Cache_Is_Dropped_From_The_Pending_Marks()
     {
-        (List<int> toReap, Dictionary<int, DateTimeOffset> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([], [], new Dictionary<int, DateTimeOffset> { [1] = Now - TimeSpan.FromSeconds(30) }, Now, GracePeriod);
+        (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
+            StaleHostReaper.Reconcile([], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, Now - TimeSpan.FromSeconds(30)) }, Now, GracePeriod);
 
         using (Assert.Multiple())
         {

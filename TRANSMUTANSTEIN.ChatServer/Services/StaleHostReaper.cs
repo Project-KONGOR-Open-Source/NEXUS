@@ -13,7 +13,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     /// <summary>
     ///     A grace period comfortably larger than the host reconnection window (approximately fifteen to forty-five seconds) so that briefly-disconnected or newly-authenticated hosts are not reaped before they establish or re-establish their chat session.
     /// </summary>
-    private static readonly TimeSpan StaleGracePeriod = TimeSpan.FromMinutes(2);
+    internal static readonly TimeSpan StaleGracePeriod = TimeSpan.FromMinutes(2);
 
     /// <summary>
     ///     The maximum age of a match server's last status update before its chat session is treated as a hung "zombie" and forcibly terminated, even though its socket is still open.
@@ -28,9 +28,37 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     /// </summary>
     public static bool SessionIsStale(DateTimeOffset lastStatusUpdate, DateTimeOffset now, TimeSpan staleThreshold) => now - lastStatusUpdate > staleThreshold;
 
-    private Dictionary<int, DateTimeOffset> MatchServersFirstObservedMissing { get; set; } = [];
+    /// <summary>
+    ///     A cached host which was observed without a live chat session: the session cookie of its registration at the time, and the instant at which it was first observed missing.
+    /// </summary>
+    public readonly record struct MissingHost(string SessionCookie, DateTimeOffset FirstObservedMissing);
 
-    private Dictionary<int, DateTimeOffset> MatchServerManagersFirstObservedMissing { get; set; } = [];
+    /// <summary>
+    ///     Guards the "first observed missing" marks, which an accepted handshake clears while a sweep may be reconciling them.
+    /// </summary>
+    private readonly Lock MissingHostsLock = new ();
+
+    private Dictionary<int, MissingHost> MatchServersFirstObservedMissing { get; set; } = [];
+
+    private Dictionary<int, MissingHost> MatchServerManagersFirstObservedMissing { get; set; } = [];
+
+    /// <summary>
+    ///     Forgets that the match server was observed missing, because its accepted handshake shows that it is running, so that a later absence is reaped only after a full grace period, even when no sweep saw the session in between.
+    /// </summary>
+    public void ForgetMissingMatchServer(int matchServerID)
+    {
+        lock (MissingHostsLock)
+            MatchServersFirstObservedMissing.Remove(matchServerID);
+    }
+
+    /// <summary>
+    ///     Forgets that the match server manager was observed missing, because its accepted handshake shows that it is running, so that a later absence is reaped only after a full grace period, even when no sweep saw the session in between.
+    /// </summary>
+    public void ForgetMissingMatchServerManager(int matchServerManagerID)
+    {
+        lock (MissingHostsLock)
+            MatchServerManagersFirstObservedMissing.Remove(matchServerManagerID);
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -70,10 +98,13 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         // Reconcile Match Servers
         List<MatchServer> matchServers = await distributedCacheStore.GetMatchServers();
 
-        (List<int> staleMatchServerIDs, Dictionary<int, DateTimeOffset> nextMatchServersFirstObservedMissing) = Reconcile(
-            matchServers.Select(matchServer => matchServer.ID), Context.MatchServerChatSessions.Keys, MatchServersFirstObservedMissing, now, StaleGracePeriod);
+        List<int> staleMatchServerIDs;
 
-        MatchServersFirstObservedMissing = nextMatchServersFirstObservedMissing;
+        lock (MissingHostsLock)
+        {
+            (staleMatchServerIDs, MatchServersFirstObservedMissing) = Reconcile(
+                matchServers.Select(matchServer => (matchServer.ID, matchServer.Cookie)), Context.MatchServerChatSessions.Keys, MatchServersFirstObservedMissing, now, StaleGracePeriod);
+        }
 
         foreach (int matchServerID in staleMatchServerIDs)
         {
@@ -85,10 +116,13 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         // Reconcile Match Server Managers
         List<MatchServerManager> matchServerManagers = await distributedCacheStore.GetMatchServerManagers();
 
-        (List<int> staleMatchServerManagerIDs, Dictionary<int, DateTimeOffset> nextMatchServerManagersFirstObservedMissing) = Reconcile(
-            matchServerManagers.Select(matchServerManager => matchServerManager.ID), Context.MatchServerManagerChatSessions.Keys, MatchServerManagersFirstObservedMissing, now, StaleGracePeriod);
+        List<int> staleMatchServerManagerIDs;
 
-        MatchServerManagersFirstObservedMissing = nextMatchServerManagersFirstObservedMissing;
+        lock (MissingHostsLock)
+        {
+            (staleMatchServerManagerIDs, MatchServerManagersFirstObservedMissing) = Reconcile(
+                matchServerManagers.Select(matchServerManager => (matchServerManager.ID, matchServerManager.Cookie)), Context.MatchServerManagerChatSessions.Keys, MatchServerManagersFirstObservedMissing, now, StaleGracePeriod);
+        }
 
         foreach (int matchServerManagerID in staleMatchServerManagerIDs)
         {
@@ -113,36 +147,39 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
     /// <summary>
     ///     Determines which cached host identifiers should be reaped: those without a live in-memory session that have remained missing for at least the grace period.
-    ///     Returns the identifiers to reap and the next "first observed missing" map to carry into the following sweep, so that an entry must be continuously missing across the grace period before it is removed.
+    ///     Returns the identifiers to reap and the next "first observed missing" map to carry into the following sweep, so that an entry must be continuously missing across the grace period, under the same registration, before it is removed.
     /// </summary>
-    /// <param name="cachedIdentifiers">The host identifiers currently present in the distributed cache.</param>
+    /// <param name="cachedHosts">The identifiers of the hosts currently present in the distributed cache, each with the session cookie of its registration.</param>
     /// <param name="liveIdentifiers">The host identifiers with a live in-memory chat session.</param>
-    /// <param name="firstObservedMissing">The instant at which each currently-missing identifier was first observed to be missing, carried over from the previous sweep.</param>
+    /// <param name="firstObservedMissing">The instant at which each currently-missing identifier was first observed to be missing, with the session cookie of its registration at the time, carried over from the previous sweep.</param>
     /// <param name="now">The current instant.</param>
     /// <param name="gracePeriod">The duration a cached identifier must remain missing before it is reaped.</param>
-    public static (List<int> ToReap, Dictionary<int, DateTimeOffset> NextFirstObservedMissing) Reconcile
+    public static (List<int> ToReap, Dictionary<int, MissingHost> NextFirstObservedMissing) Reconcile
     (
-        IEnumerable<int> cachedIdentifiers, IEnumerable<int> liveIdentifiers, IReadOnlyDictionary<int, DateTimeOffset> firstObservedMissing, DateTimeOffset now, TimeSpan gracePeriod
+        IEnumerable<(int Identifier, string SessionCookie)> cachedHosts, IEnumerable<int> liveIdentifiers, IReadOnlyDictionary<int, MissingHost> firstObservedMissing, DateTimeOffset now, TimeSpan gracePeriod
     )
     {
         HashSet<int> liveIdentifierSet = [.. liveIdentifiers];
 
         List<int> toReap = [];
-        Dictionary<int, DateTimeOffset> nextFirstObservedMissing = [];
+        Dictionary<int, MissingHost> nextFirstObservedMissing = [];
 
-        foreach (int identifier in cachedIdentifiers)
+        foreach ((int identifier, string sessionCookie) in cachedHosts)
         {
             // A Live Session Exists, So The Host Is Not Stale; Any Pending Mark Is Cleared By Not Carrying It Forward
             if (liveIdentifierSet.Contains(identifier))
                 continue;
 
-            DateTimeOffset observedMissingAt = firstObservedMissing.TryGetValue(identifier, out DateTimeOffset previouslyObserved) ? previouslyObserved : now;
+            // A Registration Renewed Since The Host Was First Observed Missing, As That Of A Relaunched Host Is, Starts Its Grace Period Afresh
+            DateTimeOffset observedMissingAt = firstObservedMissing.TryGetValue(identifier, out MissingHost previouslyObserved) && previouslyObserved.SessionCookie.Equals(sessionCookie)
+                ? previouslyObserved.FirstObservedMissing
+                : now;
 
             if (now - observedMissingAt >= gracePeriod)
                 toReap.Add(identifier);
 
             else
-                nextFirstObservedMissing[identifier] = observedMissingAt;
+                nextFirstObservedMissing[identifier] = new MissingHost(sessionCookie, observedMissingAt);
         }
 
         return (toReap, nextFirstObservedMissing);
