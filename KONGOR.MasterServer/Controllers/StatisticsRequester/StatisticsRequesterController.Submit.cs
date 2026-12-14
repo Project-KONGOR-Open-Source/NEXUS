@@ -142,7 +142,7 @@ public partial class StatisticsRequesterController
                 if (await AnyRefusedRowIsStored(form.MatchStats.MatchID, refusedRows) is false)
                     throw;
 
-                Logger.LogInformation(@"A Leaver Report Recorded A Leave In Match ID ""{MatchID}"" While Its Statistics Were Being Stored, So The Statistics Are Staged Again", form.MatchStats.MatchID);
+                Logger.LogInformation(@"Another Request Stored Part Of The Statistics Of Match ID ""{MatchID}"" While They Were Being Stored, So They Are Staged Again", form.MatchStats.MatchID);
             }
         }
     }
