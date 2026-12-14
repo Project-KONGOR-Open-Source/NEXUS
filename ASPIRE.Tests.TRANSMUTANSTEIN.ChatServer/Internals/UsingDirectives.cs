@@ -20,6 +20,7 @@ global using Microsoft.AspNetCore.Builder;
 global using Microsoft.AspNetCore.Connections;
 global using Microsoft.AspNetCore.Hosting;
 global using Microsoft.AspNetCore.Mvc.Testing;
+global using Microsoft.Data.SqlClient;
 global using Microsoft.EntityFrameworkCore;
 global using Microsoft.EntityFrameworkCore.Diagnostics;
 global using Microsoft.Extensions.DependencyInjection;
@@ -45,6 +46,7 @@ global using MERRICK.DatabaseContext.Entities.Utility;
 
 global using System.Buffers;
 global using System.Collections.Concurrent;
+global using System.Diagnostics;
 global using System.IO.Pipelines;
 global using System.Net;
 global using System.Net.Sockets;

@@ -138,4 +138,30 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         await Assert.That(quitDelivered).IsTrue();
     }
+
+    [Test]
+    public async Task The_Database_Context_Of_A_Command_Is_Disposed_Once_The_Command_Has_Finished()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        using DatabaseContextObserver observer = new (host.DatabaseConnectionString);
+
+        // The Handshake Reads The Host Account Of The Match Server Through The Database Context Of The Command
+        using TcpClient client = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+        bool everyContextDisposed = await ChatTestProtocol.WaitUntil(() => observer.LiveContextsCount is 0, TimeSpan.FromSeconds(10));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(observer.InitialisedContextsCount).IsGreaterThan(0);
+            await Assert.That(everyContextDisposed).IsTrue();
+        }
+    }
 }

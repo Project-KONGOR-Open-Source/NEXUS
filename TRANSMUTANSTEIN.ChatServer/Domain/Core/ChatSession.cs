@@ -227,7 +227,10 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
             if (HostEnvironment.IsDevelopment())
                 Log.Debug("Processing Command {Command} ({CommandName})", $"0x{command:X4}", commandType.Name);
 
-            if (GetCommandTypeInstance(commandType) is { } commandTypeInstance)
+            // The Command Resolves Its Services From Its Own Scope, Which Releases The Services That It Owns, Such As The Database Context, Once The Command Has Finished
+            await using AsyncServiceScope commandServices = ServiceProvider.CreateAsyncScope();
+
+            if (GetCommandTypeInstance(commandServices.ServiceProvider, commandType) is { } commandTypeInstance)
             {
                 try
                 {
@@ -299,9 +302,9 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
         return type;
     }
 
-    private CommandProcessorInstance? GetCommandTypeInstance(Type type)
+    private CommandProcessorInstance? GetCommandTypeInstance(IServiceProvider commandServices, Type type)
     {
-        object instance = ActivatorUtilities.CreateInstance(ServiceProvider, type);
+        object instance = ActivatorUtilities.CreateInstance(commandServices, type);
 
         Type? syncInterface = type.GetInterfaces()
             .SingleOrDefault(interfaceType => interfaceType.IsGenericType && interfaceType.GetGenericTypeDefinition() == typeof(ISynchronousCommandProcessor<>));
