@@ -251,7 +251,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
     /// <summary>
     ///     Tracks whether the cleanup has already run for this session.
-    ///     Required because the graceful (<see cref="Terminate"/>), dropped (<see cref="OnDisconnected"/>), and superseded (<see cref="Supersede"/>) paths can all be reached for the same session, and only one of them should take effect.
+    ///     Required because the immediate (<see cref="Terminate"/>), dropped (<see cref="OnDisconnected"/>), and superseded (<see cref="Supersede"/>) paths can all be reached for the same session, and only one of them should take effect.
     /// </summary>
     private int CleanupCompleted;
 
@@ -371,7 +371,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
-    ///     Performs an immediate, authoritative teardown of this session, reached on a graceful shutdown, a rejected handshake, or when the <see cref="StaleHostReaper"/> reaps a hung session.
+    ///     Performs an immediate, authoritative teardown of this session, reached on a KILLED status, a rejected handshake, or when the <see cref="StaleHostReaper"/> reaps a hung session.
     ///     The distributed cache entry is removed right away, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the reaper to reconcile after its grace period.
     /// </summary>
     public async Task Terminate(IDatabase distributedCacheStore)
@@ -395,7 +395,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     /// <summary>
     ///     Invoked by the TCP transport after the underlying socket has been closed (graceful disconnect, network drop, crash, or keep-alive timeout).
     ///     On a dropped connection, it removes the in-memory session so the server is never selected for a match, but deliberately leaves the distributed cache entry in place for the <see cref="StaleHostReaper"/> to reconcile.
-    ///     When the disconnect is graceful, <see cref="Terminate"/> has already torn the session down, so there is nothing left for this method to do.
+    ///     When <see cref="Terminate"/> has already torn the session down, there is nothing left for this method to do.
     /// </summary>
     protected override void OnDisconnected()
     {
@@ -405,7 +405,8 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
             The Session Is Removed From The In-Memory Pool (Which Excludes It From Match Selection), But The Distributed Cache Entry Is Left In Place
             A Dropped Connection Is Frequently A Brief Reconnect: The Host Reuses Its Session Cookie, And The Handshake Validates That Cookie Against The Cache Entry, So Tearing The Entry Down Here Would Reject The Reconnect
             If The Host Does Not Reconnect, The <see cref="StaleHostReaper"/> Reaps The Now-Sessionless Cache Entry After Its Grace Period
-            A Graceful Shutdown Still Tears Down Immediately Via "Terminate"
+            The Match Server's Disconnect Message Ends The Session This Way Too, Because The Match Server Sends It Before Every Reconnection
+            A Match Server Which Shuts Down Has Its Cache Entry Removed At Once By Its "shutdown" Request To The Master Server
          */
 
         base.OnDisconnected();

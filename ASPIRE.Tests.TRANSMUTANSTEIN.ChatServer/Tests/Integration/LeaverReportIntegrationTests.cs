@@ -917,6 +917,63 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task A_Match_Server_Which_Sends_Its_Disconnect_Before_It_Reconnects_Keeps_Its_Session_For_Its_Heartbeats_And_Statistics()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (_, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+        TcpClient? reconnectedMatchServer = null;
+
+        try
+        {
+            // The Match Server Sends Its Disconnect Before Every Reconnection, As After Its Chat Connection Times Out During A Long Frame, And Not Only When It Shuts Down
+            await ChatTestProtocol.WriteFrame(matchServer.GetStream(), ChatTestProtocol.BuildServerDisconnect());
+
+            bool disconnected = await ChatTestProtocol.WaitForClose(matchServer.GetStream(), FrameTimeout);
+
+            reconnectedMatchServer = await host.ConnectMatchServerAsync();
+
+            NetworkStream reconnectedStream = reconnectedMatchServer.GetStream();
+
+            await ChatTestProtocol.WriteFrame(reconnectedStream, ChatTestProtocol.BuildServerHandshake(serverID, session));
+
+            ushort reply;
+
+            using (CancellationTokenSource timeout = new (FrameTimeout))
+                reply = await ChatTestProtocol.ReadCommand(reconnectedStream, timeout.Token);
+
+            HttpResponseMessage heartbeat = await SendHeartbeat(masterServer, session, "caldavar", InMatchConnectionState);
+
+            string heartbeatReply = await heartbeat.Content.ReadAsStringAsync();
+
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: false);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(disconnected).IsTrue();
+                await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_ACCEPT);
+                await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(heartbeatReply).DoesNotContain("auth_failure");
+                await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            }
+        }
+
+        finally
+        {
+            reconnectedMatchServer?.Dispose();
+
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task Matches_Started_In_The_Same_Second_On_Two_Match_Servers_Keep_Their_Own_Information_Statistics_And_Leaves()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

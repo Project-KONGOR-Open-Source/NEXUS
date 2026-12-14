@@ -331,6 +331,15 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildServerDisconnect()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_DISCONNECT);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildAnnounceMatch(int correlationID, int matchID)
     {
         ChatBuffer buffer = new ();
