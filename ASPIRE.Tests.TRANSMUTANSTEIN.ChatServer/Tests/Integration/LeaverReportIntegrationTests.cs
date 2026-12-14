@@ -917,13 +917,13 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
-    public async Task A_Match_Server_Which_Sends_Its_Disconnect_Before_It_Reconnects_Keeps_Its_Session_For_Its_Heartbeats_And_Statistics()
+    public async Task A_Match_Server_Which_Sends_Its_Disconnect_Before_It_Reconnects_Keeps_Its_Session_For_Its_Heartbeats_Leaver_Reports_And_Statistics()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
         await using MasterServerHost masterServer = MasterServerHost.Start(host);
 
-        (_, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
 
         (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
 
@@ -953,7 +953,11 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
 
             string heartbeatReply = await heartbeat.Content.ReadAsStringAsync();
 
-            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: false);
+            (int AccountID, int MatchID)? acknowledgement = await ReportLeaver(reconnectedMatchServer, accountID, matchID);
+
+            List<MatchLeave> leaves = await ReadLeaves(host, accountID);
+
+            HttpResponseMessage submission = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", accountName, leaver: true);
 
             using (Assert.Multiple())
             {
@@ -961,6 +965,8 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
                 await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_ACCEPT);
                 await Assert.That(heartbeat.StatusCode).IsEqualTo(HttpStatusCode.OK);
                 await Assert.That(heartbeatReply).DoesNotContain("auth_failure");
+                await Assert.That(acknowledgement).IsEqualTo((accountID, matchID));
+                await Assert.That(leaves.Count).IsEqualTo(1);
                 await Assert.That(submission.StatusCode).IsEqualTo(HttpStatusCode.OK);
             }
         }

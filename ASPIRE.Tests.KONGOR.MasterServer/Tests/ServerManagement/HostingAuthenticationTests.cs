@@ -6,7 +6,7 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.ServerManagement;
 ///     Also tests how the match server's "new_session" endpoint treats the server instance of the login, including the copy-on-write master (HON's "cowmaster") which Linux match server managers fork their match servers from, and which authenticates with an empty server instance.
 ///     The copy-on-write master is a non-joinable match server: it is registered apart from the match servers, whether or not its manager is registered, its heartbeat is accepted, and it outlives the removal of its manager.
 ///     Also tests how the match server endpoints answer a session which is not registered: with the "auth_failure" reply, which makes the match server authenticate again, where acting upon it is safe, with a plain rejection where acting upon it would crash the match server, and as usual where a player reconnecting to a match in progress depends on the reply.
-///     Also tests that the shutdown which a match server announces as it exits removes its registration.
+///     Also tests that the shutdown which a match server announces as it exits removes its registration, but not a registration which has replaced it, while an unknown session or a copy-on-write master's session removes no match server.
 ///     Also tests how the client connection request treats a player locked to a match in progress: another registered match server is refused, and the refusal is published, while the locked match server, an unrecognised session, and a copy-on-write master are always served, so that reconnecting to the match never breaks.
 ///     Also tests that the server list refuses a locked account, with an empty list and the refusal published.
 ///     Also tests the game cookie which the client connection request issues per account and match server: reconnecting keeps it, whether through the same match server, after that match server renews its session, or through an unrecognised session, while connecting to another match server replaces it, and a refused client connection leaves it unchanged.
@@ -557,6 +557,35 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
             await Assert.That(await distributedCache.GetMatchServerBySessionCookie(session)).IsNull();
             await Assert.That(matchServerManager.MatchServerIDs).IsEmpty();
+        }
+    }
+
+    [Test]
+    public async Task Shutdown_With_An_Unknown_Session_Or_A_Copy_On_Write_Master_Session_Removes_No_Match_Server()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        string copyOnWriteMasterSession = await AuthenticateCopyOnWriteMaster();
+
+        HttpResponseMessage unknownSessionResponse = await SendServerRequest("shutdown", new () { { "session", Guid.CreateVersion7().ToString() } });
+
+        HttpResponseMessage copyOnWriteMasterResponse = await SendServerRequest("shutdown", new () { { "session", copyOnWriteMasterSession } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(unknownSessionResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(copyOnWriteMasterResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServer.Cookie).IsEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(matchServer.ID);
+            await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(copyOnWriteMasterSession)).IsNotNull();
         }
     }
 
