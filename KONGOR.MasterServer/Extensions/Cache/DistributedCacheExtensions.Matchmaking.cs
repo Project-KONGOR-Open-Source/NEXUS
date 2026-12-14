@@ -189,49 +189,49 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
-    ///     Removes the match server whose registration carries the session cookie, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries that session cookie, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
-    ///     Returns the match server which was removed, or <see langword="null"/> when no registration carries the session cookie.
+    ///     Removes the match server's registration, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
     /// </summary>
-    public static async Task<MatchServer?> RemoveMatchServerBySessionCookie(this IDatabase distributedCacheStore, string sessionCookie)
+    public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
-        MatchServer? matchServer = await distributedCacheStore.GetMatchServerBySessionCookie(sessionCookie);
+        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}", matchServer.Cookie, registration => registration.Cookie);
 
-        if (matchServer is null)
-            return null;
-
-        if (await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}", sessionCookie, registration => registration.Cookie) is false)
-            return null;
+        if (removal is not RegistrationRemoval.Removed)
+            return removal;
 
         await distributedCacheStore.RemoveMatchLocksForServer(matchServer.ID);
 
         await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
 
-        return matchServer;
+        return removal;
     }
 
     /// <summary>
-    ///     Deletes the field of the hash when its registration carries the session cookie, but only while the field is still exactly what was read, so that a registration which replaced it after the read is never deleted.
-    ///     Returns whether the field was deleted.
+    ///     Deletes the field of the hash while its registration carries the session cookie, conditioned on the field being exactly what was read, so that a registration which replaced it after the read is never deleted.
+    ///     A write which keeps the session cookie, such as a status update or a heartbeat, makes the delete fail its condition, so the registration is read again and the delete tried again, for as long as the registration carries the session cookie.
     /// </summary>
-    private static async Task<bool> RemoveRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, string sessionCookie, Func<TRegistration, string> getSessionCookie)
+    private static async Task<RegistrationRemoval> RemoveRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, string sessionCookie, Func<TRegistration, string> getSessionCookie)
     {
-        RedisValue serializedRegistration = await distributedCacheStore.HashGetAsync(key, field);
+        while (true)
+        {
+            RedisValue serializedRegistration = await distributedCacheStore.HashGetAsync(key, field);
 
-        if (serializedRegistration.IsNull)
-            return false;
+            if (serializedRegistration.IsNull)
+                return RegistrationRemoval.AlreadyRemoved;
 
-        TRegistration? registration = JsonSerializer.Deserialize<TRegistration>(serializedRegistration.ToString());
+            TRegistration? registration = JsonSerializer.Deserialize<TRegistration>(serializedRegistration.ToString());
 
-        if (registration is null || getSessionCookie(registration).Equals(sessionCookie) is false)
-            return false;
+            if (registration is null || getSessionCookie(registration).Equals(sessionCookie) is false)
+                return RegistrationRemoval.Replaced;
 
-        ITransaction transaction = distributedCacheStore.CreateTransaction();
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
 
-        transaction.AddCondition(Condition.HashEqual(key, field, serializedRegistration));
+            transaction.AddCondition(Condition.HashEqual(key, field, serializedRegistration));
 
-        _ = transaction.HashDeleteAsync(key, field);
+            _ = transaction.HashDeleteAsync(key, field);
 
-        return await transaction.ExecuteAsync();
+            if (await transaction.ExecuteAsync())
+                return RegistrationRemoval.Removed;
+        }
     }
 
     private static async Task RemoveMatchServerFromItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
@@ -288,21 +288,10 @@ public static partial class DistributedCacheExtensions
         => await distributedCacheStore.HashDeleteAsync(CopyOnWriteMastersKey, hostAccountName);
 
     /// <summary>
-    ///     Removes the copy-on-write master whose registration carries the session cookie, but only while its registration still carries that session cookie, so that a copy-on-write master which registered again for the same host account in the meantime keeps its new registration.
-    ///     Returns the copy-on-write master which was removed, or <see langword="null"/> when no registration carries the session cookie.
+    ///     Removes the copy-on-write master's registration, but only while it still carries the session cookie with which it was read, so that a copy-on-write master which registered again for the same host account in the meantime keeps its new registration.
     /// </summary>
-    public static async Task<CopyOnWriteMaster?> RemoveCopyOnWriteMasterBySessionCookie(this IDatabase distributedCacheStore, string sessionCookie)
-    {
-        CopyOnWriteMaster? copyOnWriteMaster = await distributedCacheStore.GetCopyOnWriteMasterBySessionCookie(sessionCookie);
-
-        if (copyOnWriteMaster is null)
-            return null;
-
-        if (await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<CopyOnWriteMaster>(CopyOnWriteMastersKey, copyOnWriteMaster.HostAccountName, sessionCookie, registration => registration.Cookie) is false)
-            return null;
-
-        return copyOnWriteMaster;
-    }
+    public static async Task<RegistrationRemoval> RemoveCopyOnWriteMasterRegistration(this IDatabase distributedCacheStore, CopyOnWriteMaster copyOnWriteMaster)
+        => await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<CopyOnWriteMaster>(CopyOnWriteMastersKey, copyOnWriteMaster.HostAccountName, copyOnWriteMaster.Cookie, registration => registration.Cookie);
 
     internal static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
 
