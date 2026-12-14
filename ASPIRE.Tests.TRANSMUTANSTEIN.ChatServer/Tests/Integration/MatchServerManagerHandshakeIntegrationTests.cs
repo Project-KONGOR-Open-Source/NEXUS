@@ -69,6 +69,31 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
     }
 
     [Test]
+    public async Task A_Match_Server_Manager_With_An_Unknown_Cookie_Receives_Its_Reject_And_Is_Disconnected()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using TcpClient manager = await host.ConnectMatchServerManagerAsync();
+
+        NetworkStream stream = manager.GetStream();
+
+        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID: 1, Guid.CreateVersion7().ToString()));
+
+        ushort reply;
+
+        using (CancellationTokenSource timeout = new (FrameTimeout))
+            reply = await ChatTestProtocol.ReadCommand(stream, timeout.Token);
+
+        bool disconnected = await ChatTestProtocol.WaitForClose(stream, FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
+            await Assert.That(disconnected).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task A_Match_Server_Manager_Which_Reports_A_Drain_Keeps_Its_Session_And_Its_Registration()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

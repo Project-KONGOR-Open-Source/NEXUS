@@ -23,7 +23,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString($@"Chat Protocol Version Mismatch: Expected ""{ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION}"", Received ""{requestData.ChatProtocolVersion}""");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
@@ -41,7 +41,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString("The Session Cookie Provided For Chat Server Manager Authentication Is Invalid");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
@@ -57,7 +57,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString($@"Match Server Manager ID Mismatch: Received ""{manager.ID}""");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
@@ -75,7 +75,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString("Match Server Manager Host Account Not Found");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
@@ -94,7 +94,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString("The Match Server Manager Host Account Does Not Have Match Hosting Permissions");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
@@ -111,7 +111,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             rejectResponse.WriteString($@"Match Server Manager Host Account ID Mismatch: Received ""{manager.HostAccountID}""");
 
             session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session.Terminate();
 
             return;
         }
