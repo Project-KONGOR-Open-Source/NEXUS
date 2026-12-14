@@ -28,6 +28,11 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     /// </summary>
     private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    ///     How long a submission of statistics which must be answered is awaited, so that one which is never answered fails its test rather than holding it.
+    /// </summary>
+    private static readonly TimeSpan SubmissionTimeout = TimeSpan.FromSeconds(30);
+
     [Test]
     public async Task A_Report_Records_The_Leave_Once_And_Is_Acknowledged()
     {
@@ -519,6 +524,42 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
                     await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
                     await Assert.That(statistics.MatchesLost).IsEqualTo(1);
                 }
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
+    public async Task Statistics_Which_Name_The_Same_Account_Twice_Are_Refused_Without_Being_Staged_Again_For_Ever()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int accountID, string accountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            // The Save Refuses Its Own Rows, Which No Other Request Has Stored, So Staging The Statistics Again Would Be Refused Again
+            HttpResponseMessage response = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", [(accountName, true), (accountName, true)]).WaitAsync(SubmissionTimeout);
+
+            List<MatchParticipantStatistics> participantStatistics = await ReadParticipantStatisticsOfMatch(host, matchID);
+            AccountStatistics statistics = await ReadAccountStatistics(host, accountID, AccountStatisticsType.Public);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.InternalServerError);
+                await Assert.That(await ReadMatchStatistics(host, matchID)).IsNull();
+                await Assert.That(participantStatistics.Count).IsEqualTo(0);
+                await Assert.That(statistics.MatchesPlayed).IsEqualTo(0);
             }
         }
 

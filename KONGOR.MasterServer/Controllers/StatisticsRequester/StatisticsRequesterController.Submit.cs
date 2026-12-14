@@ -111,8 +111,8 @@ public partial class StatisticsRequesterController
 
     /// <summary>
     ///     Stores the statistics which <see cref="StageStatistics"/> stages.
-    ///     Another request can store a row which the save adds after the statistics have checked for it, as when the match server's report of a leave records the leave of a participant, and a unique index then refuses the whole save, so the statistics are staged again against the stored rows, which counts nothing twice, for as long as a save is refused.
-    ///     Each refused save leaves at least one more leave stored, so the participants of the match bound how often the statistics are staged again.
+    ///     Another request can store a row which the save adds after the statistics have checked for it, as when the match server's report of a leave records the leave of a participant, and a unique index then refuses the whole save, so the statistics are staged again against the stored rows, which counts nothing twice.
+    ///     They are staged again only while each refused save is followed by one of its rows being found stored, which they then no longer add, so the rows which they can add bound how often that happens, and a refusal which no stored row explains, as when the statistics name an account twice, surfaces as it is.
     ///     Returns the response to send instead when the statistics cannot be staged, or <see langword="null"/> once they are stored.
     /// </summary>
     private async Task<IActionResult?> StoreStatistics(StatsForSubmissionRequestForm form, MatchInformation? matchInformation, Func<MatchStatistics> createMatchStatistics)
@@ -133,12 +133,34 @@ public partial class StatisticsRequesterController
 
             catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
             {
+                List<object> refusedRows = [.. MerrickContext.ChangeTracker.Entries().Where(entry => entry.State is EntityState.Added).Select(entry => entry.Entity)];
+
                 // The Staged Changes Were Computed From What Was Stored Before The Other Request's Row, So They Are Discarded Rather Than Saved Again
                 MerrickContext.ChangeTracker.Clear();
+
+                // Without Another Request's Row To Explain It, The Refusal Comes From The Statistics Themselves, Which Staging Them Again Would Not Change
+                if (await AnyRefusedRowIsStored(form.MatchStats.MatchID, refusedRows) is false)
+                    throw;
 
                 Logger.LogInformation(@"A Leaver Report Recorded A Leave In Match ID ""{MatchID}"" While Its Statistics Were Being Stored, So The Statistics Are Staged Again", form.MatchStats.MatchID);
             }
         }
+    }
+
+    /// <summary>
+    ///     Whether another request has stored any of the rows which a refused save of the statistics of the match added: the statistics of the match, those of a participant, a leave, or the mastery of an account.
+    ///     The statistics found each of these rows missing when they were staged, so one found stored now is one more row than before the save.
+    /// </summary>
+    private async Task<bool> AnyRefusedRowIsStored(int matchID, IReadOnlyCollection<object> refusedRows)
+    {
+        List<int> participantAccountIDs = [.. refusedRows.OfType<MatchParticipantStatistics>().Select(participant => participant.AccountID)];
+        List<int> leaverAccountIDs = [.. refusedRows.OfType<MatchLeave>().Select(leave => leave.AccountID)];
+        List<int> masteryAccountIDs = [.. refusedRows.OfType<Mastery>().Select(mastery => mastery.AccountID)];
+
+        return (refusedRows.OfType<MatchStatistics>().Any() && await MerrickContext.MatchStatistics.AnyAsync(statistics => statistics.MatchID == matchID))
+            || await MerrickContext.MatchParticipantStatistics.AnyAsync(participant => participant.MatchID == matchID && participantAccountIDs.Contains(participant.AccountID))
+            || await MerrickContext.MatchLeaves.AnyAsync(leave => leave.MatchID == matchID && leaverAccountIDs.Contains(leave.AccountID))
+            || await MerrickContext.Masteries.AnyAsync(mastery => masteryAccountIDs.Contains(mastery.AccountID));
     }
 
     /// <summary>
