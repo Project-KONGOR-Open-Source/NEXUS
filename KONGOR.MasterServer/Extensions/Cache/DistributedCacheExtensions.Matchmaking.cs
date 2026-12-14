@@ -190,15 +190,18 @@ public static partial class DistributedCacheExtensions
 
     /// <summary>
     ///     Removes the match server's registration, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
+    ///     Its match locks are lifted, and it is removed from its manager's list, only while no registration has taken its server ID since, so that a match server which registers again in the meantime, as one does after every match, keeps both.
     /// </summary>
     public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
-        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}", matchServer.Cookie, registration => registration.Cookie);
+        string matchServerField = $"{matchServer.HostAccountName}:{matchServer.Instance}";
+
+        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, matchServerField, matchServer.Cookie, registration => registration.Cookie);
 
         if (removal is not RegistrationRemoval.Removed)
             return removal;
 
-        await distributedCacheStore.RemoveMatchLocksForServer(matchServer.ID);
+        await distributedCacheStore.RemoveMatchLocksForServer(matchServer.ID, removalCondition: Condition.HashNotExists(MatchServersKey, matchServerField));
 
         await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
 
@@ -239,12 +242,34 @@ public static partial class DistributedCacheExtensions
         // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
         // The Manager Is Left In Place Even When Its Last Server Is Removed, Because A Manager Legitimately Has No Servers While It Is Starting Up Or Respawning Them
         // An Idle Manager With No Live Session Is Reaped Separately On Its Own Liveness
-        if (matchServer.MatchServerManagerID is int matchServerManagerID)
-        {
-            MatchServerManager? matchServerManager = await distributedCacheStore.GetMatchServerManagerByID(matchServerManagerID);
+        if (matchServer.MatchServerManagerID is not int matchServerManagerID)
+            return;
 
-            if (matchServerManager is not null && matchServerManager.MatchServerIDs.Remove(matchServer.ID))
-                await distributedCacheStore.SetMatchServerManager(matchServerManager.HostAccountName, matchServerManager);
+        string matchServerField = $"{matchServer.HostAccountName}:{matchServer.Instance}";
+
+        // The Change Is Written Only While No Registration Holds The Server ID, So That A Match Server Which Registered Again Under It In The Meantime Keeps Its Place In The List, And Is Tried Again After Any Other Change Of The Manager
+        while (await distributedCacheStore.HashExistsAsync(MatchServersKey, matchServerField) is false)
+        {
+            // A Manager Is Registered Under The Host Account Of Its Match Servers
+            RedisValue serializedMatchServerManager = await distributedCacheStore.HashGetAsync(MatchServerManagersKey, matchServer.HostAccountName);
+
+            if (serializedMatchServerManager.IsNull)
+                return;
+
+            MatchServerManager? matchServerManager = JsonSerializer.Deserialize<MatchServerManager>(serializedMatchServerManager.ToString());
+
+            if (matchServerManager is null || matchServerManager.ID != matchServerManagerID || matchServerManager.MatchServerIDs.Remove(matchServer.ID) is false)
+                return;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(MatchServerManagersKey, matchServer.HostAccountName, serializedMatchServerManager));
+            transaction.AddCondition(Condition.HashNotExists(MatchServersKey, matchServerField));
+
+            _ = transaction.HashSetAsync(MatchServerManagersKey, matchServer.HostAccountName, JsonSerializer.Serialize(matchServerManager));
+
+            if (await transaction.ExecuteAsync())
+                return;
         }
     }
 

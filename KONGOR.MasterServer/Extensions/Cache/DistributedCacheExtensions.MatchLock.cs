@@ -62,10 +62,10 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
-    ///     Removes the match lock of a user only if it is for the given match, so that a lock for a newer match is never lifted by an older one ending.
+    ///     Removes the match lock of a user only if it is for the given match, so that a lock for a newer match is never lifted by an older one ending, and only while the removal condition holds, when there is one.
     ///     Returns whether a lock was removed.
     /// </summary>
-    public static async Task<bool> RemoveMatchLock(this IDatabase distributedCacheStore, int userID, int matchID)
+    public static async Task<bool> RemoveMatchLock(this IDatabase distributedCacheStore, int userID, int matchID, Condition? removalCondition = null)
     {
         string key = ConstructMatchLockKey(userID);
 
@@ -81,6 +81,9 @@ public static partial class DistributedCacheExtensions
 
         transaction.AddCondition(Condition.StringEqual(key, cachedValue));
 
+        if (removalCondition is not null)
+            transaction.AddCondition(removalCondition);
+
         _ = transaction.KeyDeleteAsync(key);
         _ = transaction.SetRemoveAsync(ConstructMatchLockServerKey(matchLock.ServerID), userID);
 
@@ -88,10 +91,10 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
-    ///     Removes the match locks on a server which satisfy the predicate, or all of them when there is no predicate.
+    ///     Removes the match locks on a server which satisfy the predicate, or all of them when there is no predicate, and only while the removal condition holds, when there is one.
     ///     Returns the number of locks removed.
     /// </summary>
-    public static async Task<int> RemoveMatchLocksForServer(this IDatabase distributedCacheStore, int serverID, Func<MatchLock, bool>? predicate = null)
+    public static async Task<int> RemoveMatchLocksForServer(this IDatabase distributedCacheStore, int serverID, Func<MatchLock, bool>? predicate = null, Condition? removalCondition = null)
     {
         string serverKey = ConstructMatchLockServerKey(serverID);
 
@@ -128,7 +131,7 @@ public static partial class DistributedCacheExtensions
             if (predicate is not null && !predicate(matchLock))
                 continue;
 
-            if (await distributedCacheStore.RemoveMatchLock(userID, matchLock.MatchID))
+            if (await distributedCacheStore.RemoveMatchLock(userID, matchLock.MatchID, removalCondition))
                 removed++;
         }
 

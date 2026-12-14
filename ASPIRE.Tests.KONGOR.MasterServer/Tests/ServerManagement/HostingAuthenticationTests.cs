@@ -6,7 +6,7 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.ServerManagement;
 ///     Also tests how the match server's "new_session" endpoint treats the server instance of the login, including the copy-on-write master (HON's "cowmaster") which Linux match server managers fork their match servers from, and which authenticates with an empty server instance.
 ///     The copy-on-write master is a non-joinable match server: it is registered apart from the match servers, whether or not its manager is registered, its heartbeat is accepted, and it outlives the removal of its manager.
 ///     Also tests how the match server endpoints answer a session which is not registered: with the "auth_failure" reply, which makes the match server authenticate again, where acting upon it is safe, with a plain rejection where acting upon it would crash the match server, and as usual where a player reconnecting to a match in progress depends on the reply.
-///     Also tests that the shutdown which a match server announces as it exits removes its registration, even when it was written again under the same session cookie after it was read, but not a registration which has replaced it, while an unknown session or a copy-on-write master's session removes no match server, and a copy-on-write master's session removes only the copy-on-write master's own registration, unless another has replaced it.
+///     Also tests that the shutdown which a match server announces as it exits removes its registration, even when it was written again under the same session cookie after it was read, but not a registration which has replaced it, while an unknown session or a copy-on-write master's session removes no match server, and a copy-on-write master's session removes only the copy-on-write master's own registration, unless another has replaced it, and that a match server which registers again under the same server ID while its registration is removed keeps its match locks and its place in its manager's list.
 ///     Also tests how the client connection request treats a player locked to a match in progress: another registered match server is refused, and the refusal is published, while the locked match server, an unrecognised session, and a copy-on-write master are always served, so that reconnecting to the match never breaks.
 ///     Also tests that the server list refuses a locked account, with an empty list and the refusal published.
 ///     Also tests the game cookie which the client connection request issues per account and match server: reconnecting keeps it, whether through the same match server, after that match server renews its session, or through an unrecognised session, while connecting to another match server replaces it, and a refused client connection leaves it unchanged.
@@ -589,6 +589,64 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         {
             await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
             await Assert.That(await distributedCache.GetMatchServerBySessionCookie(session)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Removing_A_Registration_Keeps_The_Server_ID_In_The_Manager_s_List_For_A_Replacement_Which_Registers_Under_It_Meanwhile()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        // The Replacement Registers Under The Same Server ID After The Registration Is Removed, But Before The Manager's List Is Updated, So Its Own Authentication Finds The Server ID Still Listed
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
+            async _ => await AuthenticateServer($"{DedicatedHostAccountName}:1"));
+
+        RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);
+
+        MatchServer replacement = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            await Assert.That(replacement.Cookie).IsNotEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(replacement.ID);
+        }
+    }
+
+    [Test]
+    public async Task Removing_A_Registration_Keeps_The_Match_Locks_Of_A_Match_Server_Which_Registers_Under_Its_Server_ID_Meanwhile()
+    {
+        await InitialiseIn("Development");
+
+        await AuthenticateMatchServer();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchLock matchLock = await LockAccount(NonHostAccountName, matchServer.ID);
+
+        // The Match Server Registers Again After Its Registration Is Removed, But Before Its Match Locks Are Lifted, As A Match Server Does Which Authenticates Again While Its Match Goes On
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => method.Name is nameof(IDatabase.SetMembersAsync),
+            async _ => await AuthenticateServer($"{DedicatedHostAccountName}:1"));
+
+        RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNotNull();
+            await Assert.That((await distributedCache.GetMatchLock(matchLock.UserID))?.MatchID).IsEqualTo(matchLock.MatchID);
         }
     }
 
