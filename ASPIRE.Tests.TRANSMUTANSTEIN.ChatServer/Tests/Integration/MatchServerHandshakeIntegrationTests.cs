@@ -190,6 +190,16 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
+    public async Task The_Stale_Host_Reaper_Which_Sweeps_Is_The_One_Whose_Marks_An_Accepted_Handshake_Clears()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        StaleHostReaper sweepingStaleHostReaper = host.Services.GetServices<IHostedService>().OfType<StaleHostReaper>().Single();
+
+        await Assert.That(sweepingStaleHostReaper).IsSameReferenceAs(host.Services.GetRequiredService<StaleHostReaper>());
+    }
+
+    [Test]
     public async Task A_Match_Server_Accepted_While_The_Reaper_Removes_Another_Stale_Match_Server_Is_Not_Reaped()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

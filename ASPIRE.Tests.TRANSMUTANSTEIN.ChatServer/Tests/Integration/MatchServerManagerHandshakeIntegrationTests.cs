@@ -128,7 +128,9 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
     }
 
     [Test]
-    public async Task A_Match_Server_Manager_With_An_Unknown_Cookie_Receives_Its_Reject_And_Is_Disconnected()
+    [Arguments(ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION - 1, ChatProtocol.ChatRejectReason.ECR_BAD_VERSION)]
+    [Arguments(ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION, ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)]
+    public async Task A_Rejected_Match_Server_Manager_Receives_The_Reason_Which_It_Reads_And_Is_Disconnected(uint chatProtocolVersion, ChatProtocol.ChatRejectReason expectedReason)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -136,16 +138,20 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
 
         NetworkStream stream = manager.GetStream();
 
-        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID: 1, Guid.CreateVersion7().ToString()));
+        // The Session Cookie Is Unknown, Which Is Only Checked Once The Chat Protocol Version Matches
+        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID: 1, Guid.CreateVersion7().ToString(), (int) chatProtocolVersion));
 
         ChatBuffer? reject = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_REJECT, FrameTimeout);
+
+        ChatProtocol.ChatRejectReason? reason = (ChatProtocol.ChatRejectReason?) reject?.ReadInt8();
 
         bool disconnected = await ChatTestProtocol.WaitForClose(stream, FrameTimeout);
 
         using (Assert.Multiple())
         {
             await Assert.That(reject).IsNotNull();
-            await Assert.That((ChatProtocol.ChatRejectReason?) reject?.ReadInt8()).IsEqualTo(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED);
+            await Assert.That(reason).IsEqualTo(expectedReason);
+            await Assert.That(reject?.Offset).IsEqualTo(reject?.Size);
             await Assert.That(disconnected).IsTrue();
         }
     }

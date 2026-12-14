@@ -340,14 +340,14 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
-    public static ChatBuffer BuildServerManagerHandshake(int serverManagerID, string cookie)
+    public static ChatBuffer BuildServerManagerHandshake(int serverManagerID, string cookie, int chatProtocolVersion = (int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION)
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_CONNECT);
         buffer.WriteInt32(serverManagerID);
         buffer.WriteString(cookie);
-        buffer.WriteInt32((int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION);
+        buffer.WriteInt32(chatProtocolVersion);
 
         return buffer;
     }
