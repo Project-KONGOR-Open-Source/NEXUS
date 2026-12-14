@@ -271,6 +271,64 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
+    public async Task A_Match_Server_Accepted_Between_The_Reaper_s_Pool_Check_And_Its_Removal_Keeps_Its_Registration()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        TcpClient? acceptedClient = null;
+
+        bool handshakeWroteItsRegistration = false;
+        bool reaping = false;
+
+        // The Handshake Is Accepted, And Writes Its Registration, Once The Reaper Has Found The Match Server Missing From The Pool And Has Read Its Registration To Remove It
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => reaping && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS") && arguments?.ElementAtOrDefault(1) is RedisValue field && field == $"{hostAccountName}:1",
+            async cache =>
+            {
+                acceptedClient = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+                handshakeWroteItsRegistration = await ChatTestProtocol.WaitUntil(async () => (await cache.GetMatchServerByID(serverID))?.Name != $"server-{serverID}", TimeSpan.FromSeconds(10));
+            });
+
+        StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        // An Instant Long Past, So That No Match Server Session In The Pool Is Judged A Zombie
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+
+        try
+        {
+            await staleHostReaper.Sweep(now);
+
+            reaping = true;
+
+            await staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(handshakeWroteItsRegistration).IsTrue();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsTrue();
+                await Assert.That(await distributedCache.GetMatchServerBySessionCookie(cookie)).IsNotNull();
+            }
+        }
+
+        finally
+        {
+            acceptedClient?.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
     public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

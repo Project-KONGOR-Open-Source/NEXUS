@@ -107,6 +107,10 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             existingSession.Supersede();
         }
 
+        // The Stale Host Reaper May Have Removed The Registration Since It Was Validated, While This Session Was Not Yet In The Pool Where The Reaper Looks For It, So The Registration Is Written Back Unless Another Has Been Stored Since
+        // This Must Follow The Pool Insert: A Removal After It Finds The Session In The Pool, And The Reaper Then Writes The Registration Back Itself
+        await distributedCacheStore.RestoreMatchServerManager(manager);
+
         // The Accepted Handshake Shows That The Manager Is Running, So A Later Absence Is Given A Full Grace Period Before Its Registration Is Reaped
         staleHostReaper.ForgetMissingMatchServerManager(requestData.ServerManagerID);
 

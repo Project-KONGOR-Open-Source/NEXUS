@@ -112,11 +112,14 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             if (Context.MatchServerChatSessions.ContainsKey(matchServerID))
                 continue;
 
-            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Which Registered Again In The Meantime Keeps Its New Registration
-            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Which Registered Again In The Meantime Keeps Its New Registration, And It Is Written Back When The Match Server's Handshake Was Accepted After The Check Above
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID), () => Context.MatchServerChatSessions.ContainsKey(matchServerID));
 
             if (removal is RegistrationRemoval.Removed)
                 logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerID);
+
+            else if (removal is RegistrationRemoval.Restored)
+                logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped, Because Its Handshake Was Accepted While Its Registration Was Being Removed, So Its Registration Was Written Back", matchServerID);
 
             else
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
@@ -139,11 +142,14 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             if (Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID))
                 continue;
 
-            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Manager Which Registered Again In The Meantime Keeps Its New Registration
-            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerManagerRegistration(matchServerManagers.Single(matchServerManager => matchServerManager.ID == matchServerManagerID));
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Manager Which Registered Again In The Meantime Keeps Its New Registration, And It Is Written Back When The Manager's Handshake Was Accepted After The Check Above
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerManagerRegistration(matchServerManagers.Single(matchServerManager => matchServerManager.ID == matchServerManagerID), () => Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID));
 
             if (removal is RegistrationRemoval.Removed)
                 logger.LogInformation(@"Reaped Stale Match Server Manager ID ""{MatchServerManagerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerManagerID);
+
+            else if (removal is RegistrationRemoval.Restored)
+                logger.LogInformation(@"Stale Match Server Manager ID ""{MatchServerManagerID}"" Was Not Reaped, Because Its Handshake Was Accepted While Its Registration Was Being Removed, So Its Registration Was Written Back", matchServerManagerID);
 
             else
                 logger.LogInformation(@"Stale Match Server Manager ID ""{MatchServerManagerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerManagerID, removal);
