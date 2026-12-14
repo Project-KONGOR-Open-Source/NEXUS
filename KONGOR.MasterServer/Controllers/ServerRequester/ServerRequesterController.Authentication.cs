@@ -52,7 +52,7 @@ public partial class ServerRequesterController
         int matchServerManagerID = hostAccountName.GetDeterministicInt32Hash();
 
         // Re-Adopt Any Of This Manager's Match Servers Which Are Still Registered, So That A Manager Re-Authenticating After Being Reaped Recovers Its Child List Instead Of Resetting It And Losing Track Of Servers Which Are Still Live
-        HashSet<int> matchServerIDs = [.. (await DistributedCache.GetMatchServersByAccountName(hostAccountName))
+        HashSet<int> matchServerIDs = [.. (await DistributedCache.GetMatchServersByAccountName(account.Name))
             .Where(matchServer => matchServer.MatchServerManagerID == matchServerManagerID).Select(matchServer => matchServer.ID)];
 
         MatchServerManager matchServerManager = new ()
@@ -64,7 +64,7 @@ public partial class ServerRequesterController
             IPAddress = Request.HttpContext.Connection.RemoteIpAddress.MapToIPv4().ToString()
         };
 
-        await DistributedCache.SetMatchServerManager(hostAccountName, matchServerManager);
+        await DistributedCache.SetMatchServerManager(matchServerManager);
 
         string chatServerHost = Environment.GetEnvironmentVariable("CHAT_SERVER_HOST")
             ?? throw new NullReferenceException("Chat Server Host Is NULL");
@@ -197,7 +197,7 @@ public partial class ServerRequesterController
             return Unauthorized($@"The Built-In ""{OOTB.Accounts.OPERATOR.Name}"" Account Cannot Host On The Production Server; Create A Dedicated Host Account");
         }
 
-        MatchServerManager? matchServerManager = (await DistributedCache.GetMatchServerManagersByAccountName(hostAccountName)).SingleOrDefault();
+        MatchServerManager? matchServerManager = (await DistributedCache.GetMatchServerManagersByAccountName(account.Name)).SingleOrDefault();
 
         // The Copy-On-Write Master Is A Non-Joinable Match Server: It Needs A Session To Finish Starting Up, But It Never Hosts A Match, So It Is Registered Apart From The Match Servers, Where No Server List, Matchmaking, Or Match Server Look-Up Finds It; Each Match Server Forked From It Authenticates With Its Own Server Instance
         if (isCopyOnWriteMaster)
@@ -256,7 +256,7 @@ public partial class ServerRequesterController
 
         MatchServer? replacedMatchServer = await DistributedCache.GetMatchServerByID(matchServer.ID);
 
-        await DistributedCache.SetMatchServer(hostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
 
         // A Match Server Renews Its Session From The Same Address And Port After Every Match, Which Is Expected And Not Warned About
         // A Replacement From A Different Address Or Port Means That Two Processes Share One Login, And Each Then Replaces The Other's Session, So That They Take Turns Being Told To Authenticate Again
@@ -268,7 +268,7 @@ public partial class ServerRequesterController
 
         // A Match Server Authenticates Again After Every Match And Whenever Its Session Is Renewed, So It Is Only Added To Its Manager When It Is Not Already Listed
         if (matchServerManager is not null && matchServerManager.MatchServerIDs.Add(matchServer.ID))
-            await DistributedCache.SetMatchServerManager(hostAccountName, matchServerManager);
+            await DistributedCache.SetMatchServerManager(matchServerManager);
 
         // TODO: Implement Verifier In Description (If The Server Is A COMPEL Server, It Will Have A Verifier In The Description)
         // INFO: The Server Manager Doesn't Send Descriptions, So Use Name Instead Since We Can Override Them Anyway Via Remote Command (svr_name) On TCP Handshake
@@ -542,7 +542,7 @@ public partial class ServerRequesterController
 
         // TODO: Put All The Other Data In The Server Model
 
-        await DistributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
 
         /*
             The "new" Parameter Is Only Sent On The First Heartbeat After "StartGame" Loads A New World

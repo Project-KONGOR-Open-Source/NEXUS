@@ -561,6 +561,37 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     }
 
     [Test]
+    public async Task A_Host_Which_Logs_In_With_Its_Account_Name_In_Another_Letter_Case_Is_Registered_Once_Under_Its_Account_Name()
+    {
+        await InitialiseIn("Development");
+
+        // Account Names Compare Without Regard To Letter Case, So The Login Need Not Match The Account's Stored Name
+        string login = DedicatedHostAccountName.ToLowerInvariant();
+
+        await AuthenticateManager(login);
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{login}:1")))["session"];
+
+        HttpResponseMessage firstHeartbeatResponse = await SendHeartbeat(session);
+        HttpResponseMessage secondHeartbeatResponse = await SendHeartbeat(session);
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        List<MatchServer> matchServers = await distributedCache.GetMatchServers();
+        List<MatchServerManager> matchServerManagers = await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(firstHeartbeatResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(secondHeartbeatResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServers.Count(matchServer => matchServer.Cookie.Equals(session))).IsEqualTo(1);
+            await Assert.That(await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Count().IsEqualTo(1);
+            await Assert.That(matchServerManagers).Count().IsEqualTo(1);
+            await Assert.That(matchServerManagers.SingleOrDefault()?.MatchServerIDs.Count).IsEqualTo(1);
+        }
+    }
+
+    [Test]
     public async Task Removing_A_Registration_Which_Is_Written_Again_Under_The_Same_Session_Cookie_After_It_Was_Read_Still_Removes_It()
     {
         await InitialiseIn("Development");
@@ -580,7 +611,7 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
 
                 updatedMatchServer.Status = ChatProtocol.ServerStatus.SERVER_STATUS_IDLE;
 
-                await cache.SetMatchServer(DedicatedHostAccountName, updatedMatchServer);
+                await cache.SetMatchServer(updatedMatchServer);
             });
 
         RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);

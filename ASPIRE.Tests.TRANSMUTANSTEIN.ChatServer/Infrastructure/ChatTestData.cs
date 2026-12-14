@@ -171,7 +171,7 @@ internal static class ChatTestData
             Cookie = cookie
         };
 
-        await distributedCacheStore.SetMatchServer(hostAccountName, matchServer);
+        await distributedCacheStore.SetMatchServer(matchServer);
     }
 
     /// <summary>
@@ -193,7 +193,7 @@ internal static class ChatTestData
             Cookie = cookie
         };
 
-        await distributedCacheStore.SetMatchServerManager(hostAccountName, matchServerManager);
+        await distributedCacheStore.SetMatchServerManager(matchServerManager);
     }
 
     /// <summary>

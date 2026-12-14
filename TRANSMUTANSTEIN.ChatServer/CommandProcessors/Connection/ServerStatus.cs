@@ -32,7 +32,7 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         matchServer.Status = requestData.Status;
 
         // Update Distributed Cache
-        await distributedCacheStore.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await distributedCacheStore.SetMatchServer(matchServer);
 
         Log.Information(@"Updated Status For Match Server ID ""{MatchServerID}"" To ""{Status}""", requestData.ServerID, requestData.Status);
 

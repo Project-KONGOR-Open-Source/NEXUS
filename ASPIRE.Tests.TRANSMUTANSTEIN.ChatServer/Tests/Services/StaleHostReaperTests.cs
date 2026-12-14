@@ -146,7 +146,7 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
         // The Copy-On-Write Master Is Still Sending Heartbeats When Its Manager Is Reaped
         CopyOnWriteMaster copyOnWriteMaster = CreateCopyOnWriteMaster(hostAccountName, matchServerManager.ID, Now + GracePeriod);
 
-        await distributedCache.SetMatchServerManager(hostAccountName, matchServerManager);
+        await distributedCache.SetMatchServerManager(matchServerManager);
         await distributedCache.SetCopyOnWriteMaster(copyOnWriteMaster);
 
         StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
@@ -171,8 +171,8 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
 
         const string hostAccountName = "RELAUNCHED-HOST";
 
-        await distributedCache.SetMatchServer(hostAccountName, CreateMatchServer(hostAccountName));
-        await distributedCache.SetMatchServerManager(hostAccountName, CreateMatchServerManager(hostAccountName));
+        await distributedCache.SetMatchServer(CreateMatchServer(hostAccountName));
+        await distributedCache.SetMatchServerManager(CreateMatchServerManager(hostAccountName));
 
         // Each Host Is Relaunched And Registers Again With A New Session Cookie Right After The Sweep Reads Its Registration, So The Sweep Judges The Registration Which It Read
         MatchServer relaunchedMatchServer = CreateMatchServer(hostAccountName);
@@ -183,9 +183,9 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
         IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(
             InterleavedDistributedCache.Wrap(distributedCache,
                 (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
-                async cache => await cache.SetMatchServer(hostAccountName, relaunchedMatchServer)),
+                async cache => await cache.SetMatchServer(relaunchedMatchServer)),
             (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
-            async cache => await cache.SetMatchServerManager(hostAccountName, relaunchedMatchServerManager));
+            async cache => await cache.SetMatchServerManager(relaunchedMatchServerManager));
 
         StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
 

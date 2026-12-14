@@ -5,15 +5,14 @@ public static partial class DistributedCacheExtensions
     private const string MatchServerManagersKey = "MATCH-SERVER-MANAGERS";
 
     /// <summary>
-    ///     Sets the specified fields to their respective values in the hash stored at key.
-    ///     This command overwrites the values of specified fields that exist in the hash.
-    ///     If key doesn't exist, a new key holding a hash is created.
+    ///     Stores the match server manager's registration, replacing any previous one for its host account.
+    ///     The registration is stored under the host account's name as the account stores it, whatever the letter case of the login, so that every read and write of the registration finds the same entry.
     /// </summary>
-    public static async Task SetMatchServerManager(this IDatabase distributedCacheStore, string hostAccountName, MatchServerManager matchServerManager)
+    public static async Task SetMatchServerManager(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
     {
         string serializedMatchServerManager = JsonSerializer.Serialize(matchServerManager);
 
-        await distributedCacheStore.HashSetAsync(MatchServerManagersKey, [new HashEntry(hostAccountName, serializedMatchServerManager)]);
+        await distributedCacheStore.HashSetAsync(MatchServerManagersKey, [new HashEntry(matchServerManager.HostAccountName, serializedMatchServerManager)]);
     }
 
     public static async Task<List<MatchServerManager>> GetMatchServerManagers(this IDatabase distributedCacheStore)
@@ -102,16 +101,20 @@ public static partial class DistributedCacheExtensions
     private const string MatchServersKey = "MATCH-SERVERS";
 
     /// <summary>
-    ///     Sets the specified fields to their respective values in the hash stored at key.
-    ///     This command overwrites the values of specified fields that exist in the hash.
-    ///     If key doesn't exist, a new key holding a hash is created.
+    ///     Stores the match server's registration, replacing any previous one for its host account and server instance.
+    ///     The registration is stored under the host account's name as the account stores it, whatever the letter case of the login, so that every read and write of the registration finds the same entry.
     /// </summary>
-    public static async Task SetMatchServer(this IDatabase distributedCacheStore, string hostAccountName, MatchServer matchServer)
+    public static async Task SetMatchServer(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
         string serializedMatchServer = JsonSerializer.Serialize(matchServer);
 
-        await distributedCacheStore.HashSetAsync(MatchServersKey, [new HashEntry($"{hostAccountName}:{matchServer.Instance}", serializedMatchServer)]);
+        await distributedCacheStore.HashSetAsync(MatchServersKey, [new HashEntry(ConstructMatchServerField(matchServer), serializedMatchServer)]);
     }
+
+    /// <summary>
+    ///     Constructs the field of the match server's registration, from its host account's name and its server instance.
+    /// </summary>
+    private static string ConstructMatchServerField(MatchServer matchServer) => $"{matchServer.HostAccountName}:{matchServer.Instance}";
 
     public static async Task<List<MatchServer>> GetMatchServers(this IDatabase distributedCacheStore)
     {
@@ -188,7 +191,7 @@ public static partial class DistributedCacheExtensions
         if (matchServer is null)
             return;
 
-        await distributedCacheStore.HashDeleteAsync(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}");
+        await distributedCacheStore.HashDeleteAsync(MatchServersKey, ConstructMatchServerField(matchServer));
 
         await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
     }
@@ -200,7 +203,7 @@ public static partial class DistributedCacheExtensions
     /// </summary>
     public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer, Func<bool>? hostIsRunning = null)
     {
-        string matchServerField = $"{matchServer.HostAccountName}:{matchServer.Instance}";
+        string matchServerField = ConstructMatchServerField(matchServer);
 
         RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, matchServerField, matchServer.Cookie, registration => registration.Cookie, hostIsRunning);
 
@@ -260,7 +263,7 @@ public static partial class DistributedCacheExtensions
         if (matchServer.MatchServerManagerID is not int matchServerManagerID)
             return;
 
-        string matchServerField = $"{matchServer.HostAccountName}:{matchServer.Instance}";
+        string matchServerField = ConstructMatchServerField(matchServer);
 
         // The Change Is Written Only While No Registration Holds The Server ID, So That A Match Server Which Registered Again Under It In The Meantime Keeps Its Place In The List, And Is Tried Again After Any Other Change Of The Manager
         while (await distributedCacheStore.HashExistsAsync(MatchServersKey, matchServerField) is false)

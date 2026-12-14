@@ -160,7 +160,7 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
 
         // Update The Match Server Name In The Distributed Cache
         // This Must Follow The Pool Insert, So That It Also Writes Back A Registration Which The Stale Host Reaper Removed Before It Could Find The Session In The Pool
-        await distributedCacheStore.SetMatchServer(server.HostAccountName, server);
+        await distributedCacheStore.SetMatchServer(server);
     }
 
     /// <summary>
