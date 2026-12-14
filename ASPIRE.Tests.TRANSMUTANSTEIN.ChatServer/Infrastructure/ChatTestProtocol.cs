@@ -361,6 +361,32 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildServerManagerStatus(int serverManagerID, bool drainingMatchServers)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_STATUS);
+        buffer.WriteInt32(serverManagerID);
+        buffer.WriteString("TEST-HOST");           // Server Login
+        buffer.WriteString("EU");                  // Location
+        buffer.WriteString("TEST-MANAGER");        // Name
+        buffer.WriteString(Distributions.Version); // Version
+        buffer.WriteString("127.0.0.1");           // Address
+        buffer.WriteInt16(1135);                   // Port
+        buffer.WriteBool(drainingMatchServers);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildPing()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Bidirectional.NET_CHAT_PING);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildAnnounceMatch(int correlationID, int matchID)
     {
         ChatBuffer buffer = new ();

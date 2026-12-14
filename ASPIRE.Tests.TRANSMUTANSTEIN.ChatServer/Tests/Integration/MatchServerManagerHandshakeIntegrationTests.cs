@@ -67,4 +67,56 @@ public sealed class MatchServerManagerHandshakeIntegrationTests(ServiceContainer
             await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
         }
     }
+
+    [Test]
+    public async Task A_Match_Server_Manager_Which_Reports_A_Drain_Keeps_Its_Session_And_Its_Registration()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverManagerID = hostAccountName.GetDeterministicInt32Hash();
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServerManager(host.Services, serverManagerID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        try
+        {
+            using TcpClient manager = await host.ConnectMatchServerManagerAsync();
+
+            NetworkStream stream = manager.GetStream();
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerHandshake(serverManagerID, cookie));
+
+            ushort reply;
+
+            using (CancellationTokenSource timeout = new (FrameTimeout))
+                reply = await ChatTestProtocol.ReadCommand(stream, timeout.Token);
+
+            // The Match Server Manager Sends Its Status On Every Accepted Connection, So One Which Reconnects During A Drain Reports The Drain, Through Which It Keeps Running
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerManagerStatus(serverManagerID, drainingMatchServers: true));
+
+            // The Chat Server Handles The Frames Of A Connection In Order, So The Answer To This Ping Arrives Only Once The Status Has Been Handled
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildPing());
+
+            ChatBuffer? pong = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, FrameTimeout);
+
+            MatchServerManager? registration = await distributedCache.GetMatchServerManagerByID(serverManagerID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(reply).IsEqualTo((ushort) ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_ACCEPT);
+                await Assert.That(pong).IsNotNull();
+                await Assert.That(registration?.Cookie).IsEqualTo(cookie);
+                await Assert.That(Context.MatchServerManagerChatSessions.ContainsKey(serverManagerID)).IsTrue();
+            }
+        }
+
+        finally
+        {
+            await distributedCache.RemoveMatchServerManagerByID(serverManagerID);
+        }
+    }
 }

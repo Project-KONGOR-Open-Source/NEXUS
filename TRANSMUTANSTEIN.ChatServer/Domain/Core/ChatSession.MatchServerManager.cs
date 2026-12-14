@@ -215,7 +215,7 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     }
 
     /// <summary>
-    ///     Performs an immediate, authoritative teardown of this session, reached on a status which reports that the manager is shutting down, or a rejected handshake.
+    ///     Performs an immediate, authoritative teardown of this session, reached on a rejected handshake.
     ///     The distributed cache entry is removed right away, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the <see cref="StaleHostReaper"/> to reconcile after its grace period.
     /// </summary>
     public async Task Terminate(IDatabase distributedCacheStore)
