@@ -276,7 +276,7 @@ public static class ChatProtocol
         public const ushort NET_CHAT_GS_REMOTE_COMMAND                     = 0x1504; // Execute A Command On The Match Server
         public const ushort NET_CHAT_GS_OPTIONS                            = 0x1505; // Options To Set CVARs
         public const ushort NET_CHAT_GS_DYNAMIC_PRODUCTS                   = 0x1506;
-        public const ushort NET_CHAT_GS_LEAVER_RECORDED                    = 0x1507; // Acknowledge That A Reported Leaver Was Handled, So That The Match Server Stops Sending The Report Again
+        public const ushort NET_CHAT_GS_LEAVER_RECORDED                    = 0x1507; // Acknowledge That A Reported Leaver Was Handled, So That The Match Server Does Not Send The Report Again After Its Next Reconnection To The Chat Server
     }
 
     public static class ServerManagerToChatServer

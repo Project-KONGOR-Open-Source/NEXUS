@@ -4,7 +4,7 @@ namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;
 ///     Handles the match server's report of a player whom it removed from its match with a leave.
 ///     The leave is recorded once per account and match, against the kind of match, and only for a match which the reporting match server hosted.
 ///     Every well-formed report is acknowledged once it is recorded, found recorded before, or refused, because the match server keeps each report, and sends it again after every reconnection, until it is acknowledged.
-///     A report whose handling fails, as when the database cannot be reached, is not acknowledged, so that the match server sends it again.
+///     A report whose handling fails, as when the database cannot be reached, is not acknowledged, so that the match server sends it again after its next reconnection to the chat server.
 /// </summary>
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_REPORT_LEAVER)]
 public class ReportLeaver(IDatabase distributedCacheStore, MerrickContext merrick) : IAsynchronousCommandProcessor<MatchServerChatSession>
