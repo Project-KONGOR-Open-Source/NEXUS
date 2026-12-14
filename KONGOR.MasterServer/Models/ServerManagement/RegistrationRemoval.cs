@@ -18,10 +18,5 @@ public enum RegistrationRemoval
     /// <summary>
     ///     The registration had been replaced by one which carries another session cookie, as a relaunched host's does, and was kept.
     /// </summary>
-    Replaced,
-
-    /// <summary>
-    ///     The registration was removed, but its host was found running right after, as it is when its handshake is accepted meanwhile, so the registration was written back.
-    /// </summary>
-    Restored
+    Replaced
 }

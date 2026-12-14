@@ -43,6 +43,47 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     private Dictionary<int, MissingHost> MatchServerManagersFirstObservedMissing { get; set; } = [];
 
     /// <summary>
+    ///     The gates which keep a host's handshake, from its check of the host's registration to its entry in the pool, apart from the reaping of the host, from the check of the pool to the end of the host's removal, so that either the reaper finds the host's session in the pool or the handshake finds no registration.
+    ///     Each host has a gate of its own, by its kind and its ID, so that the handshakes of different hosts never wait for each other, and the gates are static because the pools which they guard are too.
+    /// </summary>
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> MatchServerGates = [];
+
+    private static readonly ConcurrentDictionary<int, SemaphoreSlim> MatchServerManagerGates = [];
+
+    /// <summary>
+    ///     Enters the gate of the match server, once no handshake or reaping of the match server holds it, and returns the pass which leaves the gate when disposed.
+    /// </summary>
+    public static Task<GatePass> EnterMatchServerGate(int matchServerID) => EnterGate(MatchServerGates, matchServerID);
+
+    /// <summary>
+    ///     Enters the gate of the match server manager, once no handshake or reaping of the match server manager holds it, and returns the pass which leaves the gate when disposed.
+    /// </summary>
+    public static Task<GatePass> EnterMatchServerManagerGate(int matchServerManagerID) => EnterGate(MatchServerManagerGates, matchServerManagerID);
+
+    private static async Task<GatePass> EnterGate(ConcurrentDictionary<int, SemaphoreSlim> gates, int hostID)
+    {
+        SemaphoreSlim gate = gates.GetOrAdd(hostID, newHostID => new SemaphoreSlim(1, 1));
+
+        await gate.WaitAsync();
+
+        return new GatePass(gate);
+    }
+
+    /// <summary>
+    ///     A pass through a host's gate, which leaves the gate when it is first disposed, so that a handshake can leave the gate as soon as its session is in the pool.
+    /// </summary>
+    public sealed class GatePass(SemaphoreSlim gate) : IDisposable
+    {
+        private int Left;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref Left, 1) is 0)
+                gate.Release();
+        }
+    }
+
+    /// <summary>
     ///     Forgets that the match server was observed missing, because its accepted handshake shows that it is running, so that a later absence is reaped only after a full grace period, even when no sweep saw the session in between.
     /// </summary>
     public void ForgetMissingMatchServer(int matchServerID)
@@ -108,18 +149,18 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
         foreach (int matchServerID in staleMatchServerIDs)
         {
+            // The Gate Keeps The Match Server's Handshake From Checking Its Registration Between The Check Of The Pool And The End Of The Removal
+            using GatePass gatePass = await EnterMatchServerGate(matchServerID);
+
             // A Match Server Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
             if (Context.MatchServerChatSessions.ContainsKey(matchServerID))
                 continue;
 
-            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Which Registered Again In The Meantime Keeps Its New Registration, And It Is Written Back When The Match Server's Handshake Was Accepted After The Check Above
-            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID), () => Context.MatchServerChatSessions.ContainsKey(matchServerID));
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Which Registered Again In The Meantime Keeps Its New Registration
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
 
             if (removal is RegistrationRemoval.Removed)
                 logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerID);
-
-            else if (removal is RegistrationRemoval.Restored)
-                logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped, Because Its Handshake Was Accepted While Its Registration Was Being Removed, So Its Registration Was Written Back", matchServerID);
 
             else
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
@@ -138,18 +179,18 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
         foreach (int matchServerManagerID in staleMatchServerManagerIDs)
         {
+            // The Gate Keeps The Match Server Manager's Handshake From Checking Its Registration Between The Check Of The Pool And The End Of The Removal
+            using GatePass gatePass = await EnterMatchServerManagerGate(matchServerManagerID);
+
             // A Match Server Manager Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
             if (Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID))
                 continue;
 
-            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Manager Which Registered Again In The Meantime Keeps Its New Registration, And It Is Written Back When The Manager's Handshake Was Accepted After The Check Above
-            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerManagerRegistration(matchServerManagers.Single(matchServerManager => matchServerManager.ID == matchServerManagerID), () => Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID));
+            // Only The Registration Which Was Judged Stale Is Removed, So That A Match Server Manager Which Registered Again In The Meantime Keeps Its New Registration
+            RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerManagerRegistration(matchServerManagers.Single(matchServerManager => matchServerManager.ID == matchServerManagerID));
 
             if (removal is RegistrationRemoval.Removed)
                 logger.LogInformation(@"Reaped Stale Match Server Manager ID ""{MatchServerManagerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerManagerID);
-
-            else if (removal is RegistrationRemoval.Restored)
-                logger.LogInformation(@"Stale Match Server Manager ID ""{MatchServerManagerID}"" Was Not Reaped, Because Its Handshake Was Accepted While Its Registration Was Being Removed, So Its Registration Was Written Back", matchServerManagerID);
 
             else
                 logger.LogInformation(@"Stale Match Server Manager ID ""{MatchServerManagerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerManagerID, removal);

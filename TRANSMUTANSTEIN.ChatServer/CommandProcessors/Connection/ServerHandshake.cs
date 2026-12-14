@@ -24,6 +24,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
             return;
         }
 
+        // The Gate Keeps The Stale Host Reaper From Checking The Pool For This Match Server Between The Check Of Its Registration And The Entry Of This Session In The Pool, So That Either The Reaper Finds This Session Or This Handshake Finds No Registration
+        using StaleHostReaper.GatePass gatePass = await StaleHostReaper.EnterMatchServerGate(requestData.ServerID);
+
         MatchServer? server = await distributedCacheStore.GetMatchServerBySessionCookie(requestData.SessionCookie);
 
         // Validate Server Cookie Against Distributed Cache
@@ -95,6 +98,8 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         // Register This Session As The Current Holder Before Superseding Any Previous One, So The Pool Never Briefly Exposes A Disposed Session To Concurrent Readers Such As Matchmaking Server Selection
         (MatchServerChatSession? existingSession, Task matchInformationKept) = session.RegisterInPool();
 
+        gatePass.Dispose();
+
         // Supersede Any Existing Session For This Match Server
         // The Host Is Reconnecting With Its Reused Session Cookie, So The Stale Socket Is Torn Down But The Distributed Cache Entry Is Preserved For This New Session
         if (existingSession is not null)
@@ -159,7 +164,6 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         server.Name = uniqueServerName;
 
         // Update The Match Server Name In The Distributed Cache
-        // This Must Follow The Pool Insert, So That It Also Writes Back A Registration Which The Stale Host Reaper Removed Before It Could Find The Session In The Pool
         await distributedCacheStore.SetMatchServer(server);
     }
 

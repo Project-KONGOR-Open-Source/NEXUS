@@ -82,21 +82,14 @@ public static partial class DistributedCacheExtensions
 
     /// <summary>
     ///     Removes the match server manager's registration, but only while it still carries the session cookie with which it was read, so that a match server manager which registered again in the meantime keeps its new registration.
-    ///     The registration is written back when the manager is found running right after its removal, as <see cref="RemoveRegistrationWhichCarriesSessionCookie{TRegistration}"/> describes.
     /// </summary>
-    public static async Task<RegistrationRemoval> RemoveMatchServerManagerRegistration(this IDatabase distributedCacheStore, MatchServerManager matchServerManager, Func<bool>? hostIsRunning = null)
+    public static async Task<RegistrationRemoval> RemoveMatchServerManagerRegistration(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
     {
         // Remove Only The Manager's Own Cache Entry; Its Match Servers Are Independent Hosts With Their Own Chat Sessions, And Are Reaped On Their Own Liveness (Sessionless Past The Grace Period, Or A Stale Status Heartbeat)
         // A Manager Going Away Must Not Tear Down Its Still-Live Servers, Which Would Otherwise Interrupt In-Progress Matches Whenever The Manager Merely Reconnects After A Transient Disconnect
         // The Same Holds For Its Copy-On-Write Master, A Non-Joinable Match Server Which The Manager Keeps Forking Its Match Servers From, And Which Is Reaped Once Its Heartbeat Is Stale
-        return await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServerManager>(MatchServerManagersKey, matchServerManager.HostAccountName, matchServerManager.Cookie, registration => registration.Cookie, hostIsRunning);
+        return await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServerManager>(MatchServerManagersKey, matchServerManager.HostAccountName, matchServerManager.Cookie, registration => registration.Cookie);
     }
-
-    /// <summary>
-    ///     Stores the match server manager's registration unless one is stored for its host account, so that a registration which was removed after the manager's handshake validated it is written back, while a newer registration is kept.
-    /// </summary>
-    public static async Task RestoreMatchServerManager(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
-        => await distributedCacheStore.HashSetAsync(MatchServerManagersKey, matchServerManager.HostAccountName, JsonSerializer.Serialize(matchServerManager), When.NotExists);
 
     private const string MatchServersKey = "MATCH-SERVERS";
 
@@ -199,13 +192,12 @@ public static partial class DistributedCacheExtensions
     /// <summary>
     ///     Removes the match server's registration, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
     ///     Its match locks are lifted, and it is removed from its manager's list, only while no registration has taken its server ID since, so that a match server which registers again in the meantime, as one does after every match, keeps both.
-    ///     The registration is written back when the match server is found running right after its removal, as <see cref="RemoveRegistrationWhichCarriesSessionCookie{TRegistration}"/> describes, and then its match locks and its place in its manager's list are kept too.
     /// </summary>
-    public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer, Func<bool>? hostIsRunning = null)
+    public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
         string matchServerField = ConstructMatchServerField(matchServer);
 
-        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, matchServerField, matchServer.Cookie, registration => registration.Cookie, hostIsRunning);
+        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, matchServerField, matchServer.Cookie, registration => registration.Cookie);
 
         if (removal is not RegistrationRemoval.Removed)
             return removal;
@@ -220,10 +212,8 @@ public static partial class DistributedCacheExtensions
     /// <summary>
     ///     Deletes the field of the hash while its registration carries the session cookie, conditioned on the field being exactly what was read, so that a registration which replaced it after the read is never deleted.
     ///     A write which keeps the session cookie, such as a status update or a heartbeat, makes the delete fail its condition, so the registration is read again and the delete tried again, for as long as the registration carries the session cookie.
-    ///     When the host is found running right after the delete, as it is when its handshake was accepted after the caller judged it missing, the registration is written back, unless another has been stored since.
-    ///     A handshake accepted after that check writes the registration itself, because it does so only after its session is where the check looks for it.
     /// </summary>
-    private static async Task<RegistrationRemoval> RemoveRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, string sessionCookie, Func<TRegistration, string> getSessionCookie, Func<bool>? hostIsRunning = null)
+    private static async Task<RegistrationRemoval> RemoveRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, string sessionCookie, Func<TRegistration, string> getSessionCookie)
     {
         while (true)
         {
@@ -243,15 +233,8 @@ public static partial class DistributedCacheExtensions
 
             _ = transaction.HashDeleteAsync(key, field);
 
-            if (await transaction.ExecuteAsync() is false)
-                continue;
-
-            if (hostIsRunning is null || hostIsRunning() is false)
+            if (await transaction.ExecuteAsync())
                 return RegistrationRemoval.Removed;
-
-            await distributedCacheStore.HashSetAsync(key, field, serializedRegistration, When.NotExists);
-
-            return RegistrationRemoval.Restored;
         }
     }
 

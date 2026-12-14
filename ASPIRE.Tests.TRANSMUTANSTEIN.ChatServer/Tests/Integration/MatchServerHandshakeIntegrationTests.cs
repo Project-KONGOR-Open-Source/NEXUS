@@ -271,7 +271,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
-    public async Task A_Match_Server_Accepted_Between_The_Reaper_s_Pool_Check_And_Its_Removal_Keeps_Its_Registration()
+    public async Task A_Match_Server_Whose_Handshake_Checks_Its_Registration_While_The_Reaper_Removes_It_Waits_For_The_Reaper_And_Is_Rejected()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -284,19 +284,21 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
 
-        TcpClient? acceptedClient = null;
+        TcpClient? client = null;
 
-        bool handshakeWroteItsRegistration = false;
+        bool acceptedWhileReaped = false;
         bool reaping = false;
 
-        // The Handshake Is Accepted, And Writes Its Registration, Once The Reaper Has Found The Match Server Missing From The Pool And Has Read Its Registration To Remove It
+        // The Handshake Is Sent Once The Reaper Has Found The Match Server Missing From The Pool And Has Read Its Registration To Remove It, And Is Given Time To Be Accepted Before The Reaper Goes On
         IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
             (method, arguments) => reaping && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS") && arguments?.ElementAtOrDefault(1) is RedisValue field && field == $"{hostAccountName}:1",
-            async cache =>
+            async _ =>
             {
-                acceptedClient = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+                client = await host.ConnectMatchServerAsync();
 
-                handshakeWroteItsRegistration = await ChatTestProtocol.WaitUntil(async () => (await cache.GetMatchServerByID(serverID))?.Name != $"server-{serverID}", TimeSpan.FromSeconds(10));
+                await ChatTestProtocol.WriteFrame(client.GetStream(), ChatTestProtocol.BuildServerHandshake(serverID, cookie));
+
+                acceptedWhileReaped = await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.ContainsKey(serverID), TimeSpan.FromSeconds(2));
             });
 
         StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
@@ -312,18 +314,95 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
             await staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
 
+            ChatBuffer? reject = client is null ? null : await ChatTestProtocol.ReadUntilCommand(client.GetStream(), ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT, TimeSpan.FromSeconds(10));
+
             using (Assert.Multiple())
             {
-                await Assert.That(handshakeWroteItsRegistration).IsTrue();
-                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsTrue();
+                await Assert.That(acceptedWhileReaped).IsFalse();
+                await Assert.That(reject).IsNotNull();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
+                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            client?.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Server_Whose_Handshake_Has_Checked_Its_Registration_Is_Found_In_The_Pool_By_The_Reaper_Which_Waits_For_The_Handshake()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        // An Instant Long Past, So That No Match Server Session In The Pool Is Judged A Zombie
+        DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
+
+        // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
+        await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
+
+        try
+        {
+            await staleHostReaper.Sweep(now);
+
+            using TcpClient client = await host.ConnectMatchServerAsync();
+
+            NetworkStream stream = client.GetStream();
+
+            bool handshakeHeld;
+            bool sweptWhileHeld;
+
+            Task sweep;
+
+            await using (IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync())
+            {
+                // A Change Of The Accounts Table's Schema, Which Is Rolled Back, Stops The Handshake At Its Look-Up Of The Host Account, After It Has Checked The Registration And Before Its Session Joins The Pool; Nothing Less Stops It, Because The Database Reads Committed Snapshots
+                await databaseContext.Database.ExecuteSqlRawAsync("ALTER TABLE [core].[Accounts] ADD [HeldByTest] INT NULL");
+
+                await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerHandshake(serverID, cookie));
+
+                handshakeHeld = await ChatTestProtocol.WaitUntil(async () =>
+                    await databaseContext.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID").SingleAsync() > 0, TimeSpan.FromSeconds(10));
+
+                sweep = staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
+
+                // The Sweep Is Given Time To Reap The Match Server While Its Handshake Is Held
+                await Task.WhenAny(sweep, Task.Delay(TimeSpan.FromSeconds(2)));
+
+                sweptWhileHeld = sweep.IsCompleted;
+
+                await transaction.RollbackAsync();
+            }
+
+            await sweep;
+
+            ChatBuffer? accept = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_ACCEPT, TimeSpan.FromSeconds(10));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(handshakeHeld).IsTrue();
+                await Assert.That(sweptWhileHeld).IsFalse();
+                await Assert.That(accept).IsNotNull();
                 await Assert.That(await distributedCache.GetMatchServerBySessionCookie(cookie)).IsNotNull();
             }
         }
 
         finally
         {
-            acceptedClient?.Dispose();
-
             await distributedCache.RemoveMatchServerByID(serverID);
         }
     }
