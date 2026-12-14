@@ -471,6 +471,64 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task Statistics_Whose_Leaves_Two_Reports_Record_While_They_Are_Being_Stored_Are_Accepted_And_Count_Each_Leave_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        StatisticsSaveInterceptor statisticsSaveInterceptor = new ();
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host, statisticsSaveInterceptor);
+
+        (int firstAccountID, string firstAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+        (int secondAccountID, string secondAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        int matchID = await SeedMatchInformation(host, serverID, MatchType.AM_PUBLIC, "caldavar");
+
+        try
+        {
+            (int AccountID, int MatchID)? firstAcknowledgement = null;
+            (int AccountID, int MatchID)? secondAcknowledgement = null;
+
+            // Each Report Records Its Leave After The Statistics Have Been Staged Without It, And Before They Are Saved: The First Before The First Save, And The Second Before The Save Of The Statistics Staged Again Against The First
+            statisticsSaveInterceptor.BeforeSaves.Enqueue(async () => firstAcknowledgement = await ReportLeaver(matchServer, firstAccountID, matchID));
+            statisticsSaveInterceptor.BeforeSaves.Enqueue(async () => secondAcknowledgement = await ReportLeaver(matchServer, secondAccountID, matchID));
+
+            HttpResponseMessage response = await SubmitStatistics(masterServer, session, serverID, matchID, "caldavar", [(firstAccountName, true), (secondAccountName, true)]);
+
+            List<MatchLeave> firstLeaves = await ReadLeaves(host, firstAccountID);
+            List<MatchLeave> secondLeaves = await ReadLeaves(host, secondAccountID);
+            List<MatchParticipantStatistics> participantStatistics = await ReadParticipantStatisticsOfMatch(host, matchID);
+            AccountStatistics firstStatistics = await ReadAccountStatistics(host, firstAccountID, AccountStatisticsType.Public);
+            AccountStatistics secondStatistics = await ReadAccountStatistics(host, secondAccountID, AccountStatisticsType.Public);
+
+            // The Unique Index Refuses Each Save Which Repeats A Leave Recorded In The Meantime, And The Statistics Staged Last Count Neither Recorded Leave Again
+            using (Assert.Multiple())
+            {
+                await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+                await Assert.That(firstAcknowledgement).IsEqualTo((firstAccountID, matchID));
+                await Assert.That(secondAcknowledgement).IsEqualTo((secondAccountID, matchID));
+                await Assert.That(firstLeaves.Count).IsEqualTo(1);
+                await Assert.That(secondLeaves.Count).IsEqualTo(1);
+                await Assert.That(participantStatistics.Count).IsEqualTo(2);
+
+                foreach (AccountStatistics statistics in new[] { firstStatistics, secondStatistics })
+                {
+                    await Assert.That(statistics.MatchesPlayed).IsEqualTo(1);
+                    await Assert.That(statistics.MatchesDisconnected).IsEqualTo(1);
+                    await Assert.That(statistics.MatchesLost).IsEqualTo(1);
+                }
+            }
+        }
+
+        finally
+        {
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task A_Match_Which_Never_Sends_Statistics_Keeps_The_Leave_Counted_Among_The_Matches_Of_Its_Kind_Without_A_Result()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -820,9 +878,13 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     ///     Submits the statistics of a match with a single player, who lost the match with the given rating change, and who is marked as a leaver when they were charged with a leave, as the match server submits them at the match's end.
     /// </summary>
     private static async Task<HttpResponseMessage> SubmitStatistics(MasterServerHost masterServer, string session, int serverID, int matchID, string map, string accountName, bool leaver)
-    {
-        string player = $"player_stats[0][{HeroIdentifier}]";
+        => await SubmitStatistics(masterServer, session, serverID, matchID, map, [(accountName, leaver)]);
 
+    /// <summary>
+    ///     Submits the statistics of a match whose players all lost the match with the given rating change, each marked as a leaver when they were charged with a leave, as the match server submits them at the match's end.
+    /// </summary>
+    private static async Task<HttpResponseMessage> SubmitStatistics(MasterServerHost masterServer, string session, int serverID, int matchID, string map, IReadOnlyList<(string AccountName, bool Leaver)> players)
+    {
         Dictionary<string, string> formData = new ()
         {
             ["f"]                               = "submit_stats",
@@ -857,24 +919,30 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
             ["match_stats[awd_hcs]"]            = "0",
             ["match_stats[submission_debug]"]   = "test",
             ["team_stats[1][score]"]            = "0",
-            ["team_stats[2][score]"]            = "1",
-            [$"{player}[nickname]"]             = accountName,
-            [$"{player}[clan_id]"]              = "0",
-            [$"{player}[team]"]                 = "1",
-            [$"{player}[position]"]             = "0",
-            [$"{player}[group_num]"]            = "-1",
-            [$"{player}[benefit]"]              = "0",
-            [$"{player}[hero_id]"]              = "0",
-            [$"{player}[wins]"]                 = "0",
-            [$"{player}[losses]"]               = "1",
-            [$"{player}[discos]"]               = leaver ? "1" : "0",
-            [$"{player}[concedes]"]             = "0",
-            [$"{player}[kicked]"]               = "0",
-            [$"{player}[level]"]                = "1",
-            [$"{player}[secs]"]                 = "600",
-            [$"{player}[pub_count]"]            = "1",
-            [$"{player}[pub_skill]"]            = FormattableString.Invariant($"{RatingChange}")
+            ["team_stats[2][score]"]            = "1"
         };
+
+        for (int position = 0; position < players.Count; position++)
+        {
+            string player = $"player_stats[{position}][{HeroIdentifier}]";
+
+            formData[$"{player}[nickname]"]     = players[position].AccountName;
+            formData[$"{player}[clan_id]"]      = "0";
+            formData[$"{player}[team]"]         = "1";
+            formData[$"{player}[position]"]     = $"{position}";
+            formData[$"{player}[group_num]"]    = "-1";
+            formData[$"{player}[benefit]"]      = "0";
+            formData[$"{player}[hero_id]"]      = "0";
+            formData[$"{player}[wins]"]         = "0";
+            formData[$"{player}[losses]"]       = "1";
+            formData[$"{player}[discos]"]       = players[position].Leaver ? "1" : "0";
+            formData[$"{player}[concedes]"]     = "0";
+            formData[$"{player}[kicked]"]       = "0";
+            formData[$"{player}[level]"]        = "1";
+            formData[$"{player}[secs]"]         = "600";
+            formData[$"{player}[pub_count]"]    = "1";
+            formData[$"{player}[pub_skill]"]    = FormattableString.Invariant($"{RatingChange}");
+        }
 
         return await SendMasterServerRequest(masterServer, "stats_requester.php", formData);
     }

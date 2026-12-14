@@ -94,37 +94,34 @@ public partial class StatisticsRequesterController
 
     /// <summary>
     ///     Stores the statistics which <see cref="StageStatistics"/> stages.
-    ///     Another request can store a row which the save adds after the statistics have checked for it, as when the match server's report of a leave records the leave of a participant, and a unique index then refuses the whole save, so the statistics are staged again, once, against the stored rows, which counts nothing twice.
+    ///     Another request can store a row which the save adds after the statistics have checked for it, as when the match server's report of a leave records the leave of a participant, and a unique index then refuses the whole save, so the statistics are staged again against the stored rows, which counts nothing twice, for as long as a save is refused.
+    ///     Each refused save leaves at least one more leave stored, so the participants of the match bound how often the statistics are staged again.
     ///     Returns the response to send instead when the statistics cannot be staged, or <see langword="null"/> once they are stored.
     /// </summary>
     private async Task<IActionResult?> StoreStatistics(StatsForSubmissionRequestForm form, MatchInformation? matchInformation, Func<MatchStatistics> createMatchStatistics)
     {
-        IActionResult? refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
-
-        if (refusal is not null)
-            return refusal;
-
-        try
+        while (true)
         {
-            await MerrickContext.SaveChangesAsync();
-        }
-
-        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
-        {
-            // The Staged Changes Were Computed From What Was Stored Before The Other Request's Row, So They Are Discarded Rather Than Saved Again
-            MerrickContext.ChangeTracker.Clear();
-
-            refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
+            IActionResult? refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
 
             if (refusal is not null)
                 return refusal;
 
-            await MerrickContext.SaveChangesAsync();
+            try
+            {
+                await MerrickContext.SaveChangesAsync();
 
-            Logger.LogInformation(@"A Leaver Report Recorded A Leave In Match ID ""{MatchID}"" While Its Statistics Were Being Stored, So The Statistics Were Staged Again", form.MatchStats.MatchID);
+                return null;
+            }
+
+            catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+            {
+                // The Staged Changes Were Computed From What Was Stored Before The Other Request's Row, So They Are Discarded Rather Than Saved Again
+                MerrickContext.ChangeTracker.Clear();
+
+                Logger.LogInformation(@"A Leaver Report Recorded A Leave In Match ID ""{MatchID}"" While Its Statistics Were Being Stored, So The Statistics Are Staged Again", form.MatchStats.MatchID);
+            }
         }
-
-        return null;
     }
 
     /// <summary>
