@@ -824,6 +824,46 @@ public sealed class LeaverReportIntegrationTests(ServiceContainerContext contain
     }
 
     [Test]
+    public async Task A_Reconnection_Which_Supersedes_A_Live_Session_Leaves_The_Running_Match_Without_An_Expiry()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        await using MasterServerHost masterServer = MasterServerHost.Start(host);
+
+        (int serverID, string session, TcpClient matchServer) = await SeedConnectedMatchServer(host);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        int matchID = await StartMatch(masterServer, session, MatchType.AM_PUBLIC, "caldavar");
+
+        TcpClient? reconnectedMatchServer = null;
+
+        try
+        {
+            // After A Half-Open Drop, The New Connection Is Accepted While The Old Session Still Holds The Pool Entry, And The Close Of The Superseded Session Must Start No Expiry
+            reconnectedMatchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, session);
+
+            bool supersededConnectionClosed = await ChatTestProtocol.WaitForClose(matchServer.GetStream(), FrameTimeout);
+
+            // An Expiry Which The Superseded Close Started Would Appear Within Moments Of The Close
+            bool expires = await ChatTestProtocol.WaitUntil(async () => await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchID)) is not null, TimeSpan.FromSeconds(2));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(supersededConnectionClosed).IsTrue();
+                await Assert.That(expires).IsFalse();
+            }
+        }
+
+        finally
+        {
+            reconnectedMatchServer?.Dispose();
+
+            await RemoveMatchAndMatchServer(host, [matchID], serverID, matchServer);
+        }
+    }
+
+    [Test]
     public async Task A_Match_Which_Runs_On_After_Its_Match_Server_Reconnects_Keeps_Its_Match_Information_And_Its_Kind()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
