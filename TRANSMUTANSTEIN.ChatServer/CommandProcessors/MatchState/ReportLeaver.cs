@@ -57,6 +57,9 @@ public class ReportLeaver(IDatabase distributedCacheStore, MerrickContext merric
             {
                 // The Leave Is The Only Row Which This Save Adds, So A Duplicate Key Means That The Statistics Of The Match, Or The Same Report Sent Again On Another Connection, Stored The Same Leave After It Was Checked, And The Whole Save, Counts Included, Is Undone
                 outcome = ReportedLeaveOutcome.AlreadyRecorded;
+
+                // The Refused Changes Are Discarded, So That No Later Save Of The Database Context Repeats Them
+                merrick.ChangeTracker.Clear();
             }
         }
 
