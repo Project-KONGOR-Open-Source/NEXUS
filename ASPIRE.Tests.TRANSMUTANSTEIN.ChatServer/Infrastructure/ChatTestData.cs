@@ -175,6 +175,28 @@ internal static class ChatTestData
     }
 
     /// <summary>
+    ///     Seeds a match server manager in the distributed cache so that a match server manager handshake with the matching cookie and identifier succeeds.
+    /// </summary>
+    public static async Task SeedMatchServerManager(IServiceProvider services, int serverManagerID, int hostAccountID, string hostAccountName, string cookie)
+    {
+        await using AsyncServiceScope scope = services.CreateAsyncScope();
+
+        IDatabase distributedCacheStore = scope.ServiceProvider.GetRequiredService<IDatabase>();
+
+        MatchServerManager matchServerManager = new ()
+        {
+            ID = serverManagerID,
+            HostAccountID = hostAccountID,
+            HostAccountName = hostAccountName,
+            MatchServerIDs = [],
+            IPAddress = "127.0.0.1",
+            Cookie = cookie
+        };
+
+        await distributedCacheStore.SetMatchServerManager(hostAccountName, matchServerManager);
+    }
+
+    /// <summary>
     ///     Records a mutual friendship between two seeded accounts so that each appears in the other's friend list when the client handshake loads the account.
     ///     The friendship is stored as an entry in each account's owned <see cref="Account.FriendedPeers"/> collection, mirroring how the client adds a friend.
     /// </summary>
