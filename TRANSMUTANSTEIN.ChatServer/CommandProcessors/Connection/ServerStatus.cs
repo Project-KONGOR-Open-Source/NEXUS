@@ -62,7 +62,7 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
             Matchmaking Only Selects Match Servers Reported As IDLE (See "FindAvailableServerWithSession")
             So An ACTIVE Or CRASHED Server Is Naturally Excluded, While Its Match Data Remains Available Via The Hydrated Session Metadata
             A CRASHED Server Is Retained Because It May Respawn And Report IDLE Again
-            A Server That Genuinely Goes Away Is Removed By The Disconnect Cleanup And The "StaleHostReaper"
+            A Server That Goes Away Is Removed By Its "shutdown" Request To The Master Server When It Exits In An Orderly Way, And Otherwise By The "StaleHostReaper" Once It Has Had No Chat Session For The Reaper's Grace Period
         */
     }
 }

@@ -385,7 +385,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
             // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Server Do Not Race The Removal
             await Remove(distributedCacheStore);
 
-            Log.Information(@"Match Server ID ""{MatchServerID}"" Has Disconnected Gracefully", Metadata.ServerID);
+            Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Removed", Metadata.ServerID);
         }
 
         // Tear Down The Connection, Flushing Any Queued Frames (Such As The "quit" Remote Command) Before The Socket Is Closed
