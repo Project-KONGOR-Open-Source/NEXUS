@@ -1,9 +1,9 @@
-namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Infrastructure;
+namespace ASPIRE.Tests.Utilities.Logging;
 
 /// <summary>
 ///     Records the level and formatted message of every entry logged through it, so that a test can construct a service with it and assert on what the service logs.
 /// </summary>
-internal sealed class RecordingLogger<TCategory> : ILogger<TCategory>
+public sealed class RecordingLogger<TCategory> : ILogger<TCategory>
 {
     public ConcurrentQueue<(LogLevel Level, string Message)> Entries { get; } = new ();
 

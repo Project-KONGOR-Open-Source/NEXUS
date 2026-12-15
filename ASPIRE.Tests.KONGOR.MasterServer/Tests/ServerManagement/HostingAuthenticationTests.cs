@@ -592,6 +592,52 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     }
 
     [Test]
+    public async Task A_Host_Which_Logs_In_Again_With_Its_Account_Name_In_Another_Letter_Case_Keeps_Its_IDs_And_Its_Match_Servers()
+    {
+        await InitialiseIn("Development");
+
+        string login = DedicatedHostAccountName.ToLowerInvariant();
+
+        object matchServerManagerID = (await DeserialisePHPResponse(await AuthenticateManager(DedicatedHostAccountName)))["server_id"];
+        object copyOnWriteMasterID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:")))["server_id"];
+        object matchServerID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:1")))["server_id"];
+
+        object matchServerManagerIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateManager(login)))["server_id"];
+        object copyOnWriteMasterIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateServer($"{login}:")))["server_id"];
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        // The Match Server Has Not Logged In Again Yet, So It Is Only In The Manager's List When The Manager Re-Adopts It
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        object matchServerIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateServer($"{login}:1")))["server_id"];
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchServerManagerIDInAnotherLetterCase).IsEqualTo(matchServerManagerID);
+            await Assert.That(copyOnWriteMasterIDInAnotherLetterCase).IsEqualTo(copyOnWriteMasterID);
+            await Assert.That(matchServerIDInAnotherLetterCase).IsEqualTo(matchServerID);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(Convert.ToInt32(matchServerID));
+        }
+    }
+
+    [Test]
+    public async Task Two_Match_Servers_Which_Share_A_Login_In_Different_Letter_Cases_Are_Warned_About()
+    {
+        await InitialiseIn("Development");
+
+        RecordingLogger<ServerRequesterController> logger = new ();
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILogger<ServerRequesterController>>(logger)));
+
+        await AuthenticateServer($"{DedicatedHostAccountName}:1", port: "11235", factory: factory);
+        await AuthenticateServer($"{DedicatedHostAccountName.ToLowerInvariant()}:1", port: "11236", factory: factory);
+
+        await Assert.That(logger.Entries.Count(entry => entry.Level is LogLevel.Warning && entry.Message.Contains("Replaced A Session Registered At"))).IsEqualTo(1);
+    }
+
+    [Test]
     public async Task Removing_A_Registration_Which_Is_Written_Again_Under_The_Same_Session_Cookie_After_It_Was_Read_Still_Removes_It()
     {
         await InitialiseIn("Development");
@@ -1062,9 +1108,9 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         return await httpClient.PostAsync("server_requester.php?f=replay_auth", new FormUrlEncodedContent(formData));
     }
 
-    private async Task<HttpResponseMessage> AuthenticateServer(string login, string password = HostPassword, string port = "11235", string? userAgent = null)
+    private async Task<HttpResponseMessage> AuthenticateServer(string login, string password = HostPassword, string port = "11235", string? userAgent = null, WebApplicationFactory<KONGORAssemblyMarker>? factory = null)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = (factory ?? webApplicationFactory).CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", userAgent ?? $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 

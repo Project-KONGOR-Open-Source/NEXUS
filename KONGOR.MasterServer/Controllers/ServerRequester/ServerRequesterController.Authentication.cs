@@ -49,7 +49,7 @@ public partial class ServerRequesterController
             return Unauthorized($@"The Built-In ""{OOTB.Accounts.OPERATOR.Name}"" Account Cannot Host On The Production Server; Create A Dedicated Host Account");
         }
 
-        int matchServerManagerID = hostAccountName.GetDeterministicInt32Hash();
+        int matchServerManagerID = DeriveHostID(account);
 
         // Re-Adopt Any Of This Manager's Match Servers Which Are Still Registered, So That A Manager Re-Authenticating After Being Reaped Recovers Its Child List Instead Of Resetting It And Losing Track Of Servers Which Are Still Live
         HashSet<int> matchServerIDs = [.. (await DistributedCache.GetMatchServersByAccountName(account.Name))
@@ -132,7 +132,7 @@ public partial class ServerRequesterController
         // Linux Match Server Managers Start A Copy-On-Write Master (HON's "cowmaster") Which Authenticates With An Empty Server Instance, And Then Fork Every Match Server From It
         bool isCopyOnWriteMaster = serverInstance.Length is 0;
 
-        // Match Server Managers Number Their Match Servers From One Without Padding, So Zero And Zero-Padded Numbers Are Not Valid Server Instances, And The Server ID Is Derived From The Raw Login
+        // Match Server Managers Number Their Match Servers From One Without Padding, So Zero And Zero-Padded Numbers Are Not Valid Server Instances, And The Server ID Is Derived From The Raw Server Instance
         bool serverInstanceIsValid = int.TryParse(serverInstance, NumberStyles.None, CultureInfo.InvariantCulture, out int serverInstanceNumber) && serverInstanceNumber > 0 && serverInstance.StartsWith('0') is false;
 
         if (isCopyOnWriteMaster is false && serverInstanceIsValid is false)
@@ -213,7 +213,7 @@ public partial class ServerRequesterController
             {
                 HostAccountID = account.ID,
                 HostAccountName = account.Name,
-                ID = serverIdentifier.GetDeterministicInt32Hash(),
+                ID = DeriveHostID(account, serverInstance),
                 Name = serverName,
                 MatchServerManagerID = matchServerManager?.ID,
                 IPAddress = serverIPAddress,
@@ -244,7 +244,7 @@ public partial class ServerRequesterController
         {
             HostAccountID = account.ID,
             HostAccountName = account.Name,
-            ID = serverIdentifier.GetDeterministicInt32Hash(),
+            ID = DeriveHostID(account, serverInstance),
             Name = serverName,
             MatchServerManagerID = matchServerManager?.ID,
             Instance = serverInstanceNumber,
@@ -278,6 +278,13 @@ public partial class ServerRequesterController
 
         return Ok(ServerAuthenticationResponse(matchServer.Cookie, matchServer.ID));
     }
+
+    /// <summary>
+    ///     Derives the ID of a match server manager from its host account, or that of a match server, or of a copy-on-write master, whose server instance is empty, from its host account and its server instance.
+    ///     The ID comes from the host account's name as the account stores it, like the key of the host's registration, so that a host whose login changes its letter case keeps its ID.
+    /// </summary>
+    private static int DeriveHostID(Account account, string? serverInstance = null)
+        => (serverInstance is null ? account.Name : $"{account.Name}:{serverInstance}").GetDeterministicInt32Hash();
 
     /// <summary>
     ///     Builds the "new_session" response, which gives a match server, or a copy-on-write master, its session cookie, its server ID, and the chat server to connect to.

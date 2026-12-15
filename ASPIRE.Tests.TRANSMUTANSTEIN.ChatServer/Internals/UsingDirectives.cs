@@ -3,6 +3,7 @@ global using ASPIRE.Tests.Infrastructure.DependencyInversion;
 global using ASPIRE.Tests.Infrastructure.Factory;
 global using ASPIRE.Tests.Infrastructure.Hooks;
 global using ASPIRE.Tests.Utilities.Concurrency;
+global using ASPIRE.Tests.Utilities.Logging;
 
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Infrastructure;
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Utilities.Matchmaking;
