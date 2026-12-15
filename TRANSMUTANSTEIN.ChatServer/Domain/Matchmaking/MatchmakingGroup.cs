@@ -1167,20 +1167,29 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Records that the given match has started, so that the group no longer waits for it and may search again, unless the group does not belong to that match any more.
+    ///     Sends every member to the given match, which has started, through <paramref name="send"/>, which is told whether the member is the group's only member, as <see cref="SendMemberToMatch"/> tells it.
+    ///     The group no longer waits for the match after that, and may search again, unless it does not belong to that match any more.
+    ///     The leader starts a search under the same lock, so the order to load never comes before the send, which a game client ignores while it loads.
     /// </summary>
-    public void StartMatch(Guid matchGUID)
+    public void StartMatch(Guid matchGUID, Action<MatchmakingGroupMember, bool> send)
     {
-        lock (QueueStateLock)
+        lock (MembershipLock)
         {
-            if (AssignedMatchGUID != matchGUID)
-                return;
+            lock (QueueStateLock)
+            {
+                if (AssignedMatchGUID == matchGUID)
+                {
+                    MatchedUp = false;
+                    QueueStartTime = null;
 
-            MatchedUp = false;
-            QueueStartTime = null;
+                    foreach (MatchmakingGroupMember member in Members)
+                        member.IsInGame = true;
+                }
+            }
 
+            // The Membership Lock Is Re-Entrant, So Each Send Takes It Again On The Same Thread Without Waiting
             foreach (MatchmakingGroupMember member in Members)
-                member.IsInGame = true;
+                SendMemberToMatch(member.Account.ID, soleMember => send(member, soleMember));
         }
     }
 

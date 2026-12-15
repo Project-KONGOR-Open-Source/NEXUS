@@ -216,6 +216,43 @@ public sealed class MatchmakingSearchTests(ServiceContainerContext containerCont
     }
 
     [Test]
+    public async Task A_Search_Which_Starts_While_The_Party_Is_Sent_To_Its_Match_Loads_Only_After_Every_Member_Was_Sent()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        MatchmakingMatch match = MatchmakingMatch.FromBotGroup(party.Group);
+
+        Task? search = null;
+
+        party.Group.StartMatch(match.GUID, (member, _) =>
+        {
+            // The Leader Clicks Play Before Anybody Is Sent, And The Search Gets Every Chance To Overtake The Sends
+            search ??= Task.Run(() => party.Group.SendPlayerReadinessStatusUpdate(party.Players[0].Session, party.Group.Information.GameType, host.Services.GetRequiredService<MatchLockService>()));
+
+            search.Wait(QuietPeriod);
+
+            member.Session.SendAutoMatchConnect(match.ArrangedMatchType, Random.Shared.Next(1_000_000, int.MaxValue), "127.0.0.1", 11235, reminder: false);
+        });
+
+        if (search is not null)
+            await search;
+
+        foreach (ConnectedPlayer player in party.Players)
+        {
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING, FrameTimeout);
+
+            // A Game Client Which Is Loading Ignores The Send To Its Match, While One Which Is Connecting To Its Match Ignores The Order To Load
+            using (Assert.Multiple())
+            {
+                await Assert.That(OrdersLoading(frames)).IsTrue();
+                await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT)).IsTrue();
+            }
+        }
+    }
+
+    [Test]
     public async Task Queueing_With_An_Excessive_Rating_Disparity_Releases_The_Loading_Screens_And_Tells_Every_Member()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

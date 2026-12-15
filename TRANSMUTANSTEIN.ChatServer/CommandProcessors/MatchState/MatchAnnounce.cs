@@ -57,22 +57,14 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
         // MatchFoundUpdate And FoundServerUpdate Were Already Sent From SpawnMatch
         foreach (MatchmakingGroup group in pendingMatch.GetAllGroups())
         {
-            group.StartMatch(pendingMatch.GUID);
-
-            // The Members Are Copied First, So That A Player Who Joins The Group Meanwhile Cannot Keep Anybody From Being Sent
-            List<MatchmakingGroupMember> members = [.. group.Members];
-
-            foreach (MatchmakingGroupMember member in members)
+            group.StartMatch(pendingMatch.GUID, (member, soleMember) =>
             {
-                group.SendMemberToMatch(member.Account.ID, soleMember =>
-                {
-                    // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
-                    if (soleMember)
-                        group.Unregister();
+                // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
+                if (soleMember)
+                    group.Unregister();
 
-                    member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
-                });
-            }
+                member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
+            });
         }
 
         Log.Information(@"Match Spawned: GUID={MatchGUID}, MatchID={MatchID}, Server={MatchServerAddress}:{MatchServerPort}",
