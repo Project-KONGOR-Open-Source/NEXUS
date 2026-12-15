@@ -277,6 +277,52 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
     }
 
     [Test]
+    public async Task A_Player_Whose_Join_Comes_Before_The_Search_Loads_With_The_Party()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        await RequestJoin(joiner.Players[0], party);
+
+        bool joined = await ChatTestProtocol.WaitUntil(() => IsMember(party, joiner.Players[0]), FrameTimeout);
+
+        await StartLoading(party);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(joined).IsTrue();
+
+            // The Game Client Loads The Map Which The Group Update Named, So The Update Must Come First
+            await Assert.That(await ReadJoinAnswer(joiner.Players[0])).IsEquivalentTo([ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING]);
+        }
+    }
+
+    [Test]
+    public async Task A_Player_Whose_Join_Is_Overtaken_By_The_Search_Is_Refused()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        // A Join Reads The Players' Statistics After It Has Found That The Party Can Be Joined, And Before It Adds The Player
+        await using MerrickContext databaseContext = CreateDatabaseContext(host, afterFirstRead: async () => await StartLoading(party));
+
+        await party.Group.Join(joiner.Players[0].Session, databaseContext);
+
+        (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure = await ChatTestProtocol.ReadMatchmakingFailure(joiner.Players[0].Stream, FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED);
+            await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
+            await Assert.That(party.Group.Members.Select(member => member.Account.ID)).IsEquivalentTo(party.Players.Select(player => player.AccountID));
+        }
+    }
+
+    [Test]
     public async Task A_Player_Who_Joins_As_The_Search_Starts_Either_Loads_With_The_Party_Or_Is_Refused()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -286,7 +332,7 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
 
         ConnectedPlayer player = joiner.Players[0];
 
-        // The Two Requests Are Served At The Same Time, So That Either Can Come First, And Are Raced More Than Once To Meet Both Orders
+        // The Two Requests Are Served At The Same Time, So Either Can Come First, And They Are Raced More Than Once To Find An Order In Which They Interleave, While Each Plain Order Has A Test Of Its Own
         for (int round = 0; round < 10; round++)
         {
             await Task.WhenAll(party.StartSearch(), RequestJoin(player, party));
@@ -398,6 +444,12 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
     }
 
     /// <summary>
+    ///     Creates a database context for the host's database, which runs the given action once, right after its first read and before the code under test gets the result.
+    /// </summary>
+    private static MerrickContext CreateDatabaseContext(ChatServerHost host, Func<Task> afterFirstRead)
+        => new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).AddInterceptors(new FirstReadInterceptor(afterFirstRead)).Options);
+
+    /// <summary>
     ///     Accepts the invite of the party's leader, as the player's game client does.
     /// </summary>
     private static async Task RequestJoin(ConnectedPlayer player, ConnectedParty party)
@@ -460,5 +512,21 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
     {
         foreach (int accountID in accountIDs)
             MatchmakingService.GetMatchmakingGroup(accountID)?.RemoveMember(accountID);
+    }
+}
+
+/// <summary>
+///     Runs an action once, right after the first read of a database context and before its result is returned.
+/// </summary>
+file sealed class FirstReadInterceptor(Func<Task> action) : DbCommandInterceptor
+{
+    private int Run;
+
+    public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+    {
+        if (Interlocked.Exchange(ref Run, 1) is 0)
+            await action();
+
+        return result;
     }
 }
