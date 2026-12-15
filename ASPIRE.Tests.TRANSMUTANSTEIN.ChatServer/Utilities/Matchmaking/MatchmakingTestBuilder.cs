@@ -103,6 +103,22 @@ internal static class MatchmakingTestBuilder
         return AssembleGroup(members, information, DateTimeOffset.UtcNow);
     }
 
+    /// <summary>
+    ///     Builds a one-versus-one match of two solo players, assigned to the given match server and in the given state.
+    /// </summary>
+    public static MatchmakingMatch BuildMatchOnServer(int serverID, MatchmakingMatchState state)
+    {
+        MatchmakingTeam legionTeam = MatchmakingTeam.FromGroups([BuildSoloGroup(BaselineTMR)], teamSize: 1);
+        MatchmakingTeam hellbourneTeam = MatchmakingTeam.FromGroups([BuildSoloGroup(BaselineTMR)], teamSize: 1);
+
+        MatchmakingMatch match = MatchmakingMatch.FromTeams(legionTeam, hellbourneTeam);
+
+        match.AssignedServerID = serverID;
+        match.State = state;
+
+        return match;
+    }
+
     private static MatchmakingGroupMember BuildMember(ClientChatSession session, int index, double tmr, int totalMatchCount) => new (session)
     {
         Slot                     = Convert.ToByte(index + 1),

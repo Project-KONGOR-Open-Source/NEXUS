@@ -403,29 +403,53 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
-    ///     Performs an immediate, authoritative teardown of this session, reached on a KILLED status, a rejected handshake, or when the <see cref="StaleHostReaper"/> reaps a hung session.
-    ///     The distributed cache entry is removed right away, unless it no longer carries this session's cookie, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the reaper to reconcile after its grace period.
+    ///     Performs an immediate, authoritative teardown of this session, reached on a KILLED status, a rejected handshake, or when the <see cref="StaleHostReaper"/> ends a hung session.
+    ///     The match server is told to quit, and its distributed cache entry is removed right away, unless the entry no longer carries this session's cookie.
+    ///     Only the connection is closed when this session is not the current pool holder, as after a rejected handshake, and when the match server may be hosting (see <see cref="MayBeHosting"/>), so that it can connect again and finish its match.
+    ///     The distributed cache entry of a match server which may be hosting is left for the reaper to reconcile after its grace period, as it is when the connection drops (see <see cref="OnDisconnected"/>).
     /// </summary>
     public async Task Terminate(IDatabase distributedCacheStore)
     {
         if (RemoveFromPoolIfCurrentHolder())
         {
-            // Send The Quit Command While The Socket Is Still Open, And While The Registration Whose Session Cookie Signs It Is Still There
-            if (IsConnected)
-                await SendRemoteCommand(distributedCacheStore, "quit");
-
-            // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Server Do Not Race The Removal
-            RegistrationRemoval removal = await Remove(distributedCacheStore);
-
-            if (removal is RegistrationRemoval.Removed)
-                Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Removed", Metadata.ServerID);
+            if (MayBeHosting())
+                Log.Information(@"The Connection Of Match Server ID ""{MatchServerID}"" Was Closed And Its Registration Was Kept, Because It May Be Hosting (Last Reported Status: ""{Status}"")", Metadata.ServerID, Metadata.Status);
 
             else
-                Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Not Removed ({RegistrationRemoval}), Because It Was Gone Or No Longer Carried Its Session Cookie", Metadata.ServerID, removal);
+                await QuitAndRemove(distributedCacheStore);
         }
 
         // Tear Down The Connection, Flushing Any Queued Frames (Such As The "quit" Remote Command) Before The Socket Is Closed
         await CloseGracefully();
+    }
+
+    /// <summary>
+    ///     Returns whether the match server may be hosting a match, or a lobby with players in it, as far as its last recorded status tells.
+    ///     Only a status of idle, sleeping, or killed says that it is not, so a match server which has reported any other status, or none yet, may be hosting.
+    ///     An idle or sleeping match server may still be hosting a match which it has announced, because such a status ends every match which was announced before it, so one which is left was announced after it.
+    /// </summary>
+    private bool MayBeHosting() => Metadata.Status switch
+    {
+        ChatProtocol.ServerStatus.SERVER_STATUS_KILLED   => false,
+        ChatProtocol.ServerStatus.SERVER_STATUS_IDLE     => MatchmakingService.GetAnnouncedMatches(Metadata.ServerID).Any(),
+        ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING => MatchmakingService.GetAnnouncedMatches(Metadata.ServerID).Any(),
+        _                                                => true
+    };
+
+    private async Task QuitAndRemove(IDatabase distributedCacheStore)
+    {
+        // Send The Quit Command While The Socket Is Still Open, And While The Registration Whose Session Cookie Signs It Is Still There
+        if (IsConnected)
+            await SendRemoteCommand(distributedCacheStore, "quit");
+
+        // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Server Do Not Race The Removal
+        RegistrationRemoval removal = await Remove(distributedCacheStore);
+
+        if (removal is RegistrationRemoval.Removed)
+            Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Removed", Metadata.ServerID);
+
+        else
+            Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Not Removed ({RegistrationRemoval}), Because It Was Gone Or No Longer Carried Its Session Cookie", Metadata.ServerID, removal);
     }
 
     /// <summary>

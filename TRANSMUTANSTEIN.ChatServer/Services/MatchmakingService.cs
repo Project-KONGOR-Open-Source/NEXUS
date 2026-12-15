@@ -381,7 +381,7 @@ public class MatchmakingService : BackgroundService, IDisposable
     /// </summary>
     public static List<MatchmakingMatch> CleanUpAnnouncedMatchesForServer(int serverID)
     {
-        List<MatchmakingMatch> announcedMatches = [.. ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && match.State is MatchmakingMatchState.ServerAllocated)];
+        List<MatchmakingMatch> announcedMatches = [.. GetAnnouncedMatches(serverID)];
 
         foreach (MatchmakingMatch match in announcedMatches)
         {
@@ -392,6 +392,12 @@ public class MatchmakingService : BackgroundService, IDisposable
 
         return announcedMatches;
     }
+
+    /// <summary>
+    ///     Returns every active match which the given server has announced.
+    /// </summary>
+    public static IEnumerable<MatchmakingMatch> GetAnnouncedMatches(int serverID)
+        => ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && match.State is MatchmakingMatchState.ServerAllocated);
 
     /// <summary>
     ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state, leaving alone every group which no longer belongs to the match.

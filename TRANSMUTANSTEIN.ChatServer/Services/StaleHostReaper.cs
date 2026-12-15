@@ -153,7 +153,9 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     internal async Task Sweep(DateTimeOffset now)
     {
         // Terminate Zombie Match Server Sessions Before Reconciling: A Hung Match Server Whose Socket Is Still Open Keeps Its Chat Session In The Pool (So It Is Never Reaped As Absent) But Has Stopped Sending Status Updates, So It Is Perpetually Skipped On Matchmaking Selection As Stale And Lingers As A Dead-But-Present Entry That Can Never Host A Match Until Its Socket Eventually Drops
-        // Doing So, Removes The Zombie Match Server Session From The In-Memory Match Server Pool And From The Distributed Cache, So The Stale Server Is No Longer Considered As A Candidate For Matchmaking And Is Forced To Reconnect To The Chat Server And Re-Establish A Fresh Session Before It Can Host Again, Which Is The Only Way To Recover From A Hung State
+        // Doing So Removes The Zombie Match Server Session From The In-Memory Match Server Pool And Closes Its Connection, So The Stale Server Is No Longer Considered As A Candidate For Matchmaking
+        // A Match Server Which May Be Hosting Keeps Its Registration, So That It Can Connect Again And Finish Its Match Once It Resumes, And Is Reaped Like Any Other Host Without A Session If It Does Not Within The Grace Period
+        // Any Other Match Server Is Told To Quit, Which It Does If It Resumes, And Its Registration Is Removed At Once
         foreach (MatchServerChatSession zombieMatchServerSession in Context.MatchServerChatSessions.Values.Where(session => session.Metadata is not null && SessionIsStale(session.Metadata.LastStatusUpdate, now, MatchServerSessionStaleStateThreshold)).ToList())
         {
             int zombieMatchServerID = zombieMatchServerSession.Metadata.ServerID;

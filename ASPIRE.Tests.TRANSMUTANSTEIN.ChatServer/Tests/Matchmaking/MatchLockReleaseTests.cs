@@ -221,8 +221,15 @@ public sealed class MatchLockReleaseTests(ServiceContainerContext containerConte
         }
     }
 
+    /// <summary>
+    ///     The stale host reaper terminates the session of a hung match server in the same way, and the match of one which may be hosting can still go on.
+    /// </summary>
     [Test]
-    public async Task Terminating_A_Match_Server_Lifts_The_Locks_On_It()
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, false)]
+    public async Task Terminating_A_Match_Server_Keeps_The_Locks_On_It_Only_While_It_May_Be_Hosting(ChatProtocol.ServerStatus lastStatus, bool keepsLocks)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
@@ -233,10 +240,9 @@ public sealed class MatchLockReleaseTests(ServiceContainerContext containerConte
 
         IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
-        // The Stale Host Reaper Terminates The Session Of A Hung Match Server In The Same Way
-        await Context.MatchServerChatSessions[lockedMatch.Lock.ServerID].Terminate(distributedCacheStore);
+        await Context.MatchServerChatSessions[lockedMatch.Lock.ServerID].UpdateStatus(lastStatus).Terminate(distributedCacheStore);
 
-        await Assert.That(await distributedCacheStore.GetMatchLock(lockedMatch.Lock.UserID)).IsNull();
+        await Assert.That(await distributedCacheStore.GetMatchLock(lockedMatch.Lock.UserID) is not null).IsEqualTo(keepsLocks);
     }
 
     private static async Task<(int UserID, int AccountID, string AccountName)> SeedPlayer(ChatServerHost host)
