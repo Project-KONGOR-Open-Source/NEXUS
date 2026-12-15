@@ -24,6 +24,22 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
     public async Task A_Connected_Slot_Waits_For_Its_Connection_To_Leave_Whatever_Its_Time_Remaining(GamePhase? gamePhase, uint timeRemaining)
         => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(timeRemaining, Connected: true))).IsEqualTo(MatchLockVerdict.WaitForSlot);
 
+    /// <summary>
+    ///     The match server gives no time before the match and in most of the pick phases, but still says whether the slot has a connection.
+    /// </summary>
+    [Test]
+    [Arguments(GamePhase.GAME_PHASE_WAITING_FOR_PLAYERS)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_BLIND_BAN)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_LOCK)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_LOCK_PICK)]
+    [Arguments(GamePhase.GAME_PHASE_SHUFFLE_PICK)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_VOTE_BLIND_BAN)]
+    [Arguments(GamePhase.GAME_PHASE_CUSTOM)]
+    [Arguments(GamePhase.GAME_PHASE_WAIT)]
+    [Arguments(null)]
+    public async Task A_Connected_Slot_Without_Time_Remaining_Waits_Before_And_During_A_Pick_Phase(GamePhase? gamePhase)
+        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(0, Connected: true))).IsEqualTo(MatchLockVerdict.WaitForSlot);
+
     [Test]
     [Arguments(GamePhase.GAME_PHASE_HERO_LOADING)]
     [Arguments(GamePhase.GAME_PHASE_PRE_MATCH)]
@@ -167,14 +183,16 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
 
     [Test]
     [NotInParallel(nameof(ChatServerHost))]
-    public async Task Verifying_A_Connected_Slot_Keeps_The_Lock()
+    [Arguments(GamePhase.GAME_PHASE_ACTIVE, 120000u)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_LOCK_PICK, 0u)]
+    public async Task Verifying_A_Connected_Slot_Keeps_The_Lock(GamePhase gamePhase, uint timeRemaining)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000, slotConnected: true);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(timeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName) = await SeedPlayer(host);
 
-        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket, GamePhase.GAME_PHASE_ACTIVE);
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket, gamePhase);
 
         MatchLockVerdict verdict = await host.Services.GetRequiredService<MatchLockService>().Verify(lockedMatch.Lock);
 
