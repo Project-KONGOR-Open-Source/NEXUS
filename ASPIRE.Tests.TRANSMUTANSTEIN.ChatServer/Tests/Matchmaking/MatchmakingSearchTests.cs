@@ -167,11 +167,15 @@ public sealed class MatchmakingSearchTests(ServiceContainerContext containerCont
     }
 
     [Test]
-    public async Task Joining_A_Game_Leaves_A_Party_Which_Is_Not_Loading_Undisturbed()
+    public async Task Joining_Their_Own_Match_Leaves_A_Party_Undisturbed()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        await match.Announce(party.Players);
 
         // The Broker Unreadies A Party Once It Is Matched, So A Party Which Joins Its Own Match Is Not Loading
         await ReportJoiningGame(party.Players[0]);
