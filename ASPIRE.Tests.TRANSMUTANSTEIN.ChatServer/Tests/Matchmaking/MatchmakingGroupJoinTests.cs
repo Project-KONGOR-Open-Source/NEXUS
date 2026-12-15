@@ -323,6 +323,28 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
     }
 
     [Test]
+    public async Task A_Player_Whose_Session_Ends_During_The_Join_Is_Not_Added()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        ClientChatSession session = joiner.Players[0].Session;
+
+        // A Login Which Takes The Account Over Terminates The Session From Another Connection
+        await using MerrickContext databaseContext = CreateDatabaseContext(host, afterFirstRead: session.Terminate);
+
+        await party.Group.Join(session, databaseContext);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(party.Group.Members.Select(member => member.Account.ID)).IsEquivalentTo(party.Players.Select(player => player.AccountID));
+            await Assert.That(MatchmakingService.GetMatchmakingGroup(joiner.Players[0].AccountID)).IsNull();
+        }
+    }
+
+    [Test]
     public async Task A_Player_Who_Joins_As_The_Search_Starts_Either_Loads_With_The_Party_Or_Is_Refused()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

@@ -409,6 +409,12 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     private int CleanupCompleted;
 
     /// <summary>
+    ///     Whether the per-account cleanup of this session has begun, after which nothing may be added which that cleanup removes, such as a place in a matchmaking group.
+    ///     It is read with a full memory fence, so that whoever adds such a thing first and reads this second is either found by the cleanup or finds that it has begun.
+    /// </summary>
+    internal bool CleanupHasBegun => Interlocked.CompareExchange(ref CleanupCompleted, 0, 0) is 1;
+
+    /// <summary>
     ///     Performs the idempotent per-account in-memory cleanup associated with this chat session ending.
     ///     The operation does not touch the socket, and the caller is responsible for any TCP-level shutdown.
     /// </summary>

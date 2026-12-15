@@ -324,7 +324,7 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Adds the member and sends the group to every member, unless the group cannot be joined any more, and returns why it cannot.
+    ///     Adds the member and sends the group to every member, unless the group cannot be joined any more or the player's chat session has ended, and returns why it cannot.
     ///     The leader starts a search under the same lock, so a player either joins before the search and loads with the group, or is refused, and the order to load, which names no map, always follows the update which does.
     /// </summary>
     private ChatProtocol.TMMFailedToJoinReason? TryAddMember(MatchmakingGroupMember newMember)
@@ -337,8 +337,19 @@ public class MatchmakingGroup
             newMember.Slot = Convert.ToByte(Members.Count + 1);
             newMember.GameModeAccess = Leader.GameModeAccess;
 
+            List<MatchmakingGroupMember> previousMembers = Members;
+
             // The List Is Replaced, As A Removal Replaces It, So That A Reader Outside The Membership Lock, Such As The Start Of A Match, Never Enumerates A List Which Changes Under It
             Members = [.. Members, newMember];
+
+            // A Login Which Takes The Account Over Cleans This Session Up While The Player's Statistics Are Loaded, And A Member Without A Connection Would Keep The Group On Its Loading Screens
+            // The Cleanup Looks For The Player's Group Without The Membership Lock, So It Is Asked About Only Once It Can Find The Player Here
+            if (newMember.Session.CleanupHasBegun)
+            {
+                Members = previousMembers;
+
+                return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BUSY;
+            }
 
             AddToChatChannel(newMember);
 
@@ -354,6 +365,10 @@ public class MatchmakingGroup
     /// </summary>
     private static void RefuseJoin(ClientChatSession session, ChatProtocol.TMMFailedToJoinReason reason)
     {
+        // A Session Which Has Ended Has No Game Client To Tell, And The Group Which Its Account Is In By Now Can Only Be That Of Its Next Session
+        if (session.CleanupHasBegun)
+            return;
+
         MatchmakingService.GetMatchmakingGroup(session.Account.ID)?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
         ChatBuffer failure = new ();
