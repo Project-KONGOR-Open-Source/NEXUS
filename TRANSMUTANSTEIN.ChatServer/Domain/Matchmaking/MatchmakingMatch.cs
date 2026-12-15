@@ -187,7 +187,7 @@ public class MatchmakingMatch
     }
 
     /// <summary>
-    ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it.
+    ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it and sent to it.
     ///     Empty until <see cref="CommitRoster"/> is called.
     /// </summary>
     public IReadOnlyList<MatchmakingGroupMember> CommittedRoster { get; private set; } = [];

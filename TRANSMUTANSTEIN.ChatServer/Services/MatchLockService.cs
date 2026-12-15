@@ -56,6 +56,11 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         => $@"""{inviteeNameWithClanTag}"" is under a match lock until their match in progress ends, so they cannot join your group.";
 
     /// <summary>
+    ///     The notice to a player who left their group after a match was found for it, and who is sent to the match once it starts, locked to it or not.
+    /// </summary>
+    internal const string MatchStartedMessage = "The match which was found for you has started, and it still has your place. Sending you to it.";
+
+    /// <summary>
     ///     How often a player whose return is pending is reminded to return, which is also how long a verification of the lock is trusted.
     /// </summary>
     internal static readonly TimeSpan ReturnResendInterval = TimeSpan.FromSeconds(5);
@@ -108,27 +113,85 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             if (IsExempt(member.Account))
                 continue;
 
-            MatchLock matchLock = new ()
-            {
-                UserID = member.Account.User.ID,
-                AccountID = member.Account.ID,
-                AccountName = member.Account.Name,
-                AccountNameWithClanTag = member.Account.NameWithClanTag,
-                MatchID = matchID,
-                CorrelationID = match.CorrelationID,
-                ArrangedMatchType = match.ArrangedMatchType,
-                ServerID = serverID,
-                ServerAddress = serverAddress,
-                ServerPort = serverPort,
-                TimestampStarted = now
-            };
-
-            await distributedCacheStore.SetMatchLock(matchLock);
+            await distributedCacheStore.SetMatchLock(CreateMatchLock(match, member, matchID, serverID, serverAddress, serverPort, now));
 
             lockedPlayerCount++;
         }
 
         logger.LogInformation(@"Locked {LockedPlayerCount} Player(s) To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}""", lockedPlayerCount, matchID, serverID);
+    }
+
+    /// <summary>
+    ///     Sends every committed player who was not sent to the announced match with their group to it, however they left their group, because the match server keeps a place for each committed player and waits for them all.
+    ///     The player is sent as a locked player is sent back, so the send is repeated until the player joins the match, the lock no longer holds, or the return expires.
+    ///     A player who is never locked, or whose lock could not be written, is sent once, as a player who is sent with their group is.
+    ///     A player without a chat session is not sent, and a locked one is sent back when they next try to play.
+    /// </summary>
+    /// <param name="match">The match which its match server has announced.</param>
+    /// <param name="matchID">The ID of the match.</param>
+    /// <param name="serverID">The ID of the match server.</param>
+    /// <param name="serverAddress">The address to which the other players were sent.</param>
+    /// <param name="serverPort">The port to which the other players were sent.</param>
+    /// <param name="sentSessions">The chat sessions which were sent to the match with their groups.</param>
+    public void SendAbsentRoster(MatchmakingMatch match, int matchID, int serverID, string serverAddress, ushort serverPort, IReadOnlySet<ClientChatSession> sentSessions)
+    {
+        foreach (MatchmakingGroupMember member in match.CommittedRoster)
+        {
+            // The Session Is Looked Up Rather Than Taken From The Roster, Because A Player Whose Chat Connection Dropped And Returned Has A New One
+            if (Context.ClientChatSessions.TryGetValue(member.Account.Name, out ClientChatSession? session) is false || sentSessions.Contains(session))
+                continue;
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            MatchLock matchLock = CreateMatchLock(match, member, matchID, serverID, serverAddress, serverPort, now);
+
+            MatchLockReturn matchLockReturn = new (matchID, now + ReturnWindow) { LastVerified = now, LastNotified = now };
+
+            // The Player's Own Attempt To Play Can Have Started The Return Already, Since The Lock Was Written
+            if (TryStartReturn(session, matchLock, matchLockReturn) is false)
+                continue;
+
+            session.SendNotice(MatchmakingGroup.MessageSenderName, MatchStartedMessage);
+
+            logger.LogInformation(@"Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Although It Left Its Group After The Match Was Found",
+                session.Account.NameWithClanTag, matchID, serverID);
+
+            _ = RemindToReturn(session, matchLock, matchLockReturn);
+        }
+    }
+
+    private static MatchLock CreateMatchLock(MatchmakingMatch match, MatchmakingGroupMember member, int matchID, int serverID, string serverAddress, ushort serverPort, DateTimeOffset timestampStarted) => new ()
+    {
+        UserID = member.Account.User.ID,
+        AccountID = member.Account.ID,
+        AccountName = member.Account.Name,
+        AccountNameWithClanTag = member.Account.NameWithClanTag,
+        MatchID = matchID,
+        CorrelationID = match.CorrelationID,
+        ArrangedMatchType = match.ArrangedMatchType,
+        ServerID = serverID,
+        ServerAddress = serverAddress,
+        ServerPort = serverPort,
+        TimestampStarted = timestampStarted
+    };
+
+    /// <summary>
+    ///     Makes the given return the pending one, in place of any for another match or which has expired, unless a return to the lock's match is pending already, and returns whether it did.
+    /// </summary>
+    private static bool TryStartReturn(ClientChatSession session, MatchLock matchLock, MatchLockReturn matchLockReturn)
+    {
+        MatchLockReturn? pendingReturn;
+
+        do
+        {
+            pendingReturn = session.PendingMatchLockReturn;
+
+            if (IsContinuable(pendingReturn, matchLock))
+                return false;
+        }
+        while (session.TryReplacePendingMatchLockReturn(pendingReturn, matchLockReturn) is false);
+
+        return true;
     }
 
     /// <summary>
@@ -670,6 +733,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     ///     The game client deletes such a group by itself when it acts on the send, but it ignores the send while it is still connecting, authenticating, or loading, so nothing is removed here, and <see cref="HandleReturnAcknowledgement"/> removes the group only once the game client acknowledges the send.
     ///     A solo group which NEXUS kept after the game client deleted it would be removed when the game client next creates a group, with an update which the game client shows as "Group Disbanded".
     ///     The frame is sent even when the group lookup fails, because the player has already been told that they are being sent back.
+    ///     A party which the account has joined since it was matched, and which is in the queue by now, leaves the queue first.
     /// </summary>
     private void SendToMatch(ClientChatSession session, MatchLock matchLock, MatchLockReturn matchLockReturn, bool reminder)
     {
@@ -699,6 +763,8 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         else
         {
+            group.StopQueueingWithoutMember(session.Account.ID);
+
             group.SendMemberToMatch(session.Account.ID, soleMember =>
             {
                 // The Group Is Recorded Before The Frame Is Sent, So That The Game Client's Acknowledgement Can Never Be Handled Before The Record

@@ -572,6 +572,19 @@ public class MatchmakingGroup
     }
 
     /// <summary>
+    ///     Takes a party out of the queue when one of its members is sent to another match, because a match which is found for the party would wait for that member in vain, and tells every member why, as a refused search does.
+    ///     A player who is alone in the group needs none of this, because the game client deletes the group when it acts on the send, and the group is removed with it.
+    /// </summary>
+    public void StopQueueingWithoutMember(int accountID)
+    {
+        if (Members is not { Count: > 1 } members || members.SingleOrDefault(member => member.Account.ID == accountID) is not { } sentMember)
+            return;
+
+        if (LeaveQueue())
+            RefuseSearch([MemberInGameMessage(sentMember.Account.NameWithClanTag)], whileLoading: false);
+    }
+
+    /// <summary>
     ///     Unreadies the group and sends its state to every member, or only to the members which <paramref name="isRecipient"/> accepts when it is given, and returns whether it did.
     ///     The game client shows its matchmaking loading screen while every member is ready and the group is not in the queue ("CChatManager::UpdateReadyStatus"), so this is what hides it.
     ///     A group which is in the queue is left alone, because its members show the queue, and so is an unready group when <paramref name="onlyWhileReady"/> is given, because it has been released already.

@@ -467,7 +467,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Store Match In Active Matches Registry
         ActiveMatches.TryAdd(match.GUID, match);
 
-        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It
+        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It And Sent To It
         match.CommitRoster();
 
         // Send CreateMatch Command To The Game Server

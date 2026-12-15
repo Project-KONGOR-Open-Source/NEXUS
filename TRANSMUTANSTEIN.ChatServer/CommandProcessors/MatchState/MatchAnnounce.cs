@@ -66,7 +66,9 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
             Log.Error(exception, @"Failed To Store The Match Information Of Match ID ""{MatchID}""", requestData.MatchID);
         }
 
-        // Record That The Match Has Started, And Send AutoMatchConnect To All Players
+        HashSet<ClientChatSession> sentSessions = [];
+
+        // Record That The Match Has Started, And Send AutoMatchConnect To All Players Who Are Still In Their Groups
         // MatchFoundUpdate And FoundServerUpdate Were Already Sent From SpawnMatch
         foreach (MatchmakingGroup group in pendingMatch.GetAllGroups())
         {
@@ -77,6 +79,8 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
                     group.Unregister();
 
                 member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
+
+                sentSessions.Add(member.Session);
             });
         }
 
@@ -85,7 +89,16 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
 
         // The Players Are Locked Last, So That A Failure To Write A Lock Cannot Disturb The Announcement
         // The Locks Hold The Address And Port Which The Players Were Sent, So That A Player Is Sent Back Exactly Where They First Connected
-        await matchLockService.LockMatchRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort);
+        try
+        {
+            await matchLockService.LockMatchRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort);
+        }
+
+        finally
+        {
+            // The Match Server Waits For Every Committed Player, So A Player Who Has Left Their Group Is Sent To It Too, Even When A Lock Could Not Be Written
+            matchLockService.SendAbsentRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort, sentSessions);
+        }
     }
 }
 
