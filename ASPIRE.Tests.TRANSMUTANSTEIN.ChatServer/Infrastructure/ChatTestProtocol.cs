@@ -656,6 +656,15 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildGroupLeave()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_LEAVE);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildGroupInvite(string inviteReceiverName)
     {
         ChatBuffer buffer = new ();
@@ -671,6 +680,15 @@ internal static class ChatTestProtocol
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupLeaveQueue()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_LEAVE_QUEUE);
 
         return buffer;
     }

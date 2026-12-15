@@ -44,7 +44,7 @@ public class MatchmakingGroup
     private Lock QueueStateLock { get; } = new ();
 
     /// <summary>
-    ///     Serialises the removal of members (refused members of a queue, kicks, leaves, and ended sessions), so that two removals never change the group's members at the same time, and orders a member's send to a match against them.
+    ///     Serialises the changes of the group's members (joins, refused members of a queue, kicks, leaves, and ended sessions), so that two of them never happen at the same time, and orders the start of a search and a member's send to a match against them.
     ///     It is taken before <see cref="QueueStateLock"/>, which a removal reaches when it takes the group out of the queue, and never while that lock is held.
     /// </summary>
     private Lock MembershipLock { get; } = new ();
@@ -106,6 +106,32 @@ public class MatchmakingGroup
     public bool IsFull => Members.Count >= Information.TeamSize;
 
     public bool IsQueued => QueueStartTime is not null;
+
+    /// <summary>
+    ///     Whether this group is searching for a match, from when its leader starts the search until its match starts: it is loading, which is while every member is ready, it is queued, or it is matched and awaits the start of its match.
+    /// </summary>
+    private bool IsSearching => Members.All(member => member.IsReady) || IsQueued || MatchedUp;
+
+    /// <summary>
+    ///     Why no player can join this group at the moment, or <see langword="null"/> when a player can.
+    ///     A player who joined a search would never load with the group, which would then wait on its loading screens without end, and a group which is not registered any more is one which was sent to its match.
+    /// </summary>
+    private ChatProtocol.TMMFailedToJoinReason? JoinRefusal
+    {
+        get
+        {
+            lock (MembershipLock)
+            {
+                if (IsFull)
+                    return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_FULL;
+
+                if (IsSearching || IsRegistered is false)
+                    return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED;
+
+                return null;
+            }
+        }
+    }
 
     /// <summary>
     ///     Whether every member is ready and fully loaded (100%), as the queue requires.
@@ -251,43 +277,31 @@ public class MatchmakingGroup
         return this;
     }
 
+    /// <summary>
+    ///     Adds the player to the group, or tells the player why the group cannot be joined at the moment, which takes the player out of their previous group either way.
+    /// </summary>
     public async Task<MatchmakingGroup> Join(ClientChatSession session, MerrickContext merrick)
     {
-        // If The Group Is Full, Reject The Join Request
-        if (IsFull)
+        MatchmakingGroup? previousGroup = MatchmakingService.GetMatchmakingGroup(session.Account.ID);
+
+        // A Member Is Never Refused Its Own Group, Because The Game Client Would Leave The Group On The Refusal
+        if (previousGroup == this)
         {
-            ChatBuffer error = new ();
-
-            error.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
-            error.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_FULL));
-
-            session.Send(error);
+            Log.Warning(@"Player ""{AccountName}"" Tried To Join A Matchmaking Group They Are Already In", session.Account.Name);
 
             return this;
         }
 
-        // If The Group Is Already In Queue, Reject The Join Request
-        if (IsQueued)
+        if (JoinRefusal is { } refusal)
         {
-            ChatBuffer error = new ();
-
-            error.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
-            error.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED));
-
-            session.Send(error);
+            RefuseJoin(session, refusal);
 
             return this;
         }
 
-        // Remove From Previous Group If Any
-        MatchmakingGroup? existingGroup = MatchmakingService.GetMatchmakingGroup(session.Account.ID);
+        previousGroup?.RemoveMember(session.Account.ID);
 
-        if (existingGroup is not null && existingGroup.GUID != this.GUID)
-        {
-            existingGroup.RemoveMember(session.Account.ID);
-        }
-
-        MatchmakingGroupMember newMatchmakingGroupMember = new (session)
+        MatchmakingGroupMember newMember = new (session)
         {
             Slot = Convert.ToByte(Members.Count + 1),
             IsLeader = false,
@@ -296,22 +310,64 @@ public class MatchmakingGroup
             IsEligibleForMatchmaking = true,
             LoadingPercent = 0,
             HasGameModeAccess = true,
-            GameModeAccess = Leader.GameModeAccess
+            GameModeAccess = string.Empty
         };
 
-        if (Members.Any(member => member.Account.ID == session.Account.ID) is false)
+        // The Statistics Are Loaded Before The Player Joins, So That The Group Is Checked, Changed, And Updated In One Step
+        await LoadMemberStatistics(merrick, [.. Members, newMember]);
+
+        if (TryAddMember(newMember) is { } lateRefusal)
+            RefuseJoin(session, lateRefusal);
+
+        return this;
+    }
+
+    /// <summary>
+    ///     Adds the member and sends the group to every member, unless the group cannot be joined any more, and returns why it cannot.
+    ///     The leader starts a search under the same lock, so a player either joins before the search and loads with the group, or is refused, and the order to load, which names no map, always follows the update which does.
+    /// </summary>
+    private ChatProtocol.TMMFailedToJoinReason? TryAddMember(MatchmakingGroupMember newMember)
+    {
+        lock (MembershipLock)
         {
+            if (JoinRefusal is { } refusal)
+                return refusal;
+
+            newMember.Slot = Convert.ToByte(Members.Count + 1);
+            newMember.GameModeAccess = Leader.GameModeAccess;
+
             // The List Is Replaced, As A Removal Replaces It, So That A Reader Outside The Membership Lock, Such As The Start Of A Match, Never Enumerates A List Which Changes Under It
-            Members = [.. Members, newMatchmakingGroupMember];
+            Members = [.. Members, newMember];
+
+            AddToChatChannel(newMember);
+
+            MulticastUpdate(newMember.Account.ID, ChatProtocol.TMMUpdateType.TMM_PLAYER_JOINED_GROUP);
+
+            return null;
         }
+    }
 
-        else
-        {
-            Log.Warning(@"Player ""{AccountName}"" Tried To Join A Matchmaking Group They Are Already In", session.Account.Name);
+    /// <summary>
+    ///     Tells the player why they cannot join the group.
+    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), so the player is removed from their previous group first, without a group update, which would make the game client leave again.
+    /// </summary>
+    private static void RefuseJoin(ClientChatSession session, ChatProtocol.TMMFailedToJoinReason reason)
+    {
+        MatchmakingService.GetMatchmakingGroup(session.Account.ID)?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
-            return this;
-        }
+        ChatBuffer failure = new ();
 
+        failure.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
+        failure.WriteInt8(Convert.ToByte(reason)); // Failure Reason
+
+        session.Send(failure);
+    }
+
+    /// <summary>
+    ///     Adds a new member to the group's chat channel, which is created when the second member joins.
+    /// </summary>
+    private void AddToChatChannel(MatchmakingGroupMember newMember)
+    {
         // Create The Group Chat Channel When The Second Member Joins
         // For Subsequent Members, The Channel Already Exists And They Are Simply Added To It
         if (ChatChannel is null)
@@ -330,18 +386,12 @@ public class MatchmakingGroup
             }
         }
 
-        else if (ChatChannel.Members.ContainsKey(session.Account.Name) is false)
+        else if (ChatChannel.Members.ContainsKey(newMember.Account.Name) is false)
         {
-            ChatChannelMember channelMember = new (session, ChatChannel);
-            ChatChannel.Members.TryAdd(session.Account.Name, channelMember);
-            session.CurrentChannels.Add(ChatChannel.ID);
+            ChatChannelMember channelMember = new (newMember.Session, ChatChannel);
+            ChatChannel.Members.TryAdd(newMember.Account.Name, channelMember);
+            newMember.Session.CurrentChannels.Add(ChatChannel.ID);
         }
-
-        await LoadMemberStatistics(merrick);
-
-        MulticastUpdate(session.Account.ID, ChatProtocol.TMMUpdateType.TMM_PLAYER_JOINED_GROUP);
-
-        return this;
     }
 
     public async Task<MatchmakingGroup> SendLoadingStatusUpdate(ClientChatSession session, byte loadingPercent, MerrickContext merrick, MatchLockService matchLockService)
@@ -397,37 +447,41 @@ public class MatchmakingGroup
         if (await IsRefusedSearch(matchLockService, whileLoading: false))
             return this;
 
-        // The Group Can Change While Its Members Are Checked, So The Player Is Read Again, And Only Starts The Search While Still Leading The Group
-        if (Members.SingleOrDefault(member => member.Account.ID == session.Account.ID) is not { IsLeader: true } leader)
-            return this;
-
-        Information.GameType = matchType;
-
-        if (leader.IsReady is false)
+        // A Join Changes The Members Under The Same Lock, So That Every Member Of A Group Which Starts To Load Is Ordered To
+        lock (MembershipLock)
         {
-            foreach (MatchmakingGroupMember member in Members)
-            {
-                if (member.IsReady is false)
-                {
-                    if (member.IsLeader is false)
-                        Log.Error(@"[BUG] Non-Leader Group Member ""{AccountName}"" With ID ""{AccountID}"" Was Not Ready", member.Account.Name, member.Account.ID);
+            // The Group Can Change While Its Members Are Checked, So The Player Is Read Again, And Only Starts The Search While Still Leading The Group
+            if (Members.SingleOrDefault(member => member.Account.ID == session.Account.ID) is not { IsLeader: true } leader)
+                return this;
 
-                    // All Matchmaking Group Members Need To Be Ready For The Queue To Start
-                    member.IsReady = true;
+            Information.GameType = matchType;
+
+            if (leader.IsReady is false)
+            {
+                foreach (MatchmakingGroupMember member in Members)
+                {
+                    if (member.IsReady is false)
+                    {
+                        if (member.IsLeader is false)
+                            Log.Error(@"[BUG] Non-Leader Group Member ""{AccountName}"" With ID ""{AccountID}"" Was Not Ready", member.Account.Name, member.Account.ID);
+
+                        // All Matchmaking Group Members Need To Be Ready For The Queue To Start
+                        member.IsReady = true;
+                    }
                 }
+
+                MulticastUpdate(session.Account.ID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
             }
 
-            MulticastUpdate(session.Account.ID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
-        }
+            if (Members.All(member => member.IsReady))
+            {
+                ChatBuffer load = new ();
 
-        if (Members.All(member => member.IsReady))
-        {
-            ChatBuffer load = new ();
+                load.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING);
 
-            load.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING);
-
-            foreach (MatchmakingGroupMember member in Members)
-                member.Session.Send(load);
+                foreach (MatchmakingGroupMember member in Members)
+                    member.Session.Send(load);
+            }
         }
 
         return this;
@@ -613,15 +667,18 @@ public class MatchmakingGroup
     ///     A member without a statistics row for a given type falls back to the default values of a fresh account.
     /// </summary>
     public async Task LoadMemberStatistics(MerrickContext merrick)
+        => await LoadMemberStatistics(merrick, Members);
+
+    private async Task LoadMemberStatistics(MerrickContext merrick, IReadOnlyList<MatchmakingGroupMember> members)
     {
-        List<int> accountIDs = [.. Members.Select(member => member.Account.ID)];
+        List<int> accountIDs = [.. members.Select(member => member.Account.ID)];
 
         List<AccountStatistics> statistics = await merrick.AccountStatistics
             .Where(accountStatistics => accountIDs.Contains(accountStatistics.AccountID)).ToListAsync();
 
         AccountStatisticsType statisticsType = Information.StatisticsType;
 
-        foreach (MatchmakingGroupMember member in Members)
+        foreach (MatchmakingGroupMember member in members)
         {
             List<AccountStatistics> memberStatistics = [.. statistics.Where(accountStatistics => accountStatistics.AccountID == member.Account.ID)];
 
@@ -960,7 +1017,7 @@ public class MatchmakingGroup
 
     /// <summary>
     ///     Runs a send to a match for a member under <see cref="MembershipLock"/>, telling the send whether the member is the group's only member at that moment, which is what the game client judges when it acts on the send by deleting a solo group by itself ("CChatManager::MatchmakingConnect").
-    ///     Every removal holds the membership lock while it changes the members and sends its group updates, so no removal, and no update about one, can fall between that judgement and the send, whereas joins and group creation do not take the lock.
+    ///     Every join and removal holds the membership lock while it changes the members and sends its group updates, so none of them, and no update about one, can fall between that judgement and the send.
     /// </summary>
     public void SendMemberToMatch(int accountID, Action<bool> send)
     {

@@ -63,9 +63,18 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
     ///     Ends the match, as its match server does when it resets, and returns once the chat server has handled it in full.
     /// </summary>
     public async Task End()
+        => await Report(ChatTestProtocol.BuildAbandonMatch(failed: false));
+
+    /// <summary>
+    ///     Aborts the match, as its match server does when a player does not arrive, and returns once the chat server has handled it in full.
+    /// </summary>
+    public async Task Abort()
+        => await Report(ChatTestProtocol.BuildMatchAborted(Match.CorrelationID));
+
+    private async Task Report(ChatBuffer end)
     {
         // A Match Server's Commands Are Handled In Order, So The Rename In The Status Which Follows Is Only Seen Once The End Has Been Handled
-        await ChatTestProtocol.WriteFrame(matchServer.GetStream(), ChatTestProtocol.BuildAbandonMatch(failed: false));
+        await ChatTestProtocol.WriteFrame(matchServer.GetStream(), end);
         await ChatTestProtocol.WriteFrame(matchServer.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, "ENDED"));
 
         if (await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.TryGetValue(serverID, out MatchServerChatSession? session) && session.Metadata.Name is "ENDED", Timeout) is false)
