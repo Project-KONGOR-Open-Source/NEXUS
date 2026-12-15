@@ -746,14 +746,15 @@ public class MatchmakingGroup
             if (QueueStartTime is not null || MatchedUp || IsReadyAndLoaded is false)
                 return;
 
-            QueueStartTime = DateTimeOffset.UtcNow;
-
             // A Match Which The Group Played Before Can Still Be Running, And Its End Must Not Touch The Group Any More
             AssignedMatchGUID = null;
             AssignedTeamGUID = null;
 
             foreach (MatchmakingGroupMember member in Members)
                 member.IsInGame = false;
+
+            // The Broker Looks For Queued Groups Without The Lock, So The Group Is Only Queued Once Everything Else Is Settled
+            QueueStartTime = DateTimeOffset.UtcNow;
         }
 
         // Broadcast Queue Join To All Group Members
@@ -1116,6 +1117,20 @@ public class MatchmakingGroup
             {
                 Context.ChatChannels.TryRemove(ChatChannel.Name, out _);
             }
+        }
+    }
+
+    /// <summary>
+    ///     Assigns the group to a match, and to a team of it, for whose start the group then waits.
+    ///     Taking the queue-state lock orders the assignment after the whole of the group's queue join, which clears the match that the group played before.
+    /// </summary>
+    internal void AssignToMatch(Guid matchGUID, Guid teamGUID)
+    {
+        lock (QueueStateLock)
+        {
+            MatchedUp = true;
+            AssignedMatchGUID = matchGUID;
+            AssignedTeamGUID = teamGUID;
         }
     }
 

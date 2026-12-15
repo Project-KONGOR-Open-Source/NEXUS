@@ -377,9 +377,7 @@ public class MatchmakingMatch
             IsRanked = false
         };
 
-        group.MatchedUp = true;
-        group.AssignedMatchGUID = match.GUID;
-        group.AssignedTeamGUID = legionTeam.GUID;
+        group.AssignToMatch(match.GUID, legionTeam.GUID);
 
         return match;
     }
@@ -410,18 +408,9 @@ public class MatchmakingMatch
         hellbourneTeam.MatchedUp = true;
 
         // Mark All Groups As Matched
-        foreach (MatchmakingGroup group in match.GetAllGroups())
-        {
-            group.MatchedUp = true;
-            group.AssignedMatchGUID = match.GUID;
-        }
-
-        // Assign Team GUIDs To Groups
-        foreach (MatchmakingGroup group in legionTeam.Groups)
-            group.AssignedTeamGUID = legionTeam.GUID;
-
-        foreach (MatchmakingGroup group in hellbourneTeam.Groups)
-            group.AssignedTeamGUID = hellbourneTeam.GUID;
+        foreach (MatchmakingTeam team in match.GetAllTeams())
+            foreach (MatchmakingGroup group in team.Groups)
+                group.AssignToMatch(match.GUID, team.GUID);
 
         return match;
     }
