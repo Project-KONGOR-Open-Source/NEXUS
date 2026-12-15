@@ -688,6 +688,41 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
         }
     }
 
+    [Test]
+    public async Task The_Connection_Of_A_Silent_Session_Is_Closed_Although_The_Distributed_Cache_Fails()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int serverID, _, TcpClient client) = await ConnectSilentMatchServer(host, ChatTestData.NextSeededServerID());
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        // The First Read Of The Registration Is The One Which Signs "quit"
+        IDatabase failingDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            _ => throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The Distributed Cache Cannot Be Reached"));
+
+        StaleHostReaper staleHostReaper = new (failingDistributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            await Assert.That(async () => await staleHostReaper.Sweep(SilentSessionsSweep)).Throws<RedisConnectionException>();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(await ChatTestProtocol.WaitForClose(client.GetStream(), TimeSpan.FromSeconds(10))).IsTrue();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
+            }
+        }
+
+        finally
+        {
+            client.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
     /// <summary>
     ///     A match server which stops answering during a match may resume, so it must not be told to quit, and it needs its registration to be accepted when it connects again.
     ///     An idle match server which has announced a match hosts it, although its status does not say so yet.

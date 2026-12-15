@@ -407,20 +407,27 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     ///     The match server is told to quit, and its distributed cache entry is removed right away, unless the entry no longer carries this session's cookie.
     ///     Only the connection is closed when this session is not the current pool holder, as after a rejected handshake, and when the match server may be hosting (see <see cref="MayBeHosting"/>), so that it can connect again and finish its match.
     ///     The distributed cache entry of a match server which may be hosting is left for the reaper to reconcile after its grace period, as it is when the connection drops (see <see cref="OnDisconnected"/>).
+    ///     The connection is closed even when the distributed cache fails, because nothing else closes the connection of a session which is not in the pool any more.
     /// </summary>
     public async Task Terminate(IDatabase distributedCacheStore)
     {
-        if (RemoveFromPoolIfCurrentHolder())
+        try
         {
-            if (MayBeHosting())
-                Log.Information(@"The Connection Of Match Server ID ""{MatchServerID}"" Was Closed And Its Registration Was Kept, Because It May Be Hosting (Last Reported Status: ""{Status}"")", Metadata.ServerID, Metadata.Status);
+            if (RemoveFromPoolIfCurrentHolder())
+            {
+                if (MayBeHosting())
+                    Log.Information(@"The Connection Of Match Server ID ""{MatchServerID}"" Was Closed And Its Registration Was Kept, Because It May Be Hosting (Last Reported Status: ""{Status}"")", Metadata.ServerID, Metadata.Status);
 
-            else
-                await QuitAndRemove(distributedCacheStore);
+                else
+                    await QuitAndRemove(distributedCacheStore);
+            }
         }
 
-        // Tear Down The Connection, Flushing Any Queued Frames (Such As The "quit" Remote Command) Before The Socket Is Closed
-        await CloseGracefully();
+        finally
+        {
+            // Tear Down The Connection, Flushing Any Queued Frames (Such As The "quit" Remote Command) Before The Socket Is Closed
+            await CloseGracefully();
+        }
     }
 
     /// <summary>
