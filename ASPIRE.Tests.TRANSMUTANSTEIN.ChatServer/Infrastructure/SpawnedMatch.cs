@@ -109,6 +109,12 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
     public async Task Abort(int? otherMatchupID = null)
         => await Report(ChatTestProtocol.BuildMatchAborted(otherMatchupID ?? Match.CorrelationID));
 
+    /// <summary>
+    ///     Refuses the match, or another match which the match server names, as its match server does when it was given one while it was not idle, and returns once the chat server has handled it in full.
+    /// </summary>
+    public async Task Refuse(int? otherCorrelationID = null)
+        => await Report(ChatTestProtocol.BuildMatchServerNotIdle(Match.ArrangedMatchType, otherCorrelationID ?? Match.CorrelationID, groupIDs: [1, 2]));
+
     private async Task Report(ChatBuffer end)
     {
         // A Match Server's Commands Are Handled In Order, So The Rename In The Status Which Follows Is Only Seen Once The End Has Been Handled

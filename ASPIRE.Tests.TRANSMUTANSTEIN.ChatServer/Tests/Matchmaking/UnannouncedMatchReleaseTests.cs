@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for releasing a match which its match server was given but never announced, once the chat session which was given the match loses its entry in the pool, or once the match server has aborted the match.
+///     Tests for releasing a match which its match server was given but never announced, once the chat session which was given the match loses its entry in the pool, or once the match server has refused or aborted the match.
 ///     Every waiting player is told that the match server could not be joined, which takes their game client off the "match found" screen, and a party is shown its group again after that.
 ///     A match whose chat session keeps its entry is kept, because the match server can still announce it, and so is a match which was announced.
 /// </summary>
@@ -245,12 +245,32 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
             await AssertReleased(player, match.Match, inParty: memberCount > 1);
     }
 
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task A_Match_Server_Which_Refuses_A_Match_Because_It_Is_Not_Idle_Releases_Its_Players(int memberCount)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        await match.Refuse();
+
+        foreach (ConnectedPlayer player in party.Players)
+            await AssertReleased(player, match.Match, inParty: memberCount > 1);
+
+        await AssertReadyToQueueAgain(party, match.Match);
+    }
 
     /// <summary>
     ///     A match server sends the abort of a match after it has reported being idle, so it can have been given its next match by then.
     /// </summary>
     [Test]
-    public async Task A_Match_Server_Which_Aborts_Another_Match_Still_Announces_Its_Match()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Match_Server_Which_Aborts_Or_Refuses_Another_Match_Still_Announces_Its_Match(bool refuses)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -258,7 +278,13 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
 
         await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
 
-        await match.Abort(otherMatchupID: match.Match.CorrelationID + 1);
+        int otherCorrelationID = match.Match.CorrelationID + 1;
+
+        if (refuses)
+            await match.Refuse(otherCorrelationID);
+
+        else
+            await match.Abort(otherCorrelationID);
 
         // A Failure To Send Any Player To The Match Within The Timeout Throws
         await match.Announce(party.Players);

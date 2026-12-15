@@ -466,6 +466,22 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildMatchServerNotIdle(MatchType arrangedMatchType, int correlationID, params int[] groupIDs)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_NOT_IDLE);
+        buffer.WriteInt8((byte) arrangedMatchType);
+        buffer.WriteInt32(correlationID);
+        buffer.WriteInt32(0);               // Challenge
+        buffer.WriteInt32(groupIDs.Length);
+
+        foreach (int groupID in groupIDs)
+            buffer.WriteInt32(groupID);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildMatchEnded(int matchupID)
     {
         ChatBuffer buffer = new ();
