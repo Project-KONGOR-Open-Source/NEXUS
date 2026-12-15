@@ -311,7 +311,7 @@ public sealed class MatchmakingSearchTests(ServiceContainerContext containerCont
             using (Assert.Multiple())
             {
                 await Assert.That(frames.Count(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE)).IsEqualTo(refused ? 0 : 1);
-                await Assert.That(frames.Count(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsEqualTo(refused ? 1 : 0);
+                await Assert.That(frames.Count(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsEqualTo(1);
                 await Assert.That(Notices(frames).Count).IsEqualTo(refused ? 1 : 0);
             }
         }

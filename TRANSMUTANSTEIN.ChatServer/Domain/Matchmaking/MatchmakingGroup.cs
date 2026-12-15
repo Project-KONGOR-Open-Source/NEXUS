@@ -785,20 +785,28 @@ public class MatchmakingGroup
         // TODO: Update Group Statistics And Cache Information
 
         // Set Group As Queued (Re-Checked Under The Queue-State Lock, As The Explicit Queue Join And The Loading-Status Auto-Join Can Race, And The Other Request Can Have Queued The Group Or Refused It)
-        lock (QueueStateLock)
+        // The Membership Lock Keeps The Members From Changing While The Group Is Being Sent
+        lock (MembershipLock)
         {
-            if (QueueStartTime is not null || MatchedUp || IsReadyAndLoaded is false)
-                return;
+            lock (QueueStateLock)
+            {
+                if (QueueStartTime is not null || MatchedUp || IsReadyAndLoaded is false)
+                    return;
 
-            // A Match Which The Group Played Before Can Still Be Running, And Its End Must Not Touch The Group Any More
-            AssignedMatchGUID = null;
-            AssignedTeamGUID = null;
+                // A Match Which The Group Played Before Can Still Be Running, And Its End Must Not Touch The Group Any More
+                AssignedMatchGUID = null;
+                AssignedTeamGUID = null;
 
-            foreach (MatchmakingGroupMember member in Members)
-                member.IsInGame = false;
+                foreach (MatchmakingGroupMember member in Members)
+                    member.IsInGame = false;
 
-            // The Broker Looks For Queued Groups Without The Lock, So The Group Is Only Queued Once Everything Else Is Settled
-            QueueStartTime = DateTimeOffset.UtcNow;
+                // A Member's Medal Can Have Changed Since The Last Full Group Update, Such As In The Match Which The Group Has Just Played, And Only A Full Group Update Carries The Medals
+                if (IsRegistered)
+                    MulticastUpdate(Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
+
+                // The Broker Looks For Queued Groups Without The Lock, So The Group Is Only Queued Once Everything Else Is Settled
+                QueueStartTime = DateTimeOffset.UtcNow;
+            }
         }
 
         // Broadcast Queue Join To All Group Members

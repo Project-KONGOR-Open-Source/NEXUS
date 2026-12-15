@@ -125,6 +125,36 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         }
     }
 
+    [Test]
+    public async Task A_Party_Is_Shown_The_Current_Medals_Of_Its_Members_When_It_Queues()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+
+        // The Member Gets The Medal While The Party Stays As It Is, As In A Match Which The Party Plays Together
+        await SetStatistics(host, party.Players[1].AccountID, AccountStatisticsType.Matchmaking, 1500, CompletedPlacementMatches);
+
+        await party.StartSearch();
+        await party.FinishLoading(FrameTimeout);
+
+        foreach (ConnectedPlayer player in party.Players)
+        {
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE, FrameTimeout);
+
+            List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(frames[^1].Command).IsEqualTo(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE);
+                await Assert.That(members.Select(member => member.NormalMedal)).IsEquivalentTo(new Rank?[] { Rank.NO_MEDAL, Rank.SILVER_3 });
+
+                // The Game Client Shows Its Loading Screen While Every Member Is Ready, So The Update Must Not Unready Anybody
+                await Assert.That(members.All(member => member.IsReady)).IsTrue();
+            }
+        }
+    }
+
     private static async Task SetStatistics(ChatServerHost host, int accountID, AccountStatisticsType type, double skillRating, string? placementMatchesData)
     {
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
