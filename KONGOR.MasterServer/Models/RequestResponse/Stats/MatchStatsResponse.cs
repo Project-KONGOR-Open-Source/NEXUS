@@ -1727,18 +1727,14 @@ public class SeasonProgress(MatchInformation matchInformation, MatchParticipantS
     ///     </code>
     /// </summary>
     [PHPProperty("medal_before")]
-    public string MedalBefore { get; init; } = seasonStatistics is null || seasonStatistics.IsInPlacementPhase
-        ? ((int) Rank.NO_MEDAL).ToString()
-        : ((int) RankExtensions.GetRank(seasonStatistics.SkillRating - matchParticipantStatistics.RankedSkillRatingChange)).ToString();
+    public string MedalBefore { get; init; } = ((int) (seasonStatistics?.MedalBefore(matchParticipantStatistics) ?? Rank.NO_MEDAL)).ToString();
 
     /// <summary>
     ///     The player's medal rank after the match.
     ///     Uses the same medal ranking system as "medal_before".
     /// </summary>
     [PHPProperty("medal_after")]
-    public string MedalAfter { get; init; } = seasonStatistics is null || seasonStatistics.IsInPlacementPhase
-        ? ((int) Rank.NO_MEDAL).ToString()
-        : ((int) RankExtensions.GetRank(seasonStatistics.SkillRating)).ToString();
+    public string MedalAfter { get; init; } = ((int) (seasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL)).ToString();
 
     /// <summary>
     ///     The seasonal campaign identifier.

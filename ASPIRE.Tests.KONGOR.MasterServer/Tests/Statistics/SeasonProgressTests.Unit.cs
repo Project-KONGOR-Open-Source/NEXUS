@@ -71,6 +71,33 @@ public sealed class SeasonProgressTests_Unit
         }
     }
 
+    /// <summary>
+    ///     Each player won the match and reached a rating of 1505 (Silver 2) from 1495 (Silver 3), or disconnected from it at 1505 without a rating change.
+    /// </summary>
+    [Test]
+    [Arguments("11010", 5, 0, 0, Rank.NO_MEDAL, Rank.NO_MEDAL)]
+    [Arguments("110101", 6, 0, 0, Rank.NO_MEDAL, Rank.SILVER_2)]
+    [Arguments("110101", 8, 2, 0, Rank.NO_MEDAL, Rank.SILVER_2)]
+    [Arguments("110101", 7, 0, 0, Rank.SILVER_3, Rank.SILVER_2)]
+    [Arguments("110101", 7, 1, 1, Rank.SILVER_2, Rank.SILVER_2)]
+    public async Task Campaign_Info_Reports_No_Medal_Before_The_Match_Which_Completed_The_Placement(string placementMatchesData, int matchesPlayed, int matchesDisconnected, int disconnected, Rank medalBefore, Rank medalAfter)
+    {
+        AccountStatistics statistics = BuildStatistics(AccountStatisticsType.Matchmaking, 1505, placementMatchesData);
+
+        statistics.MatchesPlayed = matchesPlayed;
+        statistics.MatchesDisconnected = matchesDisconnected;
+
+        MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(accountID: 1, accountName: "SeasonTester", groupNumber: 1, rankedMatch: 1, rankedSkillRatingChange: disconnected is 1 ? 0 : 10, disconnected: disconnected);
+
+        SeasonProgress seasonProgress = new (MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING, isCasual: false, "caldavar"), participant, statistics);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(seasonProgress.MedalBefore).IsEqualTo(((int) medalBefore).ToString());
+            await Assert.That(seasonProgress.MedalAfter).IsEqualTo(((int) medalAfter).ToString());
+        }
+    }
+
     [Test]
     public async Task Campaign_Info_Is_Empty_For_A_MidWars_Match()
     {

@@ -69,6 +69,17 @@ public class AccountStatistics
     public Rank CurrentMedal() => IsInPlacementPhase ? Rank.NO_MEDAL : RankExtensions.GetRank(SkillRating);
 
     /// <summary>
+    ///     The season medal of this statistics row before its latest match, which is <see cref="Rank.NO_MEDAL"/> when that match completed the placement phase.
+    ///     Every match which the participant did not disconnect from is a placement match until there are <see cref="ExpectedPlacementMatchCount"/> of them, so the latest match completed the placement phase when there are exactly that many.
+    /// </summary>
+    public Rank MedalBefore(MatchParticipantStatistics latestMatch)
+    {
+        bool completedPlacementPhase = latestMatch.Disconnected is not 1 && MatchesPlayed - MatchesDisconnected is ExpectedPlacementMatchCount;
+
+        return IsInPlacementPhase || completedPlacementPhase ? Rank.NO_MEDAL : RankExtensions.GetRank(SkillRating - latestMatch.RankedSkillRatingChange);
+    }
+
+    /// <summary>
     ///     The highest season medal reached by this statistics row, which is raised whenever a match raises the current medal above it, and is not lowered by rating losses.
     /// </summary>
     public Rank HighestMedal { get; set; } = Rank.NO_MEDAL;
