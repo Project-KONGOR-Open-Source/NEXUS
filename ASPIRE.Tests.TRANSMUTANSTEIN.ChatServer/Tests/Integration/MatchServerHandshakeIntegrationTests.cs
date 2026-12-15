@@ -711,8 +711,24 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
         return (serverID, cookie, client);
     }
 
+    /// <summary>
+    ///     What has become of a match server's registration since its handshake.
+    /// </summary>
+    public enum RegistrationChange
+    {
+        None,
+        Renewed,
+        Removed
+    }
+
+    /// <summary>
+    ///     A match server only executes a remote command which is signed with its current session cookie, which it replaces after every match without connecting again.
+    /// </summary>
     [Test]
-    public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command()
+    [Arguments(RegistrationChange.None)]
+    [Arguments(RegistrationChange.Renewed)]
+    [Arguments(RegistrationChange.Removed)]
+    public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command_Signed_With_The_Current_Session_Cookie(RegistrationChange registrationChange)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -734,17 +750,38 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         MatchServerChatSession session = Context.MatchServerChatSessions[serverID];
 
-        await using (AsyncServiceScope scope = host.Services.CreateAsyncScope())
-        {
-            IDatabase distributedCacheStore = scope.ServiceProvider.GetRequiredService<IDatabase>();
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
+        string renewedCookie = Guid.CreateVersion7().ToString();
+
+        if (registrationChange is RegistrationChange.Renewed)
+            await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, renewedCookie);
+
+        if (registrationChange is RegistrationChange.Removed)
+            await distributedCacheStore.RemoveMatchServerByID(serverID);
+
+        try
+        {
             await session.Terminate(distributedCacheStore);
+
+            // The Graceful Teardown Must Flush The "quit" Remote Command To The Match Server Before The Socket Is Closed
+            string? sessionCookie = await ChatTestProtocol.ReadUntilRemoteCommand(stream, "quit", TimeSpan.FromSeconds(10));
+
+            MatchServer? registration = await distributedCacheStore.GetMatchServerByID(serverID);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(sessionCookie).IsEqualTo(registrationChange is RegistrationChange.Renewed ? renewedCookie : cookie);
+
+                // Only A Registration Which Still Carries The Session Cookie Of The Handshake Is Removed, Because A New Process Of The Match Server Registers Before It Connects
+                await Assert.That(registration?.Cookie).IsEqualTo(registrationChange is RegistrationChange.Renewed ? renewedCookie : null);
+            }
         }
 
-        // The Graceful Teardown Must Flush The "quit" Remote Command To The Match Server Before The Socket Is Closed
-        bool quitDelivered = await ChatTestProtocol.ReadUntilRemoteCommand(stream, "quit", TimeSpan.FromSeconds(10));
-
-        await Assert.That(quitDelivered).IsTrue();
+        finally
+        {
+            await distributedCacheStore.RemoveMatchServerByID(serverID);
+        }
     }
 
     [Test]

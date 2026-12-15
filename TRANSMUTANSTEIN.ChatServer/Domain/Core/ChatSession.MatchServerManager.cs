@@ -170,7 +170,7 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     public async Task BroadcastToMatchServers(IDatabase distributedCacheStore, string command)
     {
         foreach (MatchServerChatSession matchServerSession in await GetMatchServerSessions(distributedCacheStore))
-            matchServerSession.SendRemoteCommand(command);
+            await matchServerSession.SendRemoteCommand(distributedCacheStore, command);
     }
 
     // TODO: Implement On-Demand Replay And Log Uploads Via "NET_CHAT_SM_UPLOAD_REQUEST"

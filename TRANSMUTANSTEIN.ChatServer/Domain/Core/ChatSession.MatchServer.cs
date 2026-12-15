@@ -135,11 +135,11 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
         Send(options);
 
-        // Send Remote Commands If Provided
+        // Send Remote Commands If Provided, Signed With The Session Cookie By Which The Handshake Has Just Found The Registration
         if (remoteCommands is not null)
         {
             foreach (string command in remoteCommands)
-                SendRemoteCommand(command);
+                SendRemoteCommand(Metadata.SessionCookie, command);
         }
 
         return this;
@@ -147,34 +147,39 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
     /// <summary>
     ///     Sends a remote command to the match server for execution.
+    ///     It is signed with the session cookie of the match server's current registration, because the match server ignores a command which is signed with any other, and registers with a new session cookie after every match while this session stays open.
+    ///     A match server without a registration is sent the command with the session cookie of its handshake.
     /// </summary>
     /// <param name="command">The command string to execute.</param>
-    public MatchServerChatSession SendRemoteCommand(string command)
+    public async Task SendRemoteCommand(IDatabase distributedCacheStore, string command)
+    {
+        MatchServer? registration = await distributedCacheStore.GetMatchServerByID(Metadata.ServerID);
+
+        SendRemoteCommand(registration?.Cookie ?? Metadata.SessionCookie, command);
+    }
+
+    private void SendRemoteCommand(string sessionCookie, string command)
     {
         if (string.IsNullOrWhiteSpace(command))
-            return this;
+            return;
 
         ChatBuffer remoteCommand = new ();
 
         remoteCommand.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REMOTE_COMMAND);
-        remoteCommand.WriteString(Metadata.SessionCookie);
+        remoteCommand.WriteString(sessionCookie);
         remoteCommand.WriteString(command);
 
         Send(remoteCommand);
-
-        return this;
     }
 
     /// <summary>
     ///     Sends multiple remote commands to the match server.
     /// </summary>
     /// <param name="commands">The commands to execute.</param>
-    public MatchServerChatSession SendRemoteCommands(IEnumerable<string> commands)
+    public async Task SendRemoteCommands(IDatabase distributedCacheStore, IEnumerable<string> commands)
     {
         foreach (string command in commands)
-            SendRemoteCommand(command);
-
-        return this;
+            await SendRemoteCommand(distributedCacheStore, command);
     }
 
     /// <summary>
@@ -405,9 +410,9 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     {
         if (RemoveFromPoolIfCurrentHolder())
         {
-            // Send The Quit Command While The Socket Is Still Open
+            // Send The Quit Command While The Socket Is Still Open, And While The Registration Whose Session Cookie Signs It Is Still There
             if (IsConnected)
-                SendRemoteCommand("quit");
+                await SendRemoteCommand(distributedCacheStore, "quit");
 
             // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Server Do Not Race The Removal
             RegistrationRemoval removal = await Remove(distributedCacheStore);

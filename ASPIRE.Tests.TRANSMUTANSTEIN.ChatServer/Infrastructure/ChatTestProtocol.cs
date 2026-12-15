@@ -43,9 +43,9 @@ internal static class ChatTestProtocol
         => BitConverter.ToUInt16(await ReadFramePayload(stream, cancellationToken), 0);
 
     /// <summary>
-    ///     Reads frames until a remote command frame carrying the expected command text is seen, returning whether it arrived before the connection closed or the timeout elapsed.
+    ///     Reads frames until a remote command frame carrying the expected command text is seen, returning the session cookie with which it is signed, or <see langword="null"/> if the connection closed or the timeout elapsed first.
     /// </summary>
-    public static async Task<bool> ReadUntilRemoteCommand(NetworkStream stream, string expectedCommand, TimeSpan timeout)
+    public static async Task<string?> ReadUntilRemoteCommand(NetworkStream stream, string expectedCommand, TimeSpan timeout)
     {
         using CancellationTokenSource cancellation = new (timeout);
 
@@ -60,18 +60,17 @@ internal static class ChatTestProtocol
                 if (command != ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REMOTE_COMMAND)
                     continue;
 
-                frame.ReadString();                        // Session Cookie
-
+                string sessionCookie = frame.ReadString(); // Session Cookie
                 string remoteCommand = frame.ReadString(); // Command Text
 
                 if (remoteCommand.Equals(expectedCommand, StringComparison.Ordinal))
-                    return true;
+                    return sessionCookie;
             }
         }
 
-        catch (OperationCanceledException) { return false; }
+        catch (OperationCanceledException) { return null; }
 
-        catch (Exception exception) when (exception is IOException or SocketException or InvalidOperationException) { return false; }
+        catch (Exception exception) when (exception is IOException or SocketException or InvalidOperationException) { return null; }
     }
 
     /// <summary>
