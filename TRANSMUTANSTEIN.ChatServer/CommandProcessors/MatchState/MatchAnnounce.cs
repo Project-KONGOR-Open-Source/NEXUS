@@ -41,20 +41,29 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
         ushort serverPort = pendingMatch.ServerPort ?? throw new NullReferenceException("Pending Match Server Port Is NULL");
 
         // Create MatchInformation Now That We Have The Real Match ID From The Game Server
-        MatchServer? server = await distributedCacheStore.GetMatchServerByID(pendingMatch.AssignedServerID ?? 0);
-
-        if (server is not null)
+        // A Failure Is Only Logged, Because The Players Need Nothing Of It To Reach The Match, Their Locks Need Nothing Of It Either, And The Master Server Stored Match Information Of Its Own When It Issued The Match ID
+        try
         {
-            MatchInformation matchInformation = MatchmakingService.CreateMatchInformation(pendingMatch, server, requestData.MatchID);
+            MatchServer? server = await distributedCacheStore.GetMatchServerByID(pendingMatch.AssignedServerID ?? 0);
 
-            await distributedCacheStore.SetMatchInformation(matchInformation);
+            if (server is not null)
+            {
+                MatchInformation matchInformation = MatchmakingService.CreateMatchInformation(pendingMatch, server, requestData.MatchID);
 
-            Log.Information(@"MatchInformation Cached: MatchID={MatchID}, MatchName={MatchName}", requestData.MatchID, matchInformation.MatchName);
+                await distributedCacheStore.SetMatchInformation(matchInformation);
+
+                Log.Information(@"MatchInformation Cached: MatchID={MatchID}, MatchName={MatchName}", requestData.MatchID, matchInformation.MatchName);
+            }
+
+            else
+            {
+                Log.Warning(@"Could Not Create MatchInformation: Server Not Found For ServerID {MatchServerID}", pendingMatch.AssignedServerID);
+            }
         }
 
-        else
+        catch (Exception exception)
         {
-            Log.Warning(@"Could Not Create MatchInformation: Server Not Found For ServerID {MatchServerID}", pendingMatch.AssignedServerID);
+            Log.Error(exception, @"Failed To Store The Match Information Of Match ID ""{MatchID}""", requestData.MatchID);
         }
 
         // Record That The Match Has Started, And Send AutoMatchConnect To All Players
