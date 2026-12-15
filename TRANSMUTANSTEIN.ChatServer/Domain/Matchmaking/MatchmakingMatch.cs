@@ -124,6 +124,12 @@ public class MatchmakingMatch
     public int? AssignedServerID { get; set; }
 
     /// <summary>
+    ///     The session cookie with which the assigned match server was registered when it was given the match, if any, which tells its process from a later one of the same match server.
+    ///     It is the registration's session cookie rather than that of the chat session, because a match server registers again after every match without connecting to the chat server again.
+    /// </summary>
+    public string? ServerSessionCookie { get; set; }
+
+    /// <summary>
     ///     The address of the assigned game server, if any.
     /// </summary>
     public string? ServerAddress { get; set; }
@@ -142,6 +148,44 @@ public class MatchmakingMatch
     ///     The current state of this match.
     /// </summary>
     public MatchmakingMatchState State { get; set; } = MatchmakingMatchState.Created;
+
+    /// <summary>
+    ///     Keeps the giving of the match to its match server, its announcement, and its release apart, so that the players hear of them in that order, and so that a match is either announced or released.
+    ///     It is taken before any lock of a group, and is never held over anything which waits.
+    /// </summary>
+    internal Lock StateLock { get; } = new ();
+
+    /// <summary>
+    ///     Records that the match server has announced the match, and returns whether it did so before the match was released.
+    /// </summary>
+    internal bool TryAnnounce()
+    {
+        lock (StateLock)
+        {
+            if (State is MatchmakingMatchState.Abandoned)
+                return false;
+
+            State = MatchmakingMatchState.ServerAllocated;
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    ///     Records that the match server will never announce the match, and returns whether its players were still waiting for that.
+    /// </summary>
+    internal bool TryAbandonUnannounced()
+    {
+        lock (StateLock)
+        {
+            if (State is not (MatchmakingMatchState.ServerAllocating or MatchmakingMatchState.WaitingForPlayers))
+                return false;
+
+            State = MatchmakingMatchState.Abandoned;
+
+            return true;
+        }
+    }
 
     /// <summary>
     ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it.

@@ -17,7 +17,11 @@ public partial class ServerRequesterController
             RegistrationRemoval removal = await DistributedCache.RemoveMatchServerRegistration(matchServer);
 
             if (removal is RegistrationRemoval.Removed)
+            {
                 Logger.LogInformation(@"Match Server ID ""{MatchServerID}"" Was Removed On Its Shutdown", matchServer.ID);
+
+                await DistributedCache.PublishMatchServerShutdown(matchServer.ID);
+            }
 
             else
                 Logger.LogInformation(@"Match Server ID ""{MatchServerID}"" Was Not Removed On Its Shutdown ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried Its Session Cookie", matchServer.ID, removal);

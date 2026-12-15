@@ -208,6 +208,9 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
         }
 
+        // Neither A Terminated Nor A Reaped Match Server Can Announce The Match Which It Was Given, And The Matches Are Only Released Here, Where No Gate Is Held, Because The Release Waits For The Distributed Cache
+        await MatchmakingService.ReleaseMatchesOfEndedMatchServers(distributedCacheStore);
+
         // Reconcile Match Server Managers
         List<MatchServerManager> matchServerManagers = await distributedCacheStore.GetMatchServerManagers();
 

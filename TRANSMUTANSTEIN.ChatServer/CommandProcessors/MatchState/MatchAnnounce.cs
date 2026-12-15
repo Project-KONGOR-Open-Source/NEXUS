@@ -22,8 +22,12 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
             return;
         }
 
-        // Update Match State
-        pendingMatch.State = MatchmakingMatchState.ServerAllocated;
+        if (pendingMatch.TryAnnounce() is false)
+        {
+            Log.Warning(@"Match Announce Received For Match GUID {MatchGUID}, Which Was Already Released", pendingMatch.GUID);
+
+            return;
+        }
 
         // Use The Server Address That Was Set When The Match Was Spawned (From The MatchServer Cache Entry), Falling Back To The Session's Remote Endpoint When It Is Missing
         string? serverAddress = pendingMatch.ServerAddress;

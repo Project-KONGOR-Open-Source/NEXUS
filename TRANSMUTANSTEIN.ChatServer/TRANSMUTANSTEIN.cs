@@ -128,6 +128,9 @@ public class TRANSMUTANSTEIN
         // Register Match Lock Refusal Subscriber Service That Consumes The Master Server's Refusals Of Locked Players' Client Connections, Which Match Servers Do Not Report Over Chat
         builder.Services.AddHostedService<MatchLockRefusalMonitor>();
 
+        // Register Match Server Shutdown Subscriber Service That Consumes The Master Server's News Of Match Servers Which Have Shut Down, So That The Players Of A Match Which Was Never Announced Are Released
+        builder.Services.AddHostedService<MatchServerShutdownMonitor>();
+
         // Register The Stale Host Reaper That Removes Cached Match Servers And Managers With No Live Chat Session
         builder.Services.AddSingleton<StaleHostReaper>();
         builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<StaleHostReaper>());

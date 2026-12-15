@@ -223,6 +223,19 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
+    ///     The distributed cache pub/sub channel on which the shutdown of a match server is published by the master server, once it has removed the match server's registration, and consumed by the chat server.
+    ///     Used to release the match which the match server was given but has not announced, because a match server requests its shutdown from the master server alone.
+    /// </summary>
+    public const string MatchServerShutdownChannel = "MATCH-SERVER-SHUTDOWN";
+
+    /// <summary>
+    ///     Publishes the shutdown of a match server on <see cref="MatchServerShutdownChannel"/>.
+    ///     The payload is the server ID of the match server.
+    /// </summary>
+    public static async Task PublishMatchServerShutdown(this IDatabase distributedCacheStore, int serverID)
+        => await distributedCacheStore.Multiplexer.GetSubscriber().PublishAsync(RedisChannel.Literal(MatchServerShutdownChannel), serverID);
+
+    /// <summary>
     ///     Deletes the field of the hash while its registration carries the session cookie, conditioned on the field being exactly what was read, so that a registration which replaced it after the read is never deleted.
     ///     A write which keeps the session cookie, such as a status update or a heartbeat, makes the delete fail its condition, so the registration is read again and the delete tried again, for as long as the registration carries the session cookie.
     /// </summary>

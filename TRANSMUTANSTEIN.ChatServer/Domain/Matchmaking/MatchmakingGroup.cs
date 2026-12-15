@@ -1197,24 +1197,33 @@ public class MatchmakingGroup
     ///     Returns the group from the given match, which has ended, was abandoned, or was aborted, to a state in which it can queue again together, and shows its members the group which they have now.
     ///     A group which has queued again since does not belong to that match any more, and is left alone.
     ///     A group which is not registered any more has nobody whose game client still shows it.
+    ///     When <paramref name="release"/> is given, it is run for every member who still waits for the match, before the group is shown, because the game client leaves its group on what it sends.
+    ///     The player of a group which is not registered any more waits for the match until they are in another group.
     /// </summary>
-    public void ReturnFromMatch(Guid matchGUID)
+    public void ReturnFromMatch(Guid matchGUID, Action<MatchmakingGroupMember>? release = null)
     {
-        lock (QueueStateLock)
-        {
-            if (AssignedMatchGUID != matchGUID)
-                return;
-
-            MatchedUp = false;
-            AssignedMatchGUID = null;
-            AssignedTeamGUID = null;
-
-            foreach (MatchmakingGroupMember member in Members)
-                member.IsInGame = false;
-        }
-
         lock (MembershipLock)
         {
+            lock (QueueStateLock)
+            {
+                if (AssignedMatchGUID != matchGUID)
+                    return;
+
+                MatchedUp = false;
+                AssignedMatchGUID = null;
+                AssignedTeamGUID = null;
+
+                foreach (MatchmakingGroupMember member in Members)
+                    member.IsInGame = false;
+            }
+
+            if (release is not null)
+            {
+                foreach (MatchmakingGroupMember member in Members)
+                    if (IsRegistered || MatchmakingService.GetMatchmakingGroup(member.Account.ID) is null)
+                        release(member);
+            }
+
             if (IsRegistered)
                 MulticastUpdate(Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
         }

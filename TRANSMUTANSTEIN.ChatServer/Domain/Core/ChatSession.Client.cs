@@ -338,6 +338,25 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
+    ///     Tells the game client that the match server of its match could not be joined, which takes it off the "match found" screen and asks its player to queue again ("CChatManager::HandleServerNotIdle").
+    ///     The game client leaves its group on this without telling the chat server, and ignores it while it is connected to a match server.
+    /// </summary>
+    public ClientChatSession SendMatchServerNotIdle(MatchType arrangedMatchType, int matchupID, string serverAddress, ushort serverPort)
+    {
+        ChatBuffer notIdle = new ();
+
+        notIdle.WriteCommand(ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE);
+        notIdle.WriteInt8((byte) arrangedMatchType);       // The Arranged Match Type, As In "AUTO_MATCH_CONNECT"
+        notIdle.WriteInt32(matchupID);                     // The Matchup ID, Which The Game Client Only Logs
+        notIdle.WriteString(serverAddress);                // The Match Server's IP Address, Without Which The Game Client Ignores The Message
+        notIdle.WriteInt16(unchecked((short) serverPort)); // The Match Server's Port, Without Which The Game Client Ignores The Message
+
+        Send(notIdle);
+
+        return this;
+    }
+
+    /// <summary>
     ///     Sends a notice, which the game client shows as a server message from the given sender.
     /// </summary>
     public ClientChatSession SendNotice(string senderName, string message)

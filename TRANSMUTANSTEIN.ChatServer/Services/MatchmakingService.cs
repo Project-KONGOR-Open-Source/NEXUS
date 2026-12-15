@@ -350,7 +350,49 @@ public class MatchmakingService : BackgroundService, IDisposable
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 
-            ReturnMatchGroupsToAvailableState(match);
+            ReturnMatchGroupsToAvailableState(match, unannounced: match.TryAbandonUnannounced());
+        }
+    }
+
+    /// <summary>
+    ///     Cleans up, as <see cref="CleanUpMatchesForServer"/> does, every active match which its match server was given but has not announced, and never will, because the process which was given it is gone.
+    ///     The process is gone once no match server is registered with the session cookie which it had, because only a later process, or its removal, replaces that session cookie while the process has a match to announce.
+    ///     Invoked by whatever can show that, which is a match server's accepted handshake, its termination, its shutdown, and the sweep of the <see cref="StaleHostReaper"/>, and never while a gate of the latter is held, because it waits for the distributed cache.
+    ///     A failure is logged, and leaves the matches to the next invocation.
+    /// </summary>
+    public static async Task ReleaseMatchesOfEndedMatchServers(IDatabase distributedCacheStore)
+    {
+        // The Matches Are Read Before The Registrations, So That The Match Of A Process Which Registers In Between Is Never Judged Without Its Registration
+        List<MatchmakingMatch> givenMatches = [.. ActiveMatches.Values.Where(match => match.ServerSessionCookie is not null && match.State is not MatchmakingMatchState.ServerAllocated)];
+
+        if (givenMatches.Count is 0)
+            return;
+
+        HashSet<string> registeredSessionCookies;
+
+        try
+        {
+            registeredSessionCookies = [.. (await distributedCacheStore.GetMatchServers()).Select(matchServer => matchServer.Cookie)];
+        }
+
+        catch (Exception exception)
+        {
+            Log.Error(exception, "Failed To Check Whether The Match Servers Of The Matches Which Were Not Announced Yet Still Run");
+
+            return;
+        }
+
+        foreach (MatchmakingMatch match in givenMatches.Where(match => match.ServerSessionCookie is { } sessionCookie && registeredSessionCookies.Contains(sessionCookie) is false))
+        {
+            // The Match Was Announced Or Released In The Meantime
+            if (match.TryAbandonUnannounced() is false)
+                continue;
+
+            ActiveMatches.TryRemove(match.GUID, out _);
+
+            ReturnMatchGroupsToAvailableState(match, unannounced: true);
+
+            Log.Warning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Whose Process Ended Before It Announced The Match", match.GUID, match.AssignedServerID);
         }
     }
 
@@ -367,7 +409,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 
-            ReturnMatchGroupsToAvailableState(match);
+            ReturnMatchGroupsToAvailableState(match, unannounced: false);
         }
 
         return announcedMatches;
@@ -376,11 +418,15 @@ public class MatchmakingService : BackgroundService, IDisposable
     /// <summary>
     ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state, leaving alone every group which no longer belongs to the match.
     ///     A group which queued alone was dropped when its match was found, and a pre-made party is kept alive, whatever remains of it, so it can re-queue together.
+    ///     The players of an unannounced match are told that its match server could not be joined, because nothing else takes their game clients off the "match found" screen.
     /// </summary>
-    private static void ReturnMatchGroupsToAvailableState(MatchmakingMatch match)
+    private static void ReturnMatchGroupsToAvailableState(MatchmakingMatch match, bool unannounced)
     {
+        void Release(MatchmakingGroupMember member)
+            => member.Session.SendMatchServerNotIdle(match.ArrangedMatchType, match.CorrelationID, match.ServerAddress ?? string.Empty, match.ServerPort ?? 0);
+
         foreach (MatchmakingGroup group in match.GetAllGroups())
-            group.ReturnFromMatch(match.GUID);
+            group.ReturnFromMatch(match.GUID, unannounced ? Release : null);
     }
 
     /// <summary>
@@ -401,8 +447,24 @@ public class MatchmakingService : BackgroundService, IDisposable
 
         // Assign Server To Match
         match.AssignedServerID = server.ID;
+        match.ServerSessionCookie = server.Cookie;
         match.ServerAddress = server.IPAddress;
         match.ServerPort = (ushort)server.Port;
+
+        lock (match.StateLock)
+            GiveMatchToServer(match, server, serverSession);
+
+        // What Shows That A Match Server's Process Is Gone Only Releases The Matches Which Are In The Registry By Then, So A Process Which Ended While It Was Being Given This One Is Looked For Here
+        await ReleaseMatchesOfEndedMatchServers(_distributedCacheStore);
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Records the match as active, sends it to the match server which was assigned to it, and tells its players, while the caller holds the match's <see cref="MatchmakingMatch.StateLock"/>.
+    /// </summary>
+    private void GiveMatchToServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
+    {
         match.State = MatchmakingMatchState.ServerAllocating;
 
         // Report The Allocated Server's Actual Region To The Players
@@ -474,8 +536,6 @@ public class MatchmakingService : BackgroundService, IDisposable
 
         _logger.LogInformation(@"Match Notifications Sent: GUID={MatchGUID}, Server={MatchServerAddress}:{MatchServerPort}",
             match.GUID, server.IPAddress, server.Port);
-
-        return true;
     }
 
     /// <summary>
