@@ -6,7 +6,7 @@ namespace TRANSMUTANSTEIN.ChatServer.Services;
 ///     The query is a command byte pair, the match ID, and the account ID, all little-endian.
 ///     The match server reads it at the start of the datagram, unless watermarking is enabled, in which case <c>CHostServer::ReadGamePackets</c> expects the watermark area first and <c>CEnhancedWatermark::handleReceivePacket</c> strips it before the query is handled.
 ///     The request therefore carries two copies of the query, one at the start and one after the watermark area, so that either kind of match server finds it where it looks.
-///     The answer is either the bare reply of nine bytes or the watermarked reply of forty-nine bytes, and both end in the reconnect command byte, the remaining slot time as a little-endian unsigned integer, and a byte which tells whether the slot still has a connection, which <c>CGameServer::GetReconnectInfo</c> produces.
+///     The answer is either the bare reply or the watermarked reply, and both end in the reconnect command byte, the remaining slot time as a little-endian unsigned integer, and a byte which tells whether the slot still has a connection, which <c>CGameServer::GetReconnectInfo</c> produces.
 ///     A reply which has neither shape is not a reconnect response and is ignored.
 ///     UDP offers no delivery guarantee, so each query is attempted a few times before the match server is considered unreachable.
 /// </summary>
