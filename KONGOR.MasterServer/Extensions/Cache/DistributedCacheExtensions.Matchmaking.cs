@@ -174,23 +174,29 @@ public static partial class DistributedCacheExtensions
         return matchServer;
     }
 
-    public static async Task RemoveMatchServerByID(this IDatabase distributedCacheStore, int serverID)
+    /// <summary>
+    ///     Removes the registration of the match server with the server ID, as <see cref="RemoveMatchServerRegistration"/> does, and only while it carries the session cookie, when there is one.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveMatchServerByID(this IDatabase distributedCacheStore, int serverID, string? sessionCookie = null)
     {
-        // A Match Lock Must Never Outlive Its Match Server, So The Server's Locks Are Lifted Even When Its Cache Entry Is Already Gone
-        await distributedCacheStore.RemoveMatchLocksForServer(serverID);
-
         MatchServer? matchServer = await distributedCacheStore.GetMatchServerByID(serverID);
 
         if (matchServer is null)
-            return;
+        {
+            // A Match Lock Must Never Outlive Its Match Server, So The Server's Locks Are Lifted Even When Its Cache Entry Is Already Gone
+            await distributedCacheStore.RemoveMatchLocksForServer(serverID);
 
-        await distributedCacheStore.HashDeleteAsync(MatchServersKey, ConstructMatchServerField(matchServer));
+            return RegistrationRemoval.AlreadyRemoved;
+        }
 
-        await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
+        if (sessionCookie is not null && matchServer.Cookie.Equals(sessionCookie) is false)
+            return RegistrationRemoval.Replaced;
+
+        return await distributedCacheStore.RemoveMatchServerRegistration(matchServer);
     }
 
     /// <summary>
-    ///     Removes the match server's registration, as <see cref="RemoveMatchServerByID"/> does, but only while its registration still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
+    ///     Removes the match server's registration, but only while it still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
     ///     Its match locks are lifted, and it is removed from its manager's list, only while no registration has taken its server ID since, so that a match server which registers again in the meantime, as one does after every match, keeps both.
     /// </summary>
     public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)

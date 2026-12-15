@@ -387,7 +387,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
     /// <summary>
     ///     Performs an immediate, authoritative teardown of this session, reached on a KILLED status, a rejected handshake, or when the <see cref="StaleHostReaper"/> reaps a hung session.
-    ///     The distributed cache entry is removed right away, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the reaper to reconcile after its grace period.
+    ///     The distributed cache entry is removed right away, unless it no longer carries this session's cookie, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the reaper to reconcile after its grace period.
     /// </summary>
     public async Task Terminate(IDatabase distributedCacheStore)
     {
@@ -398,9 +398,13 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
                 SendRemoteCommand("quit");
 
             // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Server Do Not Race The Removal
-            await Remove(distributedCacheStore);
+            RegistrationRemoval removal = await Remove(distributedCacheStore);
 
-            Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Removed", Metadata.ServerID);
+            if (removal is RegistrationRemoval.Removed)
+                Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Removed", Metadata.ServerID);
+
+            else
+                Log.Information(@"Match Server ID ""{MatchServerID}"" Was Terminated And Its Registration Was Not Removed ({RegistrationRemoval}), Because It Was Gone Or No Longer Carried Its Session Cookie", Metadata.ServerID, removal);
         }
 
         // Tear Down The Connection, Flushing Any Queued Frames (Such As The "quit" Remote Command) Before The Socket Is Closed
@@ -427,9 +431,9 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
         base.OnDisconnected();
     }
 
-    private async Task Remove(IDatabase distributedCacheStore)
+    private async Task<RegistrationRemoval> Remove(IDatabase distributedCacheStore)
     {
         // Remove Match Server From The Distributed Cache
-        await distributedCacheStore.RemoveMatchServerByID(Metadata.ServerID);
+        return await distributedCacheStore.RemoveMatchServerByID(Metadata.ServerID, Metadata.SessionCookie);
     }
 }

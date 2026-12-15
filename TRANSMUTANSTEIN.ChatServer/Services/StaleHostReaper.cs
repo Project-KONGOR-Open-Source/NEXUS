@@ -156,7 +156,20 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         // Doing So, Removes The Zombie Match Server Session From The In-Memory Match Server Pool And From The Distributed Cache, So The Stale Server Is No Longer Considered As A Candidate For Matchmaking And Is Forced To Reconnect To The Chat Server And Re-Establish A Fresh Session Before It Can Host Again, Which Is The Only Way To Recover From A Hung State
         foreach (MatchServerChatSession zombieMatchServerSession in Context.MatchServerChatSessions.Values.Where(session => session.Metadata is not null && SessionIsStale(session.Metadata.LastStatusUpdate, now, MatchServerSessionStaleStateThreshold)).ToList())
         {
-            logger.LogWarning(@"Terminating Stale Match Server Session ID ""{MatchServerID}"" Which Has Not Sent A Status Update Since ""{LastStatusUpdate}""", zombieMatchServerSession.Metadata.ServerID, zombieMatchServerSession.Metadata.LastStatusUpdate);
+            int zombieMatchServerID = zombieMatchServerSession.Metadata.ServerID;
+
+            // The Gate Keeps The Match Server's Handshake From Checking Its Registration Between The Check Of The Pool And The End Of The Removal
+            using GatePass? gatePass = TryEnterGate(MatchServerGates, zombieMatchServerID);
+
+            // A Taken Gate Means That A Handshake Is In Progress, So The Session Is Left For The Next Sweep
+            if (gatePass is null)
+                continue;
+
+            // A Session Which Has Been Superseded Or Has Closed Since It Was Judged Stale Has Nothing Left To Terminate
+            if (Context.MatchServerChatSessions.GetValueOrDefault(zombieMatchServerID) != zombieMatchServerSession)
+                continue;
+
+            logger.LogWarning(@"Terminating Stale Match Server Session ID ""{MatchServerID}"" Which Has Not Sent A Status Update Since ""{LastStatusUpdate}""", zombieMatchServerID, zombieMatchServerSession.Metadata.LastStatusUpdate);
 
             await zombieMatchServerSession.Terminate(distributedCacheStore);
         }

@@ -414,6 +414,213 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
+    public async Task A_Match_Server_Which_Reconnects_While_The_Reaper_Terminates_Its_Silent_Session_Waits_For_The_Reaper_And_Is_Rejected()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int serverID, string cookie, TcpClient silentClient) = await ConnectSilentMatchServer(host, Random.Shared.Next(100_000, 999_999));
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        TcpClient? client = null;
+
+        bool acceptedWhileTerminated = false;
+
+        // The Handshake Is Sent Once The Silent Session Has Left The Pool And Its Registration Has Been Read To Remove It, And Is Given Time To Be Accepted Before The Reaper Goes On
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async _ =>
+            {
+                client = await host.ConnectMatchServerAsync();
+
+                await ChatTestProtocol.WriteFrame(client.GetStream(), ChatTestProtocol.BuildServerHandshake(serverID, cookie));
+
+                acceptedWhileTerminated = await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.ContainsKey(serverID), TimeSpan.FromSeconds(2));
+            });
+
+        StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+
+            ChatBuffer? reject = client is null ? null : await ChatTestProtocol.ReadUntilCommand(client.GetStream(), ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT, TimeSpan.FromSeconds(10));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(acceptedWhileTerminated).IsFalse();
+                await Assert.That(reject).IsNotNull();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
+                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            silentClient.Dispose();
+            client?.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
+    public async Task A_Silent_Session_Superseded_Before_The_Sweep_Reaches_It_Is_Not_Terminated()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        // Hosts Whose IDs Follow Each Other Never Share A Gate, Which The Sweep Would Otherwise Hold While It Waits For The Handshake
+        int firstServerID = Random.Shared.Next(100_000, 999_999);
+
+        List<(int ServerID, string Cookie, TcpClient Client)> matchServers = [await ConnectSilentMatchServer(host, firstServerID), await ConnectSilentMatchServer(host, firstServerID + 1)];
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        TcpClient? reconnectedClient = null;
+
+        int reconnectedServerID = 0;
+
+        // The Match Server Which The Sweep Has Not Reached Reconnects While The Sweep Terminates The Silent Session Of The Other One
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async _ =>
+            {
+                (int ServerID, string Cookie, TcpClient Client) reconnectingMatchServer = matchServers.Single(matchServer => Context.MatchServerChatSessions.ContainsKey(matchServer.ServerID));
+
+                reconnectedClient = await host.ConnectAndAuthenticateMatchServerAsync(reconnectingMatchServer.ServerID, reconnectingMatchServer.Cookie);
+                reconnectedServerID = reconnectingMatchServer.ServerID;
+            });
+
+        RecordingLogger<StaleHostReaper> logger = new ();
+
+        StaleHostReaper staleHostReaper = new (interleavedDistributedCache, logger);
+
+        try
+        {
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(logger.Entries.Count(entry => entry.Level is LogLevel.Warning)).IsEqualTo(1);
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(reconnectedServerID)).IsTrue();
+                await Assert.That(await distributedCache.GetMatchServerByID(reconnectedServerID)).IsNotNull();
+            }
+        }
+
+        finally
+        {
+            reconnectedClient?.Dispose();
+
+            foreach ((int serverID, _, TcpClient client) in matchServers)
+            {
+                client.Dispose();
+
+                await distributedCache.RemoveMatchServerByID(serverID);
+            }
+        }
+    }
+
+    [Test]
+    public async Task A_Silent_Session_Whose_Gate_Is_Taken_Waits_For_The_Next_Sweep()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int serverID, _, TcpClient client) = await ConnectSilentMatchServer(host, Random.Shared.Next(100_000, 999_999));
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            bool keptWhileTheGateIsTaken;
+
+            using (await StaleHostReaper.EnterMatchServerGate(serverID))
+            {
+                await staleHostReaper.Sweep(SilentSessionsSweep).WaitAsync(TimeSpan.FromSeconds(10));
+
+                keptWhileTheGateIsTaken = Context.MatchServerChatSessions.ContainsKey(serverID);
+            }
+
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(keptWhileTheGateIsTaken).IsTrue();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
+                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            client.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
+    public async Task Terminating_A_Silent_Session_Keeps_The_Registration_Of_A_New_Login()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int serverID, string cookie, TcpClient client) = await ConnectSilentMatchServer(host, Random.Shared.Next(100_000, 999_999));
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            // The Match Server Logs In Again Over HTTP, Which Gives Its Registration A New Session Cookie, While Its Silent Session Is Still In The Pool
+            MatchServer registration = await distributedCache.GetMatchServerBySessionCookie(cookie) ?? throw new InvalidOperationException("The Match Server Is Not Registered");
+
+            registration.Cookie = Guid.CreateVersion7().ToString();
+
+            await distributedCache.SetMatchServer(registration);
+
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
+                await Assert.That((await distributedCache.GetMatchServerByID(serverID))?.Cookie).IsEqualTo(registration.Cookie);
+            }
+        }
+
+        finally
+        {
+            client.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    /// <summary>
+    ///     The instant of a sweep which judges only the sessions of <see cref="ConnectSilentMatchServer"/> silent, because it is long past for every other session.
+    /// </summary>
+    private static readonly DateTimeOffset SilentSessionsSweep = DateTimeOffset.UnixEpoch.AddDays(1);
+
+    /// <summary>
+    ///     Registers and connects a match server whose session has been silent for longer than the stale host reaper allows, as of <see cref="SilentSessionsSweep"/>.
+    /// </summary>
+    private static async Task<(int ServerID, string Cookie, TcpClient Client)> ConnectSilentMatchServer(ChatServerHost host, int serverID)
+    {
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        TcpClient client = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+        Context.MatchServerChatSessions[serverID].Metadata.LastStatusUpdate = DateTimeOffset.UnixEpoch;
+
+        return (serverID, cookie, client);
+    }
+
+    [Test]
     public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
