@@ -355,9 +355,6 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
         // An Instant Long Past, So That No Match Server Session In The Pool Is Judged A Zombie
         DateTimeOffset now = DateTimeOffset.UnixEpoch.AddDays(1);
 
-        // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
-        await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
-
         try
         {
             await staleHostReaper.Sweep(now);
@@ -366,22 +363,13 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
             NetworkStream stream = client.GetStream();
 
-            bool handshakeHeld;
-            bool sweptWhileHeld;
-            bool registeredAfterSweep;
+            bool sweptWhileHeld = false;
+            bool registeredAfterSweep = false;
 
-            Task sweep;
+            Task sweep = Task.CompletedTask;
 
-            await using (IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync())
+            bool handshakeHeld = await HoldHandshake(host, stream, serverID, cookie, async () =>
             {
-                // A Change Of The Accounts Table's Schema, Which Is Rolled Back, Stops The Handshake At Its Look-Up Of The Host Account, After It Has Checked The Registration And Before Its Session Joins The Pool; Nothing Less Stops It, Because The Database Reads Committed Snapshots
-                await databaseContext.Database.ExecuteSqlRawAsync("ALTER TABLE [core].[Accounts] ADD [HeldByTest] INT NULL");
-
-                await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerHandshake(serverID, cookie));
-
-                handshakeHeld = await ChatTestProtocol.WaitUntil(async () =>
-                    await databaseContext.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID").SingleAsync() > 0, TimeSpan.FromSeconds(10));
-
                 sweep = staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
 
                 // A Sweep Which Waited For The Handshake Would Not Finish While It Is Held
@@ -389,9 +377,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
                 sweptWhileHeld = sweep.IsCompleted;
                 registeredAfterSweep = await distributedCache.GetMatchServerBySessionCookie(cookie) is not null;
-
-                await transaction.RollbackAsync();
-            }
+            });
 
             await sweep;
 
@@ -405,6 +391,111 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
                 await Assert.That(accept).IsNotNull();
                 await Assert.That(await distributedCache.GetMatchServerBySessionCookie(cookie)).IsNotNull();
             }
+        }
+
+        finally
+        {
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    /// <summary>
+    ///     Sends the match server's handshake, and runs the action while the handshake is held after it has checked the registration and before its session joins the pool, returning whether the handshake was held.
+    /// </summary>
+    private static async Task<bool> HoldHandshake(ChatServerHost host, NetworkStream stream, int serverID, string cookie, Func<Task> actionWhileHeld)
+    {
+        // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
+        await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
+
+        await using IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync();
+
+        // A Change Of The Accounts Table's Schema, Which Is Rolled Back, Stops The Handshake At Its Look-Up Of The Host Account; Nothing Less Stops It, Because The Database Reads Committed Snapshots
+        await databaseContext.Database.ExecuteSqlRawAsync("ALTER TABLE [core].[Accounts] ADD [HeldByTest] INT NULL");
+
+        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildServerHandshake(serverID, cookie));
+
+        bool handshakeHeld = await ChatTestProtocol.WaitUntil(async () =>
+            await databaseContext.Database.SqlQuery<int>($"SELECT COUNT(*) AS [Value] FROM sys.dm_exec_requests WHERE blocking_session_id = @@SPID").SingleAsync() > 0, TimeSpan.FromSeconds(10));
+
+        await actionWhileHeld();
+
+        await transaction.RollbackAsync();
+
+        return handshakeHeld;
+    }
+
+    [Test]
+    public async Task A_Handshake_Overtaken_By_A_New_Login_Keeps_The_New_Registration()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+        string newCookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        try
+        {
+            using TcpClient client = await host.ConnectMatchServerAsync();
+
+            NetworkStream stream = client.GetStream();
+
+            // The Match Server Logs In Again Over HTTP, Which Gives Its Registration A New Session Cookie, After The Handshake Has Read The Registration
+            bool handshakeHeld = await HoldHandshake(host, stream, serverID, cookie, () => ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, newCookie));
+
+            // The Chat Server Handles The Frames Of A Connection In Order, So The Answer To This Ping Arrives Only Once The Handshake Has Been Handled
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildPing());
+
+            ChatBuffer? pong = await ChatTestProtocol.ReadUntilCommand(stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, TimeSpan.FromSeconds(10));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(handshakeHeld).IsTrue();
+                await Assert.That(pong).IsNotNull();
+                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsTrue();
+                await Assert.That((await distributedCache.GetMatchServerByID(serverID))?.Cookie).IsEqualTo(newCookie);
+            }
+        }
+
+        finally
+        {
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    [Test]
+    public async Task A_Status_Update_Overtaken_By_A_New_Login_Keeps_The_New_Registration()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = Random.Shared.Next(100_000, 999_999);
+        string cookie = Guid.CreateVersion7().ToString();
+        string newCookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        // The Match Server Logs In Again Over HTTP, Which Gives Its Registration A New Session Cookie, After The Status Update Has Read The Registration
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async _ => await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, newCookie));
+
+        try
+        {
+            using TcpClient client = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+            await new ServerStatus(interleavedDistributedCache).Process(Context.MatchServerChatSessions[serverID],
+                ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, "STATUS"));
+
+            await Assert.That((await distributedCache.GetMatchServerByID(serverID))?.Cookie).IsEqualTo(newCookie);
         }
 
         finally

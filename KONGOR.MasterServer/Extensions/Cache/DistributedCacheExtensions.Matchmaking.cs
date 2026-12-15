@@ -105,6 +105,13 @@ public static partial class DistributedCacheExtensions
     }
 
     /// <summary>
+    ///     Stores the match server's changed registration, but only while the stored one still carries the session cookie with which it was read, so that a match server which registered again in the meantime keeps its new registration, and one which shut down stays unregistered.
+    ///     Returns whether the changed registration was stored.
+    /// </summary>
+    public static async Task<bool> UpdateMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
+        => await distributedCacheStore.UpdateRegistrationWhichCarriesSessionCookie(MatchServersKey, ConstructMatchServerField(matchServer), matchServer, registration => registration.Cookie);
+
+    /// <summary>
     ///     Constructs the field of the match server's registration, from its host account's name and its server instance.
     /// </summary>
     private static string ConstructMatchServerField(MatchServer matchServer) => $"{matchServer.HostAccountName}:{matchServer.Instance}";
@@ -244,6 +251,34 @@ public static partial class DistributedCacheExtensions
         }
     }
 
+    /// <summary>
+    ///     Replaces the registration in the field of the hash with the changed one while it carries the same session cookie, on the same condition and with the same retries as <see cref="RemoveRegistrationWhichCarriesSessionCookie"/>, and returns whether it was replaced.
+    /// </summary>
+    private static async Task<bool> UpdateRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, TRegistration changedRegistration, Func<TRegistration, string> getSessionCookie)
+    {
+        while (true)
+        {
+            RedisValue serializedRegistration = await distributedCacheStore.HashGetAsync(key, field);
+
+            if (serializedRegistration.IsNull)
+                return false;
+
+            TRegistration? registration = JsonSerializer.Deserialize<TRegistration>(serializedRegistration.ToString());
+
+            if (registration is null || getSessionCookie(registration).Equals(getSessionCookie(changedRegistration)) is false)
+                return false;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(key, field, serializedRegistration));
+
+            _ = transaction.HashSetAsync(key, field, JsonSerializer.Serialize(changedRegistration));
+
+            if (await transaction.ExecuteAsync())
+                return true;
+        }
+    }
+
     private static async Task RemoveMatchServerFromItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
         // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
@@ -293,6 +328,13 @@ public static partial class DistributedCacheExtensions
 
         await distributedCacheStore.HashSetAsync(CopyOnWriteMastersKey, [new HashEntry(copyOnWriteMaster.HostAccountName, serializedCopyOnWriteMaster)]);
     }
+
+    /// <summary>
+    ///     Stores the copy-on-write master's changed registration, but only while the stored one still carries the session cookie with which it was read, so that a copy-on-write master which registered again in the meantime keeps its new registration, and one which shut down stays unregistered.
+    ///     Returns whether the changed registration was stored.
+    /// </summary>
+    public static async Task<bool> UpdateCopyOnWriteMasterRegistration(this IDatabase distributedCacheStore, CopyOnWriteMaster copyOnWriteMaster)
+        => await distributedCacheStore.UpdateRegistrationWhichCarriesSessionCookie(CopyOnWriteMastersKey, copyOnWriteMaster.HostAccountName, copyOnWriteMaster, registration => registration.Cookie);
 
     public static async Task<List<CopyOnWriteMaster>> GetCopyOnWriteMasters(this IDatabase distributedCacheStore)
     {

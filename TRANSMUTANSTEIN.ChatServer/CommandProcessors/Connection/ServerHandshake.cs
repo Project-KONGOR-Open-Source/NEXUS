@@ -164,7 +164,8 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         server.Name = uniqueServerName;
 
         // Update The Match Server Name In The Distributed Cache
-        await distributedCacheStore.SetMatchServer(server);
+        if (await distributedCacheStore.UpdateMatchServerRegistration(server) is false)
+            Log.Information(@"The Name Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie", requestData.ServerID);
     }
 
     /// <summary>

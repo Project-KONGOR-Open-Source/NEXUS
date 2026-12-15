@@ -32,7 +32,12 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         matchServer.Status = requestData.Status;
 
         // Update Distributed Cache
-        await distributedCacheStore.SetMatchServer(matchServer);
+        if (await distributedCacheStore.UpdateMatchServerRegistration(matchServer) is false)
+        {
+            Log.Information(@"The Status Update Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried The Session Cookie With Which It Was Read", requestData.ServerID);
+
+            return;
+        }
 
         Log.Information(@"Updated Status For Match Server ID ""{MatchServerID}"" To ""{Status}""", requestData.ServerID, requestData.Status);
 

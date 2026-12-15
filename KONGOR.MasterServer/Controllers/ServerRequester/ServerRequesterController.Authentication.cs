@@ -535,9 +535,11 @@ public partial class ServerRequesterController
                 copyOnWriteMaster.Status = (ServerStatus) int.Parse(connectionState);
                 copyOnWriteMaster.TimestampLastHeartbeat = DateTimeOffset.UtcNow;
 
-                await DistributedCache.SetCopyOnWriteMaster(copyOnWriteMaster);
+                if (await DistributedCache.UpdateCopyOnWriteMasterRegistration(copyOnWriteMaster))
+                    return Ok();
 
-                return Ok();
+                Logger.LogInformation(@"The Heartbeat Of Copy-On-Write Master ID ""{CopyOnWriteMasterID}"" For Host Account ""{HostAccountName}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie",
+                    copyOnWriteMaster.ID, copyOnWriteMaster.HostAccountName);
             }
 
             // A Session Which Is Not Registered Belongs To A Match Server Which Was Reaped Or Replaced, Or Whose Registration Was Lost, So The Match Server Is Told To Authenticate Again
@@ -549,7 +551,12 @@ public partial class ServerRequesterController
 
         // TODO: Put All The Other Data In The Server Model
 
-        await DistributedCache.SetMatchServer(matchServer);
+        if (await DistributedCache.UpdateMatchServerRegistration(matchServer) is false)
+        {
+            Logger.LogInformation(@"The Heartbeat Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie", matchServer.ID);
+
+            return Ok(ServerAuthenticationFailureResponse());
+        }
 
         /*
             The "new" Parameter Is Only Sent On The First Heartbeat After "StartGame" Loads A New World

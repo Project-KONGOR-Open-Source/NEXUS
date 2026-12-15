@@ -7,6 +7,7 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.ServerManagement;
 ///     The copy-on-write master is a non-joinable match server: it is registered apart from the match servers, whether or not its manager is registered, its heartbeat is accepted, and it outlives the removal of its manager.
 ///     Also tests how the match server endpoints answer a session which is not registered: with the "auth_failure" reply, which makes the match server authenticate again, where acting upon it is safe, with a plain rejection where acting upon it would crash the match server, and as usual where a player reconnecting to a match in progress depends on the reply.
 ///     Also tests that the shutdown which a match server announces as it exits removes its registration, even when it was written again under the same session cookie after it was read, but not a registration which has replaced it, while an unknown session or a copy-on-write master's session removes no match server, and a copy-on-write master's session removes only the copy-on-write master's own registration, unless another has replaced it, and that a match server which registers again under the same server ID while its registration is removed keeps its match locks and its place in its manager's list.
+///     Also tests that a heartbeat writes back neither a registration which a new login has replaced, nor one which a shutdown has removed, since the heartbeat read it.
 ///     Also tests how the client connection request treats a player locked to a match in progress: another registered match server is refused, and the refusal is published, while the locked match server, an unrecognised session, and a copy-on-write master are always served, so that reconnecting to the match never breaks.
 ///     Also tests that the server list refuses a locked account, with an empty list and the refusal published.
 ///     Also tests the game cookie which the client connection request issues per account and match server: reconnecting keeps it, whether through the same match server, after that match server renews its session, or through an unrecognised session, while connecting to another match server replaces it, and a refused client connection leaves it unchanged.
@@ -536,6 +537,49 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         {
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
             await Assert.That(await response.Content.ReadAsStringAsync()).IsEmpty();
+        }
+    }
+
+    [Test]
+    [Arguments("1", "MATCH-SERVERS")]
+    [Arguments("", "COPY-ON-WRITE-MASTERS")]
+    public async Task A_Heartbeat_Overtaken_By_A_New_Login_Keeps_The_New_Registration(string serverInstance, string registrationsKey)
+    {
+        await InitialiseIn("Development");
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"];
+        string newSession = string.Empty;
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead(registrationsKey,
+            async _ => newSession = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"]);
+
+        HttpResponseMessage response = await SendHeartbeat(session, factory: factory);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo(AuthenticationFailureResponse);
+            await Assert.That(await GetRegisteredSessions()).IsEquivalentTo([newSession]);
+        }
+    }
+
+    [Test]
+    [Arguments("1", "MATCH-SERVERS")]
+    [Arguments("", "COPY-ON-WRITE-MASTERS")]
+    public async Task A_Heartbeat_Overtaken_By_A_Shutdown_Does_Not_Register_The_Host_Again(string serverInstance, string registrationsKey)
+    {
+        await InitialiseIn("Development");
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"];
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead(registrationsKey,
+            async _ => await SendServerRequest("shutdown", new () { { "session", session } }));
+
+        HttpResponseMessage response = await SendHeartbeat(session, factory: factory);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo(AuthenticationFailureResponse);
+            await Assert.That(await GetRegisteredSessions()).IsEmpty();
         }
     }
 
@@ -1129,6 +1173,27 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     }
 
     /// <summary>
+    ///     Creates a master server on the same distributed cache, where the write runs right after the master server first reads the registrations under the key.
+    /// </summary>
+    private WebApplicationFactory<KONGORAssemblyMarker> CreateFactoryWithWriteAfterRead(string registrationsKey, Func<IDatabase, Task> write)
+    {
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(webApplicationFactory.Services.GetRequiredService<IDatabase>(),
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, registrationsKey), write);
+
+        return webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton(interleavedDistributedCache)));
+    }
+
+    /// <summary>
+    ///     Reads the session cookies of the registered match servers and copy-on-write masters.
+    /// </summary>
+    private async Task<List<string>> GetRegisteredSessions()
+    {
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        return [.. (await distributedCache.GetMatchServers()).Select(matchServer => matchServer.Cookie), .. (await distributedCache.GetCopyOnWriteMasters()).Select(copyOnWriteMaster => copyOnWriteMaster.Cookie)];
+    }
+
+    /// <summary>
     ///     Registers a match server manager and its first match server, and returns the match server's session cookie.
     /// </summary>
     private async Task<string> AuthenticateMatchServer()
@@ -1241,9 +1306,9 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     /// <summary>
     ///     Sends the periodic heartbeat which a match server, or a copy-on-write master, sends, by default while it is idle with no world loaded.
     /// </summary>
-    private async Task<HttpResponseMessage> SendHeartbeat(string session, string connectionState = "1")
+    private async Task<HttpResponseMessage> SendHeartbeat(string session, string connectionState = "1", WebApplicationFactory<KONGORAssemblyMarker>? factory = null)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = (factory ?? webApplicationFactory).CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 
