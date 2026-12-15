@@ -419,7 +419,8 @@ public static class ChatProtocol
         TMMFTJR_LOBBY_FULL,
         TMMFTJR_WRONG_PASSWORD,
         TMMFTJR_CAMPAIGN_NOT_ELIGIBLE,
-        TMMFTJR_MATCH_LOCK          // The User Is Locked To A Match In Progress
+        TMMFTJR_MATCH_LOCK,         // The User Is Locked To A Match In Progress
+        TMMFTJR_GROUP_DISBANDED     // The Matchmaking Group Does Not Exist Any More
     };
 
     public enum ScheduledMatchUpdateType

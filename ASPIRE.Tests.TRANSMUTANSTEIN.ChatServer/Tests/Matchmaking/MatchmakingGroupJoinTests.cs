@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for refusing to join a matchmaking group which is full or is searching for a match, from when its leader starts the search until its match starts, because a player who joins a search which is under way never loads with the group.
+///     Tests for refusing to join a matchmaking group which is gone, is full, or is searching for a match, from when its leader starts the search until its match starts, because a player who joins a search which is under way never loads with the group.
 ///     The failure reply carries its reason and nothing after it, because the game client reads a value after the reason only for a ban.
 ///     Every test disposes the groups which it created, because every chat server host shares the matchmaking group registry.
 /// </summary>
@@ -319,6 +319,62 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
             await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED);
             await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
             await Assert.That(party.Group.Members.Select(member => member.Account.ID)).IsEquivalentTo(party.Players.Select(player => player.AccountID));
+        }
+    }
+
+    [Test]
+    public async Task Accepting_An_Invite_Whose_Party_Is_Gone_Is_Refused_And_Leaves_The_Previous_Party()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+        using ConnectedParty previousParty = await ConnectedParty.Seed(host, memberCount: 2);
+
+        ConnectedPlayer player = previousParty.Players[0];
+
+        await ChatTestProtocol.WriteFrame(party.Players[0].Stream, ChatTestProtocol.BuildGroupLeave());
+
+        bool partyIsGone = await ChatTestProtocol.WaitUntil(() => MatchmakingService.GetMatchmakingGroup(party.Players[0].AccountID) is null, FrameTimeout);
+
+        await RequestJoin(player, party);
+
+        (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure = await ChatTestProtocol.ReadMatchmakingFailure(player.Stream, FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(partyIsGone).IsTrue();
+            await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_DISBANDED);
+            await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
+
+            // The Game Client Leaves Its Group On The Refusal Without Telling The Chat Server
+            await Assert.That(MatchmakingService.GetMatchmakingGroup(player.AccountID)).IsNull();
+            await Assert.That(previousParty.Group.Members.Select(member => member.Account.ID)).IsEquivalentTo([previousParty.Players[1].AccountID]);
+        }
+    }
+
+    [Test]
+    public async Task A_Player_Whose_Join_Is_Overtaken_By_The_End_Of_The_Party_Is_Refused()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        await using MerrickContext databaseContext = CreateDatabaseContext(host, afterFirstRead: () =>
+        {
+            DisbandGroups(party.Players[0].AccountID);
+
+            return Task.CompletedTask;
+        });
+
+        await party.Group.Join(joiner.Players[0].Session, databaseContext);
+
+        (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure = await ChatTestProtocol.ReadMatchmakingFailure(joiner.Players[0].Stream, FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_DISBANDED);
+            await Assert.That(MatchmakingService.GetMatchmakingGroup(joiner.Players[0].AccountID)).IsNull();
         }
     }
 

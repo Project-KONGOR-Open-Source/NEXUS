@@ -114,7 +114,7 @@ public class MatchmakingGroup
 
     /// <summary>
     ///     Why no player can join this group at the moment, or <see langword="null"/> when a player can.
-    ///     A player who joined a search would never load with the group, which would then wait on its loading screens without end, and a group which is not registered any more is one which was sent to its match.
+    ///     A player who joined a search would never load with the group, which would then wait on its loading screens without end, and a group which is not registered any more was disbanded or sent to its match, so nobody finds it by its members either.
     /// </summary>
     private ChatProtocol.TMMFailedToJoinReason? JoinRefusal
     {
@@ -122,10 +122,13 @@ public class MatchmakingGroup
         {
             lock (MembershipLock)
             {
+                if (IsRegistered is false)
+                    return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_DISBANDED;
+
                 if (IsFull)
                     return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_FULL;
 
-                if (IsSearching || IsRegistered is false)
+                if (IsSearching)
                     return ChatProtocol.TMMFailedToJoinReason.TMMFTJR_ALREADY_QUEUED;
 
                 return null;
@@ -186,13 +189,6 @@ public class MatchmakingGroup
         return group;
     }
 
-    public static MatchmakingGroup GetByMemberAccountName(string accountName)
-    {
-        MatchmakingGroup group = MatchmakingService.GetMatchmakingGroup(accountName)
-            ?? throw new NullReferenceException($@"No Matchmaking Group Found For Account Name ""{accountName}""");
-
-        return group;
-    }
 
     internal static async Task<MatchmakingGroup> Create(ClientChatSession session, MatchmakingGroupInformation information, MerrickContext merrick)
     {
@@ -363,7 +359,7 @@ public class MatchmakingGroup
     ///     Tells the player why they cannot join the group.
     ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), so the player is removed from their previous group first, without a group update, which would make the game client leave again.
     /// </summary>
-    private static void RefuseJoin(ClientChatSession session, ChatProtocol.TMMFailedToJoinReason reason)
+    public static void RefuseJoin(ClientChatSession session, ChatProtocol.TMMFailedToJoinReason reason)
     {
         // A Session Which Has Ended Has No Game Client To Tell, And The Group Which Its Account Is In By Now Can Only Be That Of Its Next Session
         if (session.CleanupHasBegun)
