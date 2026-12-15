@@ -16,6 +16,16 @@ public class MatchmakingGroup
         => $@"""{memberNameWithClanTag}"" is in a game, so your group cannot search for a match until they have left it.";
 
     /// <summary>
+    ///     The notice to every member of a group which cannot search for a match, because it has been matched already and waits for its match to start.
+    /// </summary>
+    internal const string MatchAboutToStartMessage = "Your group already has a match, which is about to start, so it cannot search for another one.";
+
+    /// <summary>
+    ///     The notice to every member of a group which cannot search for a match, because the ratings of its members are too far apart.
+    /// </summary>
+    internal const string ExcessiveRatingDisparityMessage = "The rating disparity within your group is too high. The difference between the highest-rated player and the average of others cannot exceed 150.";
+
+    /// <summary>
     ///     The game type value the client sends in a match-option update to signal that only the match fidelity should be updated.
     /// </summary>
     private const byte FidelityOnlyUpdateSentinel = 99;
@@ -38,6 +48,12 @@ public class MatchmakingGroup
     ///     It is taken before <see cref="QueueStateLock"/>, which a removal reaches when it takes the group out of the queue, and never while that lock is held.
     /// </summary>
     private Lock MembershipLock { get; } = new ();
+
+    /// <summary>
+    ///     Whether this group is the one which is registered under its leader.
+    ///     A group stops being registered when it is disbanded, and when its only member is sent to a match, whose game client then deletes the group, after which the player can have created another.
+    /// </summary>
+    private bool IsRegistered => Members.Count > 0 && MatchmakingService.Groups.TryGetValue(Leader.Account.ID, out MatchmakingGroup? registeredGroup) && registeredGroup == this;
 
     /// <summary>
     ///     The group chat channel for pre-match communication.
@@ -91,6 +107,11 @@ public class MatchmakingGroup
 
     public bool IsQueued => QueueStartTime is not null;
 
+    /// <summary>
+    ///     Whether every member is ready and fully loaded (100%), as the queue requires.
+    /// </summary>
+    private bool IsReadyAndLoaded => Members.All(member => member.IsReady && member.LoadingPercent is 100);
+
     public DateTimeOffset? QueueStartTime { get; set; } = null;
 
     public TimeSpan QueueDuration => QueueStartTime is not null ? DateTimeOffset.UtcNow - QueueStartTime.Value : TimeSpan.Zero;
@@ -105,12 +126,12 @@ public class MatchmakingGroup
     public bool MatchedUp { get; set; }
 
     /// <summary>
-    ///     The GUID of the team this group has been assigned to.
+    ///     The GUID of the team this group has been assigned to, for as long as it is assigned to the match.
     /// </summary>
     public Guid? AssignedTeamGUID { get; set; }
 
     /// <summary>
-    ///     The GUID of the match this group has been assigned to.
+    ///     The GUID of the match this group has been assigned to, from when it is matched until the match ends or the group queues again, whichever comes first.
     /// </summary>
     public Guid? AssignedMatchGUID { get; set; }
 
@@ -359,7 +380,15 @@ public class MatchmakingGroup
             return this;
         }
 
-        if (await IsRefusedSearch(matchLockService))
+        // A Game Client Which Is Loading Ignores The Send To Its Match, So A Group Which Is About To Be Sent To One Must Not Start To Load
+        if (MatchedUp)
+        {
+            RefuseSearch([MatchAboutToStartMessage], whileLoading: false);
+
+            return this;
+        }
+
+        if (await IsRefusedSearch(matchLockService, whileLoading: false))
             return this;
 
         // The Group Can Change While Its Members Are Checked, So The Player Is Read Again, And Only Starts The Search While Still Leading The Group
@@ -402,35 +431,34 @@ public class MatchmakingGroup
     ///     Decides whether the group may not search for a match, which is while a member is locked to a match in progress or is in a game, and tells the members why.
     ///     A refusal also releases the members' loading screens, so nothing but the notices may follow it.
     /// </summary>
-    private async Task<bool> IsRefusedSearch(MatchLockService matchLockService)
-        => await matchLockService.EnforceForGroup(this) || RefuseSearchWhileMemberIsInGame();
+    private async Task<bool> IsRefusedSearch(MatchLockService matchLockService, bool whileLoading)
+        => await matchLockService.EnforceForGroup(this) || RefuseSearchWhileMemberIsInGame(whileLoading);
 
     /// <summary>
     ///     Refuses the group's search while a member's game client reports being in a game, whatever the kind of game, and returns whether it refused.
     ///     Every member is told who is in a game, the member in the game included, whose game client the group update and the notice leave in its game.
     /// </summary>
-    private bool RefuseSearchWhileMemberIsInGame()
+    private bool RefuseSearchWhileMemberIsInGame(bool whileLoading)
     {
-        // Another Request Can Have Queued The Group Since This One Began, And Its Queue Stands
-        if (IsQueued)
-            return false;
-
         List<string> messages = [.. Members.Where(member => member.Session.ReportedJoiningGame).Select(member => MemberInGameMessage(member.Account.NameWithClanTag))];
 
         if (messages.Count is 0)
             return false;
 
-        RefuseSearch(messages);
+        RefuseSearch(messages, whileLoading);
 
         return true;
     }
 
     /// <summary>
     ///     Refuses the group's search, by releasing the members' loading screens and then telling every member why, in one notice for each message.
+    ///     Nothing is sent when another request has queued the group already, because players who finish loading at the same moment each request the queue.
+    ///     A refusal <paramref name="whileLoading"/> sends nothing either when another request has refused the group already.
     /// </summary>
-    private void RefuseSearch(IReadOnlyList<string> messages)
+    private void RefuseSearch(IReadOnlyList<string> messages, bool whileLoading)
     {
-        ReleaseLoadingScreens();
+        if (ReleaseLoadingScreens(onlyWhileReady: whileLoading) is false)
+            return;
 
         List<MatchmakingGroupMember> members = [.. Members];
 
@@ -450,25 +478,34 @@ public class MatchmakingGroup
     /// </summary>
     public void StopLoadingWhileMemberIsInGame()
     {
-        if (Members.All(member => member.IsReady))
-            RefuseSearchWhileMemberIsInGame();
+        RefuseSearchWhileMemberIsInGame(whileLoading: true);
     }
 
     /// <summary>
-    ///     Unreadies the group and sends its state to every member, or only to the members which <paramref name="isRecipient"/> accepts when it is given.
+    ///     Unreadies the group and sends its state to every member, or only to the members which <paramref name="isRecipient"/> accepts when it is given, and returns whether it did.
     ///     The game client shows its matchmaking loading screen while every member is ready and the group is not in the queue ("CChatManager::UpdateReadyStatus"), so this is what hides it.
+    ///     A group which is in the queue is left alone, because its members show the queue, and so is an unready group when <paramref name="onlyWhileReady"/> is given, because it has been released already.
     /// </summary>
-    public void ReleaseLoadingScreens(Func<MatchmakingGroupMember, bool>? isRecipient = null)
+    public bool ReleaseLoadingScreens(Func<MatchmakingGroupMember, bool>? isRecipient = null, bool onlyWhileReady = false)
     {
         // A Removal Changes The Members Under The Same Lock, So The Group Cannot Empty While It Is Being Sent
         lock (MembershipLock)
         {
             if (Members.Count is 0)
-                return;
+                return false;
 
-            UnloadAndUnreadyMembers();
+            // The Group Is Queued Under The Same Lock, So That It Is Either Released Or Queued, But Never Queued Unready
+            lock (QueueStateLock)
+            {
+                if (IsQueued || (onlyWhileReady && Members.All(member => member.IsReady) is false))
+                    return false;
+
+                UnloadAndUnreadyMembers();
+            }
 
             MulticastUpdate(Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE, isRecipient: isRecipient);
+
+            return true;
         }
     }
 
@@ -612,13 +649,11 @@ public class MatchmakingGroup
 
         // A Group With A Locked Member Is Refused Before Anything Else Is Validated Or Changed, So That Every Attempt To Queue Sends Its Locked Members Back, Ready Or Not
         // The Same Check Already Preceded The Loading, But A Lock Or A Game Can Begin While The Group Loads
-        if (await IsRefusedSearch(matchLockService))
+        if (await IsRefusedSearch(matchLockService, whileLoading: true))
             return;
 
         // Validate That All Members Are Ready And Loaded Before Joining Queue
-        bool allMembersReadyAndLoaded = Members.All(member => member.IsReady && member.LoadingPercent is 100);
-
-        if (allMembersReadyAndLoaded is false)
+        if (IsReadyAndLoaded is false)
         {
             Log.Debug(@"Ignoring Queue Join For Group GUID ""{GroupGUID}"" Because Not All Members Are Ready And Fully Loaded", GUID);
 
@@ -632,7 +667,7 @@ public class MatchmakingGroup
         // If The Highest-Rated Player Is Too Far Above The Average Of The Rest, Reject
         if (Members.Count > 1 && HasExcessiveTMRDisparity())
         {
-            SendQueueJoinError("The rating disparity within your group is too high. The difference between the highest-rated player and the average of others cannot exceed 150.");
+            RefuseSearch([ExcessiveRatingDisparityMessage], whileLoading: true);
 
             return;
         }
@@ -642,13 +677,20 @@ public class MatchmakingGroup
         // TODO: Validate Disabled Game Modes
         // TODO: Update Group Statistics And Cache Information
 
-        // Set Group As Queued (Re-Checked Under The Queue-State Lock, As The Explicit Queue Join And The Loading-Status Auto-Join Can Race)
+        // Set Group As Queued (Re-Checked Under The Queue-State Lock, As The Explicit Queue Join And The Loading-Status Auto-Join Can Race, And The Other Request Can Have Queued The Group Or Refused It)
         lock (QueueStateLock)
         {
-            if (QueueStartTime is not null || MatchedUp)
+            if (QueueStartTime is not null || MatchedUp || IsReadyAndLoaded is false)
                 return;
 
             QueueStartTime = DateTimeOffset.UtcNow;
+
+            // A Match Which The Group Played Before Can Still Be Running, And Its End Must Not Touch The Group Any More
+            AssignedMatchGUID = null;
+            AssignedTeamGUID = null;
+
+            foreach (MatchmakingGroupMember member in Members)
+                member.IsInGame = false;
         }
 
         // Broadcast Queue Join To All Group Members
@@ -1027,6 +1069,57 @@ public class MatchmakingGroup
     }
 
     /// <summary>
+    ///     Records that the given match has started, so that the group no longer waits for it and may search again, unless the group does not belong to that match any more.
+    /// </summary>
+    public void StartMatch(Guid matchGUID)
+    {
+        lock (QueueStateLock)
+        {
+            if (AssignedMatchGUID != matchGUID)
+                return;
+
+            MatchedUp = false;
+            QueueStartTime = null;
+
+            foreach (MatchmakingGroupMember member in Members)
+                member.IsInGame = true;
+        }
+    }
+
+    /// <summary>
+    ///     Returns the group from the given match, which has ended, was abandoned, or was aborted, to a state in which it can queue again together, and shows its members the group which they have now.
+    ///     A group which has queued again since does not belong to that match any more, and is left alone.
+    ///     A group which is not registered any more has nobody whose game client still shows it.
+    /// </summary>
+    public void ReturnFromMatch(Guid matchGUID)
+    {
+        lock (QueueStateLock)
+        {
+            if (AssignedMatchGUID != matchGUID)
+                return;
+
+            MatchedUp = false;
+            AssignedMatchGUID = null;
+            AssignedTeamGUID = null;
+
+            foreach (MatchmakingGroupMember member in Members)
+                member.IsInGame = false;
+        }
+
+        lock (MembershipLock)
+        {
+            if (IsRegistered)
+                MulticastUpdate(Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
+        }
+    }
+
+    /// <summary>
+    ///     Removes the group from the registry once its only member has a match, because the game client deletes a group in which it is alone by itself when it is sent to one, unless another group of the player has taken its place.
+    /// </summary>
+    internal void Unregister()
+        => MatchmakingService.Groups.TryRemove(KeyValuePair.Create(Leader.Account.ID, this));
+
+    /// <summary>
     ///     Leaves the matchmaking queue, returning <see langword="true"/> when the group actually left the queue.
     ///     A request without <paramref name="forced"/> is refused while the group is committed to a match, because the match roster has been (or is about to be) sent to a match server.
     ///     A forced leave (for example when a member is removed from the group) always clears the queue state; an in-flight match commitment then fails its re-validation, or the match server's wait-for-players logic handles the no-show.
@@ -1079,24 +1172,5 @@ public class MatchmakingGroup
         double disparity = HighestTMR - averageOfOthers;
 
         return disparity >= MaximumGroupTMRDisparity;
-    }
-
-    /// <summary>
-    ///     Sends an error message to the group leader when queue join fails.
-    /// </summary>
-    /// <param name="errorMessage">The error message to display.</param>
-    private void SendQueueJoinError(string errorMessage)
-    {
-        // Send A Generic Error Response To The Leader
-        // This Uses The TMM_GENERIC_RESPONSE Message Type To Display An Error
-        ChatBuffer error = new ();
-
-        error.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GENERIC_RESPONSE);
-        error.WriteInt8(0); // Error Code (0 = Generic Error)
-        error.WriteString(errorMessage);
-
-        Leader.Session.Send(error);
-
-        Log.Information(@"Queue Join Rejected For Group GUID ""{GroupGUID}"": {Reason}", GUID, errorMessage);
     }
 }

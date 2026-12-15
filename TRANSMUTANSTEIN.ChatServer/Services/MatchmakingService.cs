@@ -374,33 +374,13 @@ public class MatchmakingService : BackgroundService, IDisposable
     }
 
     /// <summary>
-    ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state.
-    ///     Solo-queued groups are disbanded silently (the client implicitly drops a solo group once it connects to the match).
-    ///     A pre-made party is kept alive so it can re-queue together.
+    ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state, leaving alone every group which no longer belongs to the match.
+    ///     A group which queued alone was dropped when its match was found, and a pre-made party is kept alive, whatever remains of it, so it can re-queue together.
     /// </summary>
     private static void ReturnMatchGroupsToAvailableState(MatchmakingMatch match)
     {
         foreach (MatchmakingGroup group in match.GetAllGroups())
-        {
-            foreach (MatchmakingGroupMember member in group.Members)
-                member.IsInGame = false;
-
-            group.MatchedUp = false;
-            group.AssignedMatchGUID = null;
-            group.AssignedTeamGUID = null;
-
-            // The Group Was Already Disbanded During The Match (For Example, Every Member Disconnected), So There Is Nothing Left To Reset Or Notify
-            if (group.Members.Count is 0)
-                continue;
-
-            // A Solo Queue Group Does Not Persist Across Matches (Groups Are Keyed By The Leader's Account ID)
-            if (group.Members.Count is 1)
-                Groups.TryRemove(group.Leader.Account.ID, out _);
-
-            // A Premade Party Persists So It Can Re-Queue Together; Refresh The Client's Party Interface To Reflect The Cleared In-Game State
-            else
-                group.MulticastUpdate(group.Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
-        }
+            group.ReturnFromMatch(match.GUID);
     }
 
     /// <summary>
@@ -472,7 +452,7 @@ public class MatchmakingService : BackgroundService, IDisposable
                 // A Solo Queue Group Does Not Persist Once The Match Starts; Disband It Server-Side (The Client Implicitly Drops It When It Connects To The Match), So No Update Is Broadcast
                 if (group.Members.Count is 1)
                 {
-                    Groups.TryRemove(group.Leader.Account.ID, out _);
+                    group.Unregister();
 
                     continue;
                 }

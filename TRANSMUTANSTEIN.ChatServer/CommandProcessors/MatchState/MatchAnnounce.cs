@@ -53,18 +53,26 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
             Log.Warning(@"Could Not Create MatchInformation: Server Not Found For ServerID {MatchServerID}", pendingMatch.AssignedServerID);
         }
 
-        // Send AutoMatchConnect To All Players
+        // Record That The Match Has Started, And Send AutoMatchConnect To All Players
         // MatchFoundUpdate And FoundServerUpdate Were Already Sent From SpawnMatch
-        foreach (MatchmakingGroupMember member in pendingMatch.GetAllPlayers())
-            member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
-
-        // Mark All Members As In-Game
         foreach (MatchmakingGroup group in pendingMatch.GetAllGroups())
         {
-            group.QueueStartTime = null;
+            group.StartMatch(pendingMatch.GUID);
 
-            foreach (MatchmakingGroupMember member in group.Members)
-                member.IsInGame = true;
+            // The Members Are Copied First, So That A Player Who Joins The Group Meanwhile Cannot Keep Anybody From Being Sent
+            List<MatchmakingGroupMember> members = [.. group.Members];
+
+            foreach (MatchmakingGroupMember member in members)
+            {
+                group.SendMemberToMatch(member.Account.ID, soleMember =>
+                {
+                    // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
+                    if (soleMember)
+                        group.Unregister();
+
+                    member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
+                });
+            }
         }
 
         Log.Information(@"Match Spawned: GUID={MatchGUID}, MatchID={MatchID}, Server={MatchServerAddress}:{MatchServerPort}",

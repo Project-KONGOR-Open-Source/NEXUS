@@ -47,6 +47,19 @@ internal sealed class ConnectedParty : IDisposable
     public async Task StartSearch()
         => await ChatTestProtocol.WriteFrame(Players[0].Stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(Group.Information.GameType));
 
+    /// <summary>
+    ///     Loads every player's matchmaking map, as their game clients do once they are ordered to.
+    /// </summary>
+    public async Task FinishLoading(TimeSpan timeout)
+    {
+        foreach (ConnectedPlayer player in Players)
+            if (await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING, timeout) is null)
+                throw new InvalidOperationException(@$"Account ""{player.AccountName}"" Was Not Ordered To Load Within The Timeout");
+
+        foreach (ConnectedPlayer player in Players)
+            await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupPlayerLoadingStatus(100));
+    }
+
     public void Dispose()
     {
         foreach (ConnectedPlayer player in Players)
