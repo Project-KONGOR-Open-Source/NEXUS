@@ -341,12 +341,12 @@ public class MatchmakingService : BackgroundService, IDisposable
     }
 
     /// <summary>
-    ///     Cleans up every active match hosted by the given server. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
+    ///     Cleans up every active match hosted by the given server, or only the one with the given correlation ID, when there is one. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
     ///     Invoked when a match ends, is abandoned, or is aborted. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
     /// </summary>
-    public static void CleanUpMatchesForServer(int serverID)
+    public static void CleanUpMatchesForServer(int serverID, int? correlationID = null)
     {
-        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.AssignedServerID == serverID).ToList())
+        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && (correlationID is null || match.CorrelationID == correlationID)).ToList())
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 

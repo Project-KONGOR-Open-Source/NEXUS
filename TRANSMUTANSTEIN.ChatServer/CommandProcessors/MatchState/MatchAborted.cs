@@ -11,20 +11,21 @@ public class MatchAborted(IDatabase distributedCacheStore) : IAsynchronousComman
     {
         MatchAbortedRequestData requestData = new (buffer);
 
-        // Remove Match Information From Distributed Cache
-        await distributedCacheStore.RemoveMatchInformation(requestData.MatchupID);
-
         Log.Information(@"Arranged Match {MatchupID} Aborted On Server ID ""{MatchServerID}"": Reason={Reason}",
             requestData.MatchupID, session.Metadata.ServerID, requestData.Reason);
 
-        // TODO: Check What MatchupID Is Or Whether It Can Just Be Called MatchID Instead (They Are Potentially Different Things, Though)
-
         // Make The Aborted Match's Groups Available To Queue Again And Drop The Match From The Active Matches Registry
-        // This Is Harmless If The Subsequent MatchAbandoned "Server Reset" Signal Has Already Cleaned The Match Up
-        MatchmakingService.CleanUpMatchesForServer(session.Metadata.ServerID);
+        // The Match Server Sends This After The MatchAbandoned "Server Reset" Signal, Which Has Already Cleaned The Match Up, And After Its Idle Status, So It Can Have Been Given Its Next Match By Now, And Only The Match Which It Names Is Cleaned Up
+        MatchmakingService.CleanUpMatchesForServer(session.Metadata.ServerID, requestData.MatchupID);
 
-        // A Match Server Hosts One Match At A Time, So Every Lock On The Server Is For The Aborted Match
-        await distributedCacheStore.RemoveMatchLocksForServer(session.Metadata.ServerID);
+        // The Locks Are Those Of The Aborted Match Only, For The Same Reason
+        await distributedCacheStore.RemoveMatchLocksForServer(session.Metadata.ServerID, matchLock => matchLock.CorrelationID == requestData.MatchupID);
+
+        /*
+            Match Information Is Not Removed From The Distributed Cache Here
+            It Is Stored Under The Match ID, Which The Match Server Does Not Name, And A Leaver Report Which The Match Server Sends Again After A Reconnection Still Needs It
+            It Expires Once The Match Server Has Started Its Next Match, Or Once Its Chat Connection Has Closed
+        */
 
         // TODO: Apply Leaver Penalties (Not Yet Implemented)
         //
@@ -47,8 +48,8 @@ file class MatchAbortedRequestData
     public byte[] CommandBytes { get; init; }
 
     /// <summary>
-    ///     The matchup ID assigned by the matchmaking system when the match was arranged.
-    ///     This is the matchup/arrangement ID, not the match ID assigned when stats recording starts.
+    ///     The matchup ID of the arranged match, which is the correlation ID that NEXUS sent to the match server in NET_CHAT_GS_CREATE_MATCH and the match server echoes back.
+    ///     This is not the match ID, which the master server issues when the match server starts the match.
     /// </summary>
     public int MatchupID { get; init; }
 

@@ -104,10 +104,10 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
         => await Report(ChatTestProtocol.BuildAbandonMatch(failed: false));
 
     /// <summary>
-    ///     Aborts the match, as its match server does when a player does not arrive, and returns once the chat server has handled it in full.
+    ///     Aborts the match, or another match which the match server names, as its match server does when a player does not arrive, and returns once the chat server has handled it in full.
     /// </summary>
-    public async Task Abort()
-        => await Report(ChatTestProtocol.BuildMatchAborted(Match.CorrelationID));
+    public async Task Abort(int? otherMatchupID = null)
+        => await Report(ChatTestProtocol.BuildMatchAborted(otherMatchupID ?? Match.CorrelationID));
 
     private async Task Report(ChatBuffer end)
     {

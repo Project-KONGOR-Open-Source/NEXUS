@@ -246,6 +246,26 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     }
 
 
+    /// <summary>
+    ///     A match server sends the abort of a match after it has reported being idle, so it can have been given its next match by then.
+    /// </summary>
+    [Test]
+    public async Task A_Match_Server_Which_Aborts_Another_Match_Still_Announces_Its_Match()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        await match.Abort(otherMatchupID: match.Match.CorrelationID + 1);
+
+        // A Failure To Send Any Player To The Match Within The Timeout Throws
+        await match.Announce(party.Players);
+
+        await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.Match.GUID)).IsTrue();
+    }
+
     [Test]
     public async Task A_Match_Server_Which_Ends_A_Match_It_Announced_Does_Not_Tell_Its_Players_That_It_Could_Not_Be_Joined()
     {
