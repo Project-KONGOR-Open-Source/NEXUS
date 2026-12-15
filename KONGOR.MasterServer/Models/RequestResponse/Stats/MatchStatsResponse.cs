@@ -1747,12 +1747,14 @@ public class SeasonProgress(MatchInformation matchInformation, MatchParticipantS
     public string Season { get; init; } = SeasonInformation.CurrentSeasonIndex.ToString();
 
     /// <summary>
-    ///     The number of placement matches the player has completed in the current season, which is the number of results in <see cref="PlacementWins"/>.
-    ///     Players must complete placement matches before receiving their seasonal medal rank.
-    ///     The client animates one placement icon per placement match and reads each icon's result from <see cref="PlacementWins"/>, so reporting more placement matches than results breaks the match stats screen.
+    ///     The number of the match in the player's current season, from which the client decides whether to show the placement matches or the rank.
+    ///     Players must complete <see cref="AccountStatistics.ExpectedPlacementMatchCount"/> placement matches before receiving their seasonal medal rank.
+    ///     During the placement matches, it is the number of results in <see cref="PlacementWins"/>, because the client animates one placement icon per placement match and reads each icon's result from there, so reporting more placement matches than results breaks the match stats screen.
+    ///     For the match which completed the placement matches, it is exactly their number, at which the client animates the last placement icon and then reveals the medal.
+    ///     For every later match, it is higher than that, at which the client shows the rank moving from "mmr_before" to "mmr_after".
     /// </summary>
     [PHPProperty("placement_matches")]
-    public int PlacementMatches { get; init; } = seasonStatistics?.PlacementMatchesData?.Length ?? 0;
+    public int PlacementMatches { get; init; } = seasonStatistics?.SeasonMatchNumber(matchParticipantStatistics) ?? 0;
 
     /// <summary>
     ///     The results of the player's completed placement matches in the current season, one character per match ("1" for a win, "0" for a loss).

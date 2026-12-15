@@ -22,6 +22,7 @@ public sealed class SeasonProgressTests_Unit
         Account = BuildAccount(),
         Type = type,
         SkillRating = skillRating,
+        MatchesPlayed = placementMatchesData?.Length ?? 0,
         PlacementMatchesData = placementMatchesData
     };
 
@@ -73,14 +74,17 @@ public sealed class SeasonProgressTests_Unit
 
     /// <summary>
     ///     Each player won the match and reached a rating of 1505 (Silver 2) from 1495 (Silver 3), or disconnected from it at 1505 without a rating change.
+    ///     The client shows the placement matches up to the sixth match and the rank moving from the seventh on, so the number of the match must agree with the medals.
     /// </summary>
     [Test]
-    [Arguments("11010", 5, 0, 0, Rank.NO_MEDAL, Rank.NO_MEDAL)]
-    [Arguments("110101", 6, 0, 0, Rank.NO_MEDAL, Rank.SILVER_2)]
-    [Arguments("110101", 8, 2, 0, Rank.NO_MEDAL, Rank.SILVER_2)]
-    [Arguments("110101", 7, 0, 0, Rank.SILVER_3, Rank.SILVER_2)]
-    [Arguments("110101", 7, 1, 1, Rank.SILVER_2, Rank.SILVER_2)]
-    public async Task Campaign_Info_Reports_No_Medal_Before_The_Match_Which_Completed_The_Placement(string placementMatchesData, int matchesPlayed, int matchesDisconnected, int disconnected, Rank medalBefore, Rank medalAfter)
+    [Arguments("11010", 5, 0, 0, 5, Rank.NO_MEDAL, Rank.NO_MEDAL)]
+    [Arguments("11010", 6, 1, 1, 5, Rank.NO_MEDAL, Rank.NO_MEDAL)]
+    [Arguments("110101", 6, 0, 0, 6, Rank.NO_MEDAL, Rank.SILVER_2)]
+    [Arguments("110101", 8, 2, 0, 6, Rank.NO_MEDAL, Rank.SILVER_2)]
+    [Arguments("110101", 7, 0, 0, 7, Rank.SILVER_3, Rank.SILVER_2)]
+    [Arguments("110101", 7, 1, 1, 7, Rank.SILVER_2, Rank.SILVER_2)]
+    [Arguments("110101", 12, 2, 0, 10, Rank.SILVER_3, Rank.SILVER_2)]
+    public async Task Campaign_Info_Reports_The_Number_Of_The_Match_In_The_Season_And_The_Medals_Around_It(string placementMatchesData, int matchesPlayed, int matchesDisconnected, int disconnected, int matchNumber, Rank medalBefore, Rank medalAfter)
     {
         AccountStatistics statistics = BuildStatistics(AccountStatisticsType.Matchmaking, 1505, placementMatchesData);
 
@@ -93,9 +97,23 @@ public sealed class SeasonProgressTests_Unit
 
         using (Assert.Multiple())
         {
+            await Assert.That(seasonProgress.PlacementMatches).IsEqualTo(matchNumber);
+            await Assert.That(seasonProgress.PlacementWins).IsEqualTo(placementMatchesData);
             await Assert.That(seasonProgress.MedalBefore).IsEqualTo(((int) medalBefore).ToString());
             await Assert.That(seasonProgress.MedalAfter).IsEqualTo(((int) medalAfter).ToString());
         }
+    }
+
+    [Test]
+    public async Task Campaign_Info_Reports_No_Placement_Matches_For_Statistics_Which_Track_None()
+    {
+        AccountStatistics statistics = BuildStatistics(AccountStatisticsType.Matchmaking, 1505, placementMatchesData: null);
+
+        statistics.MatchesPlayed = 12;
+
+        MatchPlayerStatistics playerRow = BuildPlayerRow(MatchType.AM_MATCHMAKING, "caldavar", statistics, statistics);
+
+        await Assert.That(playerRow.SeasonProgress.PlacementMatches).IsEqualTo(0);
     }
 
     [Test]
