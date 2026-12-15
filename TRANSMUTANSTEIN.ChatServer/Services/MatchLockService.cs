@@ -410,7 +410,8 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     }
 
     /// <summary>
-    ///     Ends the pending return when the game client reports joining the locked match server, which it reports only once it is loading there, so that its connection was accepted.
+    ///     Ends the pending return when the game client reports joining the locked match server, which it reports once it is loading there, so that its connection was accepted.
+    ///     It reports joining while it is still connecting only when it is ordered to load the matchmaking map meanwhile, and a party with a locked member is refused before it is ordered to.
     ///     Joining any other match server leaves the return and its reminders in place.
     /// </summary>
     public async Task EndReturnOnJoiningGame(ClientChatSession session, string serverAddress)
