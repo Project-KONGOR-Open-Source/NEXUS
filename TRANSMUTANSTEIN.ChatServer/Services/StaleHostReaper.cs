@@ -79,6 +79,17 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     }
 
     /// <summary>
+    ///     Enters the gate of the host if nothing holds it, and returns the pass which leaves the gate when disposed, or <see langword="null"/> when the gate is taken.
+    ///     The reaper never waits for a gate, so that a handshake which is held up delays neither the reaping of the other hosts nor the stop of the chat server.
+    /// </summary>
+    private static GatePass? TryEnterGate(SemaphoreSlim[] gates, int hostID)
+    {
+        SemaphoreSlim gate = ChooseGate(gates, hostID);
+
+        return gate.Wait(TimeSpan.Zero) ? new GatePass(gate) : null;
+    }
+
+    /// <summary>
     ///     Chooses the gate of the host by its ID, which may be negative, because a handshake enters the gate before its ID is checked.
     /// </summary>
     private static SemaphoreSlim ChooseGate(SemaphoreSlim[] gates, int hostID) => gates[(uint) hostID % gates.Length];
@@ -164,7 +175,11 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         foreach (int matchServerID in staleMatchServerIDs)
         {
             // The Gate Keeps The Match Server's Handshake From Checking Its Registration Between The Check Of The Pool And The End Of The Removal
-            using GatePass gatePass = await EnterMatchServerGate(matchServerID);
+            using GatePass? gatePass = TryEnterGate(MatchServerGates, matchServerID);
+
+            // A Taken Gate Means That A Handshake Is In Progress, So The Match Server Is Left For The Next Sweep, Into Which Its Mark Is Carried
+            if (gatePass is null)
+                continue;
 
             // A Match Server Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
             if (Context.MatchServerChatSessions.ContainsKey(matchServerID))
@@ -194,7 +209,11 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         foreach (int matchServerManagerID in staleMatchServerManagerIDs)
         {
             // The Gate Keeps The Match Server Manager's Handshake From Checking Its Registration Between The Check Of The Pool And The End Of The Removal
-            using GatePass gatePass = await EnterMatchServerManagerGate(matchServerManagerID);
+            using GatePass? gatePass = TryEnterGate(MatchServerManagerGates, matchServerManagerID);
+
+            // A Taken Gate Means That A Handshake Is In Progress, So The Match Server Manager Is Left For The Next Sweep, Into Which Its Mark Is Carried
+            if (gatePass is null)
+                continue;
 
             // A Match Server Manager Whose Handshake Was Accepted Since It Was Judged Stale Is Running, So It Is Not Reaped
             if (Context.MatchServerManagerChatSessions.ContainsKey(matchServerManagerID))
@@ -227,6 +246,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     /// <summary>
     ///     Determines which cached host identifiers should be reaped: those without a live in-memory session that have remained missing for at least the grace period.
     ///     Returns the identifiers to reap and the next "first observed missing" map to carry into the following sweep, so that an entry must be continuously missing across the grace period, under the same registration, before it is removed.
+    ///     The mark of a host to reap is carried too, so that a host which the sweep leaves is reaped by the next one, and is dropped once the host is no longer in the distributed cache.
     /// </summary>
     /// <param name="cachedHosts">The identifiers of the hosts currently present in the distributed cache, each with the session cookie of its registration.</param>
     /// <param name="liveIdentifiers">The host identifiers with a live in-memory chat session.</param>
@@ -257,8 +277,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             if (now - observedMissingAt >= gracePeriod)
                 toReap.Add(identifier);
 
-            else
-                nextFirstObservedMissing[identifier] = new MissingHost(sessionCookie, observedMissingAt);
+            nextFirstObservedMissing[identifier] = new MissingHost(sessionCookie, observedMissingAt);
         }
 
         return (toReap, nextFirstObservedMissing);

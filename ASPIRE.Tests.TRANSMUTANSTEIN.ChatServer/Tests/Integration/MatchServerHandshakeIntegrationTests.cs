@@ -337,7 +337,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     [Test]
-    public async Task A_Match_Server_Whose_Handshake_Has_Checked_Its_Registration_Is_Found_In_The_Pool_By_The_Reaper_Which_Waits_For_The_Handshake()
+    public async Task A_Match_Server_Whose_Handshake_Has_Checked_Its_Registration_Is_Left_By_The_Reaper_Which_Does_Not_Wait_For_The_Handshake()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -368,6 +368,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
             bool handshakeHeld;
             bool sweptWhileHeld;
+            bool registeredAfterSweep;
 
             Task sweep;
 
@@ -383,10 +384,11 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
                 sweep = staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
 
-                // The Sweep Is Given Time To Reap The Match Server While Its Handshake Is Held
-                await Task.WhenAny(sweep, Task.Delay(TimeSpan.FromSeconds(2)));
+                // A Sweep Which Waited For The Handshake Would Not Finish While It Is Held
+                await Task.WhenAny(sweep, Task.Delay(TimeSpan.FromSeconds(10)));
 
                 sweptWhileHeld = sweep.IsCompleted;
+                registeredAfterSweep = await distributedCache.GetMatchServerBySessionCookie(cookie) is not null;
 
                 await transaction.RollbackAsync();
             }
@@ -398,7 +400,8 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
             using (Assert.Multiple())
             {
                 await Assert.That(handshakeHeld).IsTrue();
-                await Assert.That(sweptWhileHeld).IsFalse();
+                await Assert.That(sweptWhileHeld).IsTrue();
+                await Assert.That(registeredAfterSweep).IsTrue();
                 await Assert.That(accept).IsNotNull();
                 await Assert.That(await distributedCache.GetMatchServerBySessionCookie(cookie)).IsNotNull();
             }

@@ -2,7 +2,7 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Services;
 
 /// <summary>
 ///     Tests for the reconciliation logic that decides which cached hosts the stale host reaper removes.
-///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, and that a host which registers again after a sweep has read its registration keeps its new registration.
+///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, that a host whose gate is taken is left for the next sweep, and that a host which registers again after a sweep has read its registration keeps its new registration.
 ///     The tests run apart from those which start a chat server host, because the gates which the stale host reaper shares with the handshakes are static.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -57,15 +57,17 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     }
 
     [Test]
-    public async Task A_Missing_Host_Beyond_The_Grace_Period_Is_Reaped()
+    public async Task A_Missing_Host_Beyond_The_Grace_Period_Is_Reaped_And_Retains_Its_Original_Mark()
     {
+        DateTimeOffset firstObserved = Now - TimeSpan.FromMinutes(3);
+
         (List<int> toReap, Dictionary<int, StaleHostReaper.MissingHost> nextFirstObservedMissing) =
-            StaleHostReaper.Reconcile([(1, SessionCookie)], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, Now - TimeSpan.FromMinutes(3)) }, Now, GracePeriod);
+            StaleHostReaper.Reconcile([(1, SessionCookie)], [], new Dictionary<int, StaleHostReaper.MissingHost> { [1] = new (SessionCookie, firstObserved) }, Now, GracePeriod);
 
         using (Assert.Multiple())
         {
             await Assert.That(toReap.Contains(1)).IsTrue();
-            await Assert.That(nextFirstObservedMissing.ContainsKey(1)).IsFalse();
+            await Assert.That(nextFirstObservedMissing.GetValueOrDefault(1)).IsEqualTo(new StaleHostReaper.MissingHost(SessionCookie, firstObserved));
         }
     }
 
@@ -227,6 +229,55 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
         {
             await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(liveCopyOnWriteMaster.Cookie)).IsNotNull();
             await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(staleCopyOnWriteMaster.Cookie)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task A_Host_Whose_Gate_Is_Taken_Is_Left_For_The_Next_Sweep_While_The_Other_Hosts_Are_Reaped()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = CreateMatchServer("CONNECTING-HOST");
+        MatchServer otherMatchServer = CreateMatchServer("OTHER-HOST");
+
+        MatchServerManager matchServerManager = CreateMatchServerManager("CONNECTING-HOST");
+        MatchServerManager otherMatchServerManager = CreateMatchServerManager("OTHER-HOST");
+
+        // Hosts Whose IDs Follow Each Other Never Share A Gate
+        otherMatchServer.ID = matchServer.ID + 1;
+        otherMatchServerManager.ID = matchServerManager.ID + 1;
+
+        await distributedCache.SetMatchServer(matchServer);
+        await distributedCache.SetMatchServer(otherMatchServer);
+        await distributedCache.SetMatchServerManager(matchServerManager);
+        await distributedCache.SetMatchServerManager(otherMatchServerManager);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        await staleHostReaper.Sweep(Now);
+
+        // A Handshake Of Each Host Is In Progress, Which Would Hold Up A Sweep Which Waited For It
+        using (await StaleHostReaper.EnterMatchServerGate(matchServer.ID))
+        using (await StaleHostReaper.EnterMatchServerManagerGate(matchServerManager.ID))
+            await staleHostReaper.Sweep(Now + GracePeriod).WaitAsync(TimeSpan.FromSeconds(10));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNotNull();
+            await Assert.That(await distributedCache.GetMatchServerByID(otherMatchServer.ID)).IsNull();
+            await Assert.That(await distributedCache.GetMatchServerManagerByID(matchServerManager.ID)).IsNotNull();
+            await Assert.That(await distributedCache.GetMatchServerManagerByID(otherMatchServerManager.ID)).IsNull();
+        }
+
+        // Neither Handshake Was Accepted, And The Next Sweep Comes Well Before Another Grace Period Has Passed
+        await staleHostReaper.Sweep(Now + GracePeriod + TimeSpan.FromSeconds(1));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNull();
+            await Assert.That(await distributedCache.GetMatchServerManagerByID(matchServerManager.ID)).IsNull();
         }
     }
 
