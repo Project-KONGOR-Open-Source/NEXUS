@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for refusing matchmaking to a locked player: joining a group, queueing, and reaching full loading each send the account which holds the slot back to its match in progress, or show another account, and a slot account which waits for its other game, the game client's "Match Lock" popup before the notice, creating a group refuses nothing, and a party with a locked member is unreadied and told which members hold a match lock.
+///     Tests for refusing matchmaking to a locked player: joining a group, starting a search, queueing, and reaching full loading each send the account which holds the slot back to its match in progress, or show another account, and a slot account which waits for its other game, the game client's "Match Lock" popup before the notice, creating a group refuses nothing, and a party with a locked member is unreadied and told which members hold a match lock.
 ///     Every test logs in with a fresh session cookie, and disposes its locked match and the groups which it created, because every chat server host shares the unprefixed distributed cache and the matchmaking group registry while each host's database restarts its identifiers, so a lock or a group left behind would bind a later test.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -926,6 +926,130 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
         finally
         {
             DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    public async Task Starting_A_Search_While_Locked_Loads_Nothing_And_Sends_The_Player_Back()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+
+        NetworkStream stream = client.GetStream();
+
+        try
+        {
+            MatchmakingGroup group = await CreateGroup(stream, accountID);
+
+            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            // The Game Client Ignores A Send-Back While It Loads, So The Order To Load Must Not Precede It
+            List<(ushort Command, ChatBuffer Frame)> frames = await ReadThroughSendBack(stream);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(MatchLockNotices(frames)).IsEquivalentTo([MatchLockService.SlotAccountMessage]);
+                await Assert.That(SendsBack(frames, lockedMatch)).IsTrue();
+                await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
+                await Assert.That(group.Leader.IsReady).IsFalse();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    public async Task Starting_A_Search_On_Another_Account_Loads_Nothing_And_Shows_The_Match_Lock_Popup()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+
+        NetworkStream stream = client.GetStream();
+
+        try
+        {
+            await CreateGroup(stream, accountID);
+
+            // Another Account Of The Same User Holds The Slot, So This Account Has No Match To Return To
+            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, Random.Shared.Next(1_000_000, int.MaxValue), SlotAccountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
+
+            List<(ushort Command, ChatBuffer Frame)> later = await ChatTestProtocol.ReadCommandsUntil(stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(MatchLockNotices(later)).IsEquivalentTo([MatchLockService.OtherAccountMessage(SlotAccountName)]);
+                await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
+                await Assert.That(MatchmakingService.GetMatchmakingGroup(accountID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    public async Task Starting_A_Search_With_A_Locked_Member_Loads_Nothing_And_Sends_The_Member_Back()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (_, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
+        (int memberUserID, int memberAccountID, string memberAccountName, string memberCookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient leaderClient = await host.ConnectAndAuthenticateClientAsync(leaderAccountID, leaderAccountName, leaderCookie, RemoteIP);
+        using TcpClient memberClient = await host.ConnectAndAuthenticateClientAsync(memberAccountID, memberAccountName, memberCookie, RemoteIP);
+
+        NetworkStream leaderStream = leaderClient.GetStream();
+        NetworkStream memberStream = memberClient.GetStream();
+
+        try
+        {
+            MatchmakingGroup group = await CreateGroup(leaderStream, leaderAccountID);
+
+            await JoinGroup(memberStream, leaderAccountName, leaderStream);
+
+            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, memberUserID, memberAccountID, memberAccountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(leaderStream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            List<(ushort Command, ChatBuffer Frame)> memberFrames = await ReadThroughSendBack(memberStream);
+            List<(ushort Command, ChatBuffer Frame)> leaderFrames = await ChatTestProtocol.ReadCommandsUntil(leaderStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+
+            string groupMemberLockedMessage = MatchLockService.GroupMemberLockedMessage(memberAccountName);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(memberFrames.Concat(leaderFrames).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
+                await Assert.That(SendsBack(memberFrames, lockedMatch)).IsTrue();
+                await Assert.That(MatchLockNotices(memberFrames)).IsEquivalentTo([MatchLockService.SlotAccountMessage, groupMemberLockedMessage]);
+                await Assert.That(MatchLockNotices(leaderFrames)).IsEquivalentTo([groupMemberLockedMessage]);
+                await Assert.That(group.Leader.IsReady).IsFalse();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(leaderAccountID, memberAccountID);
         }
     }
 

@@ -206,6 +206,72 @@ internal static class ChatTestProtocol
     }
 
     /// <summary>
+    ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    /// </summary>
+    public static List<bool> ParseGroupUpdateReadiness(ChatBuffer frame)
+    {
+        ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
+
+        frame.ReadInt32();  // Account ID
+
+        byte memberCount = frame.ReadInt8();
+
+        frame.ReadInt16();  // Average Group Rating
+        frame.ReadInt32();  // Leader Account ID
+        frame.ReadInt8();   // Arranged Match Type
+        frame.ReadInt8();   // Game Type
+        frame.ReadString(); // Map Name
+        frame.ReadString(); // Game Modes
+        frame.ReadString(); // Game Regions
+        frame.ReadBool();   // Ranked
+        frame.ReadInt8();   // Match Fidelity
+        frame.ReadInt8();   // Bot Difficulty
+        frame.ReadBool();   // Randomise Bots
+        frame.ReadString(); // Country Restrictions
+        frame.ReadString(); // Player Invitation Responses
+        frame.ReadInt8();   // Team Size
+        frame.ReadInt8();   // Group Type
+
+        bool fullGroupUpdate = updateType is not ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE;
+
+        List<bool> readiness = [];
+
+        for (int index = 0; index < memberCount; index++)
+        {
+            if (fullGroupUpdate)
+            {
+                frame.ReadInt32();  // Account ID
+                frame.ReadString(); // Account Name
+                frame.ReadInt8();   // Group Slot
+                frame.ReadInt32();  // Normal Rank Level
+                frame.ReadInt32();  // Casual Rank Level
+                frame.ReadInt32();  // Normal Ranking
+                frame.ReadInt32();  // Casual Ranking
+                frame.ReadBool();   // Eligible For Campaign
+                frame.ReadInt16();  // Rating
+            }
+
+            frame.ReadInt8(); // Loading Percent
+
+            readiness.Add(frame.ReadBool());
+
+            frame.ReadBool(); // In-Game Status
+
+            if (fullGroupUpdate)
+            {
+                frame.ReadBool();   // Eligible For Matchmaking
+                frame.ReadString(); // Chat Name Colour
+                frame.ReadString(); // Account Icon
+                frame.ReadString(); // Country
+                frame.ReadBool();   // Game Mode Access Bool
+                frame.ReadString(); // Game Mode Access String
+            }
+        }
+
+        return readiness;
+    }
+
+    /// <summary>
     ///     Reads every frame which arrives within the period, and returns the messages of the match lock's notices and the random integers of the "AUTO_MATCH_CONNECT" frames among them, so that frames of either kind are counted however they interleave.
     ///     Notices from other senders are left out, because the chat server also sends notices about chat channels.
     /// </summary>
@@ -605,6 +671,17 @@ internal static class ChatTestProtocol
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType gameType)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_PLAYER_READY_STATUS);
+        buffer.WriteInt8(1);               // Ready Status
+        buffer.WriteInt8((byte) gameType); // Game Type
 
         return buffer;
     }

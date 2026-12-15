@@ -320,11 +320,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         // A Sent-Back Member's Game Client Keeps Its Party, And A Member In A Game Gets No Frame, So Only A Group Update Which Unreadies The Party Releases The Matchmaking Screens Of The Members Which Remain
         if (recipients.Count > 0)
-        {
-            group.UnloadAndUnreadyMembers();
-
-            group.MulticastUpdate(group.Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE, isRecipient: member => recipients.Contains(member));
-        }
+            group.ReleaseLoadingScreens(member => recipients.Contains(member));
 
         // Every Member Which The Party Had When The Queue Started, The Leader And The Refused Members Included, Is Told About Each Refused Member, So That Nobody Blames The Leader For The Queue Not Starting
         foreach (MatchmakingGroupMember refusedMember in refusedMembers)

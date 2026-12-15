@@ -5,6 +5,17 @@ public class MatchmakingGroup
     private const double MaximumGroupTMRDisparity = 150.0;
 
     /// <summary>
+    ///     The sender of the notices which tell a group why it cannot search for a match.
+    /// </summary>
+    internal const string MessageSenderName = "Matchmaking";
+
+    /// <summary>
+    ///     The notice to every member of a group which cannot search for a match, once for each of its members which is in a game.
+    /// </summary>
+    internal static string MemberInGameMessage(string memberNameWithClanTag)
+        => $@"""{memberNameWithClanTag}"" is in a game, so your group cannot search for a match until they have left it.";
+
+    /// <summary>
     ///     The game type value the client sends in a match-option update to signal that only the match fidelity should be updated.
     /// </summary>
     private const byte FidelityOnlyUpdateSentinel = 99;
@@ -326,18 +337,38 @@ public class MatchmakingGroup
         return this;
     }
 
-    public MatchmakingGroup SendPlayerReadinessStatusUpdate(ClientChatSession session, ChatProtocol.TMMGameType matchType)
+    /// <summary>
+    ///     Starts the group's search when its leader clicks Play, by readying the group and ordering every member's game client to load, unless the group may not search.
+    ///     The group is checked before anything loads, because the order to load would take a member out of a game, and because a game client which is loading ignores a send-back to its match.
+    /// </summary>
+    /// <param name="session">The chat session of the player who reports being ready.</param>
+    /// <param name="matchType">The game type which the leader has chosen.</param>
+    /// <param name="matchLockService">The service which refuses the search while a member is locked to a match in progress.</param>
+    public async Task<MatchmakingGroup> SendPlayerReadinessStatusUpdate(ClientChatSession session, ChatProtocol.TMMGameType matchType, MatchLockService matchLockService)
     {
-        MatchmakingGroupMember groupMember = Members.Single(member => member.Account.ID == session.Account.ID);
-
         // Non-Leader Group Members Are Implicitly Ready (By Means Of Joining The Group In A Ready State) And Do Not Need To Emit Readiness Status Updates
         // They Are Also Not Permitted To Change The Group's Game Type
-        if (groupMember.IsLeader is false)
+        if (Members.Single(member => member.Account.ID == session.Account.ID).IsLeader is false)
+            return this;
+
+        // A Queued Group Has Loaded Already, And A Refusal Would Unready It While It Stays In The Queue
+        if (IsQueued)
+        {
+            Log.Debug(@"Ignoring The Readiness Of Group GUID ""{GroupGUID}"" Because It Is Already Queued", GUID);
+
+            return this;
+        }
+
+        if (await IsRefusedSearch(matchLockService))
+            return this;
+
+        // The Group Can Change While Its Members Are Checked, So The Player Is Read Again, And Only Starts The Search While Still Leading The Group
+        if (Members.SingleOrDefault(member => member.Account.ID == session.Account.ID) is not { IsLeader: true } leader)
             return this;
 
         Information.GameType = matchType;
 
-        if (groupMember.IsReady is false)
+        if (leader.IsReady is false)
         {
             foreach (MatchmakingGroupMember member in Members)
             {
@@ -365,6 +396,80 @@ public class MatchmakingGroup
         }
 
         return this;
+    }
+
+    /// <summary>
+    ///     Decides whether the group may not search for a match, which is while a member is locked to a match in progress or is in a game, and tells the members why.
+    ///     A refusal also releases the members' loading screens, so nothing but the notices may follow it.
+    /// </summary>
+    private async Task<bool> IsRefusedSearch(MatchLockService matchLockService)
+        => await matchLockService.EnforceForGroup(this) || RefuseSearchWhileMemberIsInGame();
+
+    /// <summary>
+    ///     Refuses the group's search while a member's game client reports being in a game, whatever the kind of game, and returns whether it refused.
+    ///     Every member is told who is in a game, the member in the game included, whose game client the group update and the notice leave in its game.
+    /// </summary>
+    private bool RefuseSearchWhileMemberIsInGame()
+    {
+        // Another Request Can Have Queued The Group Since This One Began, And Its Queue Stands
+        if (IsQueued)
+            return false;
+
+        List<string> messages = [.. Members.Where(member => member.Session.ReportedJoiningGame).Select(member => MemberInGameMessage(member.Account.NameWithClanTag))];
+
+        if (messages.Count is 0)
+            return false;
+
+        RefuseSearch(messages);
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Refuses the group's search, by releasing the members' loading screens and then telling every member why, in one notice for each message.
+    /// </summary>
+    private void RefuseSearch(IReadOnlyList<string> messages)
+    {
+        ReleaseLoadingScreens();
+
+        List<MatchmakingGroupMember> members = [.. Members];
+
+        foreach (string message in messages)
+        {
+            Log.Information(@"Refusing The Search Of Matchmaking Group GUID ""{GroupGUID}"": {Reason}", GUID, message);
+
+            foreach (MatchmakingGroupMember member in members)
+                member.Session.SendNotice(MessageSenderName, message);
+        }
+    }
+
+    /// <summary>
+    ///     Stops the search of a group which is loading when one of its members joins a game, because a game client which is in a game never loads, so the other members would wait for it on their loading screens without end.
+    ///     A member can do so when its game client was still connecting to the game as the search started, which nothing had reported yet.
+    ///     A group which is not loading is left alone, as a matched group is when its members join their match, because the broker unreadies it once it is matched.
+    /// </summary>
+    public void StopLoadingWhileMemberIsInGame()
+    {
+        if (Members.All(member => member.IsReady))
+            RefuseSearchWhileMemberIsInGame();
+    }
+
+    /// <summary>
+    ///     Unreadies the group and sends its state to every member, or only to the members which <paramref name="isRecipient"/> accepts when it is given.
+    ///     The game client shows its matchmaking loading screen while every member is ready and the group is not in the queue ("CChatManager::UpdateReadyStatus"), so this is what hides it.
+    /// </summary>
+    public void ReleaseLoadingScreens(Func<MatchmakingGroupMember, bool>? isRecipient = null)
+    {
+        // A Removal Changes The Members Under The Same Lock, So The Group Cannot Empty While It Is Being Sent
+        lock (MembershipLock)
+        {
+            if (Members.Count is 0)
+                return;
+
+            UnloadAndUnreadyMembers();
+
+            MulticastUpdate(Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE, isRecipient: isRecipient);
+        }
     }
 
     /// <summary>
@@ -491,7 +596,7 @@ public class MatchmakingGroup
 
     /// <summary>
     ///     Attempts to join the matchmaking queue.
-    ///     Validates that no member is locked to a match in progress, and that all members are ready and fully loaded (100%), before joining.
+    ///     Validates that no member is locked to a match in progress or is in a game, and that all members are ready and fully loaded (100%), before joining.
     /// </summary>
     /// <param name="merrick">The database context from which the members' statistics are loaded.</param>
     /// <param name="matchLockService">The service which refuses the queue while a member is locked to a match in progress.</param>
@@ -506,7 +611,8 @@ public class MatchmakingGroup
         }
 
         // A Group With A Locked Member Is Refused Before Anything Else Is Validated Or Changed, So That Every Attempt To Queue Sends Its Locked Members Back, Ready Or Not
-        if (await matchLockService.EnforceForGroup(this))
+        // The Same Check Already Preceded The Loading, But A Lock Or A Game Can Begin While The Group Loads
+        if (await IsRefusedSearch(matchLockService))
             return;
 
         // Validate That All Members Are Ready And Loaded Before Joining Queue
