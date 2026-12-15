@@ -584,6 +584,31 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     }
 
     [Test]
+    public async Task A_Match_Server_Login_Overtaken_By_A_New_Login_Of_Its_Manager_Joins_The_New_Registration()
+    {
+        await InitialiseIn("Development");
+
+        await AuthenticateManager(DedicatedHostAccountName);
+
+        string newSession = string.Empty;
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead("MATCH-SERVER-MANAGERS",
+            async _ => newSession = (string) (await DeserialisePHPResponse(await AuthenticateManager(DedicatedHostAccountName)))["session"]);
+
+        object matchServerID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:1", factory: factory)))["server_id"];
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchServerManager.Cookie).IsEqualTo(newSession);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(Convert.ToInt32(matchServerID));
+        }
+    }
+
+    [Test]
     public async Task Shutdown_Of_A_Registered_Match_Server_Removes_Its_Registration()
     {
         await InitialiseIn("Development");

@@ -267,8 +267,7 @@ public partial class ServerRequesterController
         }
 
         // A Match Server Authenticates Again After Every Match And Whenever Its Session Is Renewed, So It Is Only Added To Its Manager When It Is Not Already Listed
-        if (matchServerManager is not null && matchServerManager.MatchServerIDs.Add(matchServer.ID))
-            await DistributedCache.SetMatchServerManager(matchServerManager);
+        await DistributedCache.AddMatchServerToItsManager(matchServer);
 
         // TODO: Implement Verifier In Description (If The Server Is A COMPEL Server, It Will Have A Verifier In The Description)
         // INFO: The Server Manager Doesn't Send Descriptions, So Use Name Instead Since We Can Override Them Anyway Via Remote Command (svr_name) On TCP Handshake

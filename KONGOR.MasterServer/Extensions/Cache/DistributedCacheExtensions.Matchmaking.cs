@@ -279,6 +279,35 @@ public static partial class DistributedCacheExtensions
         }
     }
 
+    /// <summary>
+    ///     Adds the match server to the list of the manager which registered it, unless it is already there, and is tried again after any other change of the manager, so that a manager which registers again in the meantime keeps its new registration and lists the match server too.
+    /// </summary>
+    public static async Task AddMatchServerToItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
+    {
+        while (true)
+        {
+            // A Manager Is Registered Under The Host Account Of Its Match Servers
+            RedisValue serializedMatchServerManager = await distributedCacheStore.HashGetAsync(MatchServerManagersKey, matchServer.HostAccountName);
+
+            if (serializedMatchServerManager.IsNull)
+                return;
+
+            MatchServerManager? matchServerManager = JsonSerializer.Deserialize<MatchServerManager>(serializedMatchServerManager.ToString());
+
+            if (matchServerManager is null || matchServerManager.ID != matchServer.MatchServerManagerID || matchServerManager.MatchServerIDs.Add(matchServer.ID) is false)
+                return;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(MatchServerManagersKey, matchServer.HostAccountName, serializedMatchServerManager));
+
+            _ = transaction.HashSetAsync(MatchServerManagersKey, matchServer.HostAccountName, JsonSerializer.Serialize(matchServerManager));
+
+            if (await transaction.ExecuteAsync())
+                return;
+        }
+    }
+
     private static async Task RemoveMatchServerFromItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
         // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
