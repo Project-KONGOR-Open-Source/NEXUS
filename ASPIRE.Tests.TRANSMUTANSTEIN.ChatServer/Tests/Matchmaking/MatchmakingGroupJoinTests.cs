@@ -117,6 +117,28 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
         }
     }
 
+    [Test]
+    public async Task Joining_A_Party_Leaves_The_List_Which_Another_Thread_Is_Reading_Unchanged()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        // The Start Of A Match Enumerates The Members Without The Membership Lock, And Would Throw If The List Changed Under It
+        List<MatchmakingGroupMember> membersBeforeTheJoin = party.Group.Members;
+
+        await ChatTestProtocol.WriteFrame(joiner.Players[0].Stream, ChatTestProtocol.BuildGroupJoin(party.Players[0].AccountName));
+
+        bool joined = await ChatTestProtocol.WaitUntil(() => party.Group.Members.Any(member => member.Account.ID == joiner.Players[0].AccountID), FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(joined).IsTrue();
+            await Assert.That(membersBeforeTheJoin.Count).IsEqualTo(2);
+        }
+    }
+
     /// <summary>
     ///     Creates a player-versus-player group led by the account, and returns it once the chat server has sent the new group to its leader.
     /// </summary>

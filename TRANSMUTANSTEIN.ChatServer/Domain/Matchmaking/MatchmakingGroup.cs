@@ -301,7 +301,8 @@ public class MatchmakingGroup
 
         if (Members.Any(member => member.Account.ID == session.Account.ID) is false)
         {
-            Members.Add(newMatchmakingGroupMember);
+            // The List Is Replaced, As A Removal Replaces It, So That A Reader Outside The Membership Lock, Such As The Start Of A Match, Never Enumerates A List Which Changes Under It
+            Members = [.. Members, newMatchmakingGroupMember];
         }
 
         else
