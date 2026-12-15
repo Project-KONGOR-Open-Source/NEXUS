@@ -431,7 +431,7 @@ public class MatchmakingService : BackgroundService, IDisposable
 
     /// <summary>
     ///     Spawns a match by allocating a server and sending CreateMatch to the game server.
-    ///     Player notifications are sent immediately. We don't wait for AnnounceMatch because some game server configurations use the HTTP path instead.
+    ///     The players are told at once that a match was found, and are only sent to it once the match server announces it, which is when it can accept them.
     /// </summary>
     private async Task<bool> SpawnMatch(MatchmakingMatch match)
     {
