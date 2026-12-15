@@ -98,10 +98,10 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
     }
 
     /// <summary>
-    ///     Ends the match, as its match server does when it resets, and returns once the chat server has handled it in full.
+    ///     Ends the match, as its match server does when it resets, or when it <paramref name="failed"/> to start the match, and returns once the chat server has handled it in full.
     /// </summary>
-    public async Task End()
-        => await Report(ChatTestProtocol.BuildAbandonMatch(failed: false));
+    public async Task End(bool failed = false)
+        => await Report(ChatTestProtocol.BuildAbandonMatch(failed));
 
     /// <summary>
     ///     Aborts the match, or another match which the match server names, as its match server does when a player does not arrive, and returns once the chat server has handled it in full.

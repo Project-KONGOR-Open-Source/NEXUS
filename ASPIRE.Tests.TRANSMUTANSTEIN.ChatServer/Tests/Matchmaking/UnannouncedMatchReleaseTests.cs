@@ -248,6 +248,25 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     [Test]
     [Arguments(1)]
     [Arguments(2)]
+    public async Task A_Match_Server_Which_Fails_To_Start_A_Match_Releases_Its_Players(int memberCount)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        await match.End(failed: true);
+
+        foreach (ConnectedPlayer player in party.Players)
+            await AssertReleased(player, match.Match, inParty: memberCount > 1);
+
+        await AssertReadyToQueueAgain(party, match.Match);
+    }
+
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
     public async Task A_Match_Server_Which_Refuses_A_Match_Because_It_Is_Not_Idle_Releases_Its_Players(int memberCount)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
