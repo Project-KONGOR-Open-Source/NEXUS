@@ -95,12 +95,12 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
     }
 
     [Test]
-    [Arguments(SlotTimeRemaining)]
-    [Arguments(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining)]
-    public async Task A_Refusal_While_The_Player_Reports_The_Locked_Server_Is_Ignored(uint slotTimeRemaining)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Refusal_While_The_Player_Reports_The_Locked_Server_Is_Ignored(bool slotConnected)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -135,7 +135,7 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
     public async Task Leaving_The_Match_After_An_Ignored_Refusal_Triggers_Nothing()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
         (int unlockedUserID, int unlockedAccountID, string unlockedAccountName, string unlockedCookie) = await ChatTestData.SeedPlayer(host);
@@ -220,7 +220,7 @@ public sealed class MatchLockRefusalMonitorTests(ServiceContainerContext contain
     public async Task A_Published_Refusal_While_Connected_Elsewhere_Tells_The_Player_To_Close_The_Other_Game()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 

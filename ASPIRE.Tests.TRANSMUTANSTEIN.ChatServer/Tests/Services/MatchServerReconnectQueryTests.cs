@@ -21,49 +21,58 @@ public sealed class MatchServerReconnectQueryTests
     }
 
     [Test]
-    [Arguments(0u)]
-    [Arguments(240000u)]
-    [Arguments(uint.MaxValue - 5000u)]
-    public async Task A_Watermarked_Response_Is_Read(uint slotTimeRemaining)
+    [Arguments(0u, false)]
+    [Arguments(240000u, false)]
+    [Arguments(240000u, true)]
+    [Arguments(uint.MaxValue - 5000u, false)]
+    public async Task A_Watermarked_Response_Is_Read(uint timeRemaining, bool connected)
     {
-        byte[] datagram = new byte[48];
+        byte[] datagram = new byte[49];
         datagram[43] = 0x6F;
-        BitConverter.TryWriteBytes(datagram.AsSpan(44), slotTimeRemaining);
+        BitConverter.TryWriteBytes(datagram.AsSpan(44), timeRemaining);
+        datagram[48] = connected ? (byte) 1 : (byte) 0;
 
-        await Assert.That(MatchServerReconnectQuery.ParseResponse(datagram)).IsEqualTo(slotTimeRemaining);
+        await Assert.That(MatchServerReconnectQuery.ParseResponse(datagram)).IsEqualTo(new MatchSlotState(timeRemaining, connected));
     }
 
     [Test]
-    public async Task An_Unwatermarked_Response_Is_Read()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_Unwatermarked_Response_Is_Read(bool connected)
     {
-        byte[] datagram = new byte[8];
+        byte[] datagram = new byte[9];
         datagram[3] = 0x6F;
         BitConverter.TryWriteBytes(datagram.AsSpan(4), 98765u);
+        datagram[8] = connected ? (byte) 1 : (byte) 0;
 
-        await Assert.That(MatchServerReconnectQuery.ParseResponse(datagram)).IsEqualTo(98765u);
+        await Assert.That(MatchServerReconnectQuery.ParseResponse(datagram)).IsEqualTo(new MatchSlotState(98765u, connected));
     }
 
     [Test]
-    [Arguments(48, 0x66)]
-    [Arguments(8, 0x66)]
-    [Arguments(47, 0x6F)]
-    [Arguments(9, 0x6F)]
+    [Arguments(49, 0x66)]
+    [Arguments(9, 0x66)]
+    [Arguments(48, 0x6F)]
+    [Arguments(50, 0x6F)]
+    [Arguments(8, 0x6F)]
+    [Arguments(10, 0x6F)]
     public async Task A_Datagram_Which_Is_Not_A_Reconnect_Response_Is_Ignored(int length, int command)
     {
         byte[] datagram = new byte[length];
-        datagram[length is 48 or 47 ? 43 : 3] = (byte) command;
+        datagram[length > 40 ? 43 : 3] = (byte) command;
 
         await Assert.That(MatchServerReconnectQuery.ParseResponse(datagram)).IsNull();
     }
 
     [Test]
-    public async Task The_Query_Returns_The_Time_The_Match_Server_Reports()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_Query_Returns_The_Slot_State_The_Match_Server_Reports(bool connected)
     {
-        await using FakeMatchServerGameSocket socket = FakeMatchServerGameSocket.Start(123456);
+        await using FakeMatchServerGameSocket socket = FakeMatchServerGameSocket.Start(123456, connected);
 
-        uint? result = await new MatchServerReconnectQuery().QuerySlotTimeRemaining(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
+        MatchSlotState? result = await new MatchServerReconnectQuery().QuerySlotState(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
 
-        await Assert.That(result).IsEqualTo(123456u);
+        await Assert.That(result).IsEqualTo(new MatchSlotState(123456u, connected));
         await Assert.That(socket.Requests.Contains((MatchID, AccountID))).IsTrue();
     }
 
@@ -73,9 +82,9 @@ public sealed class MatchServerReconnectQueryTests
         await using FakeMatchServerGameSocket socket = FakeMatchServerGameSocket.Start(777);
         socket.IgnoredRequestsRemaining = MatchServerReconnectQuery.RequestAttempts - 1;
 
-        uint? result = await new MatchServerReconnectQuery().QuerySlotTimeRemaining(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
+        MatchSlotState? result = await new MatchServerReconnectQuery().QuerySlotState(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
 
-        await Assert.That(result).IsEqualTo(777u);
+        await Assert.That(result).IsEqualTo(new MatchSlotState(777u, Connected: false));
     }
 
     [Test]
@@ -84,7 +93,7 @@ public sealed class MatchServerReconnectQueryTests
         await using FakeMatchServerGameSocket socket = FakeMatchServerGameSocket.Start(1);
         socket.Answers = false;
 
-        uint? result = await new MatchServerReconnectQuery().QuerySlotTimeRemaining(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
+        MatchSlotState? result = await new MatchServerReconnectQuery().QuerySlotState(new IPEndPoint(IPAddress.Loopback, socket.Port), MatchID, AccountID);
 
         await Assert.That(result).IsNull();
         await Assert.That(socket.Requests.Count).IsEqualTo(MatchServerReconnectQuery.RequestAttempts);
@@ -98,7 +107,7 @@ public sealed class MatchServerReconnectQueryTests
         using (UdpClient probe = new (new IPEndPoint(IPAddress.Loopback, 0)))
             port = ((IPEndPoint) probe.Client.LocalEndPoint!).Port;
 
-        uint? result = await new MatchServerReconnectQuery().QuerySlotTimeRemaining(new IPEndPoint(IPAddress.Loopback, port), MatchID, AccountID);
+        MatchSlotState? result = await new MatchServerReconnectQuery().QuerySlotState(new IPEndPoint(IPAddress.Loopback, port), MatchID, AccountID);
 
         await Assert.That(result).IsNull();
     }

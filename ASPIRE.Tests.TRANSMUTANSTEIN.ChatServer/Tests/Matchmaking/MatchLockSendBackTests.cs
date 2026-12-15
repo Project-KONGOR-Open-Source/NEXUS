@@ -80,12 +80,12 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     }
 
     [Test]
-    [Arguments(SlotTimeRemaining)]
-    [Arguments(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining)]
-    public async Task Logging_In_While_Locked_Tells_The_Player_Without_Sending_Them_Back(uint slotTimeRemaining)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Logging_In_While_Locked_Tells_The_Player_Without_Sending_Them_Back(bool slotConnected)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -444,12 +444,12 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     }
 
     [Test]
-    [Arguments(SlotTimeRemaining)]
-    [Arguments(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining)]
-    public async Task A_Player_Still_In_The_Match_Is_Refused_Without_A_Notice_Or_A_Return(uint slotTimeRemaining)
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Player_Still_In_The_Match_Is_Refused_Without_A_Notice_Or_A_Return(bool slotConnected)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -643,7 +643,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task A_Player_Waiting_For_The_Other_Machine_Is_Sent_Back_As_Soon_As_The_Slot_Is_Free()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -658,7 +658,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
         (string SenderName, string Message)? notice = await ChatTestProtocol.ReadNotice(stream, FrameTimeout);
 
         // The Game Is Closed On The Other Machine, Which Leaves The Slot Disconnected
-        gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+        gameSocket.SlotConnected = false;
 
         (List<string> noticeMessages, List<int> connectRandomIntegers) = await ChatTestProtocol.ReadSendBackFrames(stream, ReminderTimeout);
         (byte ArrangedMatchType, int MatchID, string Address, short Port, int RandomInteger)? reminder = await ChatTestProtocol.ReadAutoMatchConnect(stream, ReminderTimeout);
@@ -689,11 +689,11 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
         await RefuseAndReadSendBack(host, accountName, stream);
 
         // The Game Client's Own Connection To The Locked Match Server Reads As Connected While It Loads
-        gameSocket.SlotTimeRemaining = FakeMatchServerGameSocket.ConnectedSlotTimeRemaining;
+        gameSocket.SlotConnected = true;
 
         (List<string> noticeMessages, List<int> connectRandomIntegers) = await ChatTestProtocol.ReadSendBackFrames(stream, MatchLockService.ReturnResendInterval * 2);
 
-        gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+        gameSocket.SlotConnected = false;
 
         (byte ArrangedMatchType, int MatchID, string Address, short Port, int RandomInteger)? reminder = await ChatTestProtocol.ReadAutoMatchConnect(stream, ReminderTimeout);
 
@@ -709,7 +709,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task Repeated_Attempts_While_Connected_Elsewhere_Message_Once()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -739,7 +739,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task A_Wait_For_The_Other_Machine_Lasts_The_Connected_Elsewhere_Wait_And_A_Send_Back_The_Return_Window()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -757,7 +757,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
 
         DateTimeOffset waitExpires = session.PendingMatchLockReturn?.Expires ?? DateTimeOffset.MinValue;
 
-        gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+        gameSocket.SlotConnected = false;
 
         (byte ArrangedMatchType, int MatchID, string Address, short Port, int RandomInteger)? connect = await ChatTestProtocol.ReadAutoMatchConnect(stream, ReminderTimeout);
 
@@ -778,7 +778,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task A_Server_Lost_During_The_Wait_Lifts_The_Lock_Without_Sending_The_Player_Back()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -812,7 +812,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task An_Unanswered_Query_During_The_Wait_Keeps_Waiting()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -843,7 +843,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
         bool? slotConnectedDuringOutage = Context.ClientChatSessions[accountName].PendingMatchLockReturn?.SlotConnected;
 
         // The Game Is Closed On The Other Machine, And The Match Server's Game Socket Answers Again
-        gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+        gameSocket.SlotConnected = false;
         gameSocket.Answers = true;
 
         // A Verification Which Was Already Under Way When The Game Socket Answered Again Still Goes Unanswered, So The Send-Back May Follow One Verification Later
@@ -868,7 +868,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task A_Return_Which_Runs_Out_Tells_The_Player_Only_When_It_Was_Still_Waiting(bool slotConnected)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotConnected ? FakeMatchServerGameSocket.ConnectedSlotTimeRemaining : SlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -919,7 +919,7 @@ public sealed class MatchLockSendBackTests(ServiceContainerContext containerCont
     public async Task Another_Account_Is_Named_The_Slot_Account_While_The_Slot_Is_Connected_Elsewhere()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 

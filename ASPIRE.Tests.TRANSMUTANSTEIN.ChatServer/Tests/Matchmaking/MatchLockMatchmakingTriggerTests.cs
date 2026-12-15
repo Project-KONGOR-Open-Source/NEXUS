@@ -165,7 +165,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task Inviting_A_Locked_Player_Is_Not_Delivered_And_Tells_The_Inviter(bool inviteeStillInTheMatch)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(inviteeStillInTheMatch ? FakeMatchServerGameSocket.ConnectedSlotTimeRemaining : SlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: inviteeStillInTheMatch);
 
         (_, int inviterAccountID, string inviterAccountName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
         (int inviteeUserID, int inviteeAccountID, string inviteeAccountName, string inviteeCookie) = await ChatTestData.SeedPlayer(host);
@@ -645,7 +645,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task A_Send_Back_After_Waiting_For_The_Other_Machine_Leaves_No_Group_And_The_Next_Group_Is_Created_Without_A_Left_Update()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -670,7 +670,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
             await CreateGroup(stream, accountID);
 
             // The Game Is Closed On The Other Machine, Which Leaves The Slot Disconnected
-            gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+            gameSocket.SlotConnected = false;
 
             List<(ushort Command, ChatBuffer Frame)> frames = await ReadThroughSendBack(stream);
 
@@ -887,7 +887,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task Queueing_While_Connected_Elsewhere_Shows_The_Match_Lock_Popup_Before_The_Notice()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -1323,8 +1323,8 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task Queueing_A_Party_With_Two_Members_Connected_Elsewhere_Removes_Both_And_Sends_Neither_A_Group_Update_About_Its_Own_Removal()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket firstGameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
-        await using FakeMatchServerGameSocket secondGameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket firstGameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
+        await using FakeMatchServerGameSocket secondGameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (_, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
         (int firstMemberUserID, int firstMemberAccountID, string firstMemberAccountName, string firstMemberCookie) = await ChatTestData.SeedPlayer(host);

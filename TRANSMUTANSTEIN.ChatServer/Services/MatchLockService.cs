@@ -38,12 +38,6 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     internal const string RefusalLiftedMessage = "Your match lock has lifted, because you can no longer return to your last match. Please try again.";
 
     /// <summary>
-    ///     The reply to the reconnect query above which the slot is still connected to the match.
-    ///     The match server answers the time left before the slot is terminated, which is the largest possible time less the game time while the slot is connected, and only the remaining disconnect allowance once it has disconnected, so the middle of the range tells the two apart.
-    /// </summary>
-    internal const uint ConnectedSlotThreshold = uint.MaxValue / 2;
-
-    /// <summary>
     ///     The notice to another account of the locked user, which is not sent back, because only the account which holds the slot can return to the match.
     /// </summary>
     internal static string OtherAccountMessage(string slotAccountNameWithClanTag)
@@ -494,18 +488,18 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
     /// <summary>
     ///     Reads the reply to the reconnect query with the game phase which the match server last reported, which is <see langword="null"/> when it is unknown.
-    ///     The reply is the time remaining on the player's slot, which is <see langword="null"/> when the match server did not answer, and above <see cref="ConnectedSlotThreshold"/> while the slot is still connected.
+    ///     The reply is the state of the player's slot, which is <see langword="null"/> when the match server did not answer.
     /// </summary>
-    internal static MatchLockVerdict EvaluateSlot(GamePhase? lastReportedGamePhase, uint? slotTimeRemaining)
+    internal static MatchLockVerdict EvaluateSlot(GamePhase? lastReportedGamePhase, MatchSlotState? slotState)
     {
-        if (slotTimeRemaining is null)
+        if (slotState is not { } slot)
             return MatchLockVerdict.LiftSlotUnconfirmed;
 
         // The Match Server Ignores Another Connection Of An Account Which Is Still Connected, So The Player Waits For That Connection To Leave, Whatever The Phase
-        if (slotTimeRemaining > ConnectedSlotThreshold)
+        if (slot.Connected)
             return MatchLockVerdict.WaitForSlot;
 
-        if (slotTimeRemaining > 0)
+        if (slot.TimeRemaining > 0)
             return MatchLockVerdict.SendBack;
 
         // Pick Phases Only Ever Precede Hero Loading, So From These Phases A Slot Without Time Remaining Can Only Have Been Removed Or Have Outlived Its Match
@@ -527,7 +521,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     internal static bool KeepsLock(MatchLockVerdict verdict) => verdict is MatchLockVerdict.SendBack or MatchLockVerdict.WaitForSlot;
 
     /// <summary>
-    ///     Queries the match server for the time remaining on the player's slot, and reads the reply with the game phase which the match server last reported.
+    ///     Queries the match server for the state of the player's slot, and reads the reply with the game phase which the match server last reported.
     ///     An unanswered query is logged as lifting the lock only when <paramref name="unconfirmedSlotLifts"/> holds, because a waiting return, and an invite to the player, keep the lock through it.
     /// </summary>
     private async Task<MatchLockVerdict> VerifySlot(MatchLock matchLock, MatchServer? registeredServer, MatchServerChatSession? serverSession, bool unconfirmedSlotLifts)
@@ -538,13 +532,13 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         // The Phase Is Read Before The Query, Because A Status Reported During The Query's Retries Could Pair A Zero Given During A Pick Phase With A Later Phase And Lift The Lock During That Pick Phase
         GamePhase? lastReportedGamePhase = serverSession is null ? null : (GamePhase) serverSession.Metadata.GamePhase;
 
-        uint? slotTimeRemaining = gameEndPoint is null ? null : await reconnectQuery.QuerySlotTimeRemaining(gameEndPoint, matchLock.MatchID, matchLock.AccountID);
+        MatchSlotState? slotState = gameEndPoint is null ? null : await reconnectQuery.QuerySlotState(gameEndPoint, matchLock.MatchID, matchLock.AccountID);
 
         string gamePhaseName = lastReportedGamePhase?.ToString() ?? "Unknown";
 
-        MatchLockVerdict verdict = EvaluateSlot(lastReportedGamePhase, slotTimeRemaining);
+        MatchLockVerdict verdict = EvaluateSlot(lastReportedGamePhase, slotState);
 
-        if (slotTimeRemaining is null)
+        if (slotState is null)
         {
             if (UnreachableServerIDs.TryAdd(matchLock.ServerID, default))
             {
@@ -579,7 +573,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         else if (verdict is MatchLockVerdict.SendBack)
         {
             logger.LogDebug(@"Keeping The Match Lock Of Account ""{AccountName}"" On Match ID ""{MatchID}"", Because Match Server ID ""{MatchServerID}"" Reports {SlotTimeRemaining} Milliseconds Remaining On The Slot In Game Phase ""{GamePhase}""",
-                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID, slotTimeRemaining, gamePhaseName);
+                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID, slotState.Value.TimeRemaining, gamePhaseName);
         }
 
         else

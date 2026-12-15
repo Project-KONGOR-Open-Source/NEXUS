@@ -12,16 +12,17 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
     [Arguments(GamePhase.GAME_PHASE_HERO_SELECT, 1u)]
     [Arguments(GamePhase.GAME_PHASE_ACTIVE, 240000u)]
     [Arguments(GamePhase.GAME_PHASE_ACTIVE, 14_400_000u)]
-    [Arguments(GamePhase.GAME_PHASE_ACTIVE, MatchLockService.ConnectedSlotThreshold)]
-    public async Task A_Slot_With_Time_Remaining_Is_Reclaimable(GamePhase gamePhase, uint slotTimeRemaining)
-        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, slotTimeRemaining)).IsEqualTo(MatchLockVerdict.SendBack);
+    [Arguments(GamePhase.GAME_PHASE_ACTIVE, uint.MaxValue)]
+    public async Task A_Slot_With_Time_Remaining_And_No_Connection_Is_Reclaimable(GamePhase gamePhase, uint timeRemaining)
+        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(timeRemaining, Connected: false))).IsEqualTo(MatchLockVerdict.SendBack);
 
     [Test]
-    [Arguments(GamePhase.GAME_PHASE_HERO_SELECT, uint.MaxValue)]
-    [Arguments(GamePhase.GAME_PHASE_ACTIVE, uint.MaxValue - 7_200_000u)]
-    [Arguments(GamePhase.GAME_PHASE_ACTIVE, MatchLockService.ConnectedSlotThreshold + 1u)]
-    public async Task A_Connected_Slot_Waits_For_Its_Connection_To_Leave(GamePhase gamePhase, uint slotTimeRemaining)
-        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, slotTimeRemaining)).IsEqualTo(MatchLockVerdict.WaitForSlot);
+    [Arguments(GamePhase.GAME_PHASE_HERO_SELECT, 270000u)]
+    [Arguments(GamePhase.GAME_PHASE_ACTIVE, 270000u)]
+    [Arguments(GamePhase.GAME_PHASE_ACTIVE, 1u)]
+    [Arguments(null, 270000u)]
+    public async Task A_Connected_Slot_Waits_For_Its_Connection_To_Leave_Whatever_Its_Time_Remaining(GamePhase? gamePhase, uint timeRemaining)
+        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(timeRemaining, Connected: true))).IsEqualTo(MatchLockVerdict.WaitForSlot);
 
     [Test]
     [Arguments(GamePhase.GAME_PHASE_HERO_LOADING)]
@@ -30,7 +31,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
     [Arguments(GamePhase.GAME_PHASE_POST_MATCH)]
     [Arguments(GamePhase.GAME_PHASE_ENDED)]
     public async Task No_Time_Remaining_Lifts_The_Lock_Once_No_Pick_Phase_Can_Follow(GamePhase gamePhase)
-        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, 0u)).IsEqualTo(MatchLockVerdict.LiftSlotGone);
+        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(0, Connected: false))).IsEqualTo(MatchLockVerdict.LiftSlotGone);
 
     [Test]
     [Arguments(GamePhase.GAME_PHASE_IDLE)]
@@ -46,7 +47,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
     [Arguments(GamePhase.GAME_PHASE_WAIT)]
     [Arguments(null)]
     public async Task No_Time_Remaining_Never_Lifts_The_Lock_Before_Or_During_A_Pick_Phase(GamePhase? gamePhase)
-        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, 0u)).IsEqualTo(MatchLockVerdict.SendBack);
+        => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(0, Connected: false))).IsEqualTo(MatchLockVerdict.SendBack);
 
     [Test]
     public async Task An_Unanswered_Query_Lifts_The_Lock_Without_Confirmation()
@@ -169,7 +170,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
     public async Task Verifying_A_Connected_Slot_Keeps_The_Lock()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000, slotConnected: true);
 
         (int userID, int accountID, string accountName) = await SeedPlayer(host);
 
