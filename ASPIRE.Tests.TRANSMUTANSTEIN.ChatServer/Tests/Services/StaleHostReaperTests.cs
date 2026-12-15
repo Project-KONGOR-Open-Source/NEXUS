@@ -3,7 +3,9 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Services;
 /// <summary>
 ///     Tests for the reconciliation logic that decides which cached hosts the stale host reaper removes.
 ///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, and that a host which registers again after a sweep has read its registration keeps its new registration.
+///     The tests run apart from those which start a chat server host, because the gates which the stale host reaper shares with the handshakes are static.
 /// </summary>
+[NotInParallel(nameof(ChatServerHost))]
 public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicationFactory webApplicationFactory)
 {
     private static readonly DateTimeOffset Now = DateTimeOffset.UnixEpoch.AddDays(1);
@@ -226,6 +228,44 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
             await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(liveCopyOnWriteMaster.Cookie)).IsNotNull();
             await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(staleCopyOnWriteMaster.Cookie)).IsNull();
         }
+    }
+
+    [Test]
+    public async Task Made_Up_Host_IDs_Add_No_Gates()
+    {
+        bool matchServerGatesRanOut = await EnterGatesUntilOneIsTaken(StaleHostReaper.EnterMatchServerGate);
+        bool matchServerManagerGatesRanOut = await EnterGatesUntilOneIsTaken(StaleHostReaper.EnterMatchServerManagerGate);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchServerGatesRanOut).IsTrue();
+            await Assert.That(matchServerManagerGatesRanOut).IsTrue();
+        }
+    }
+
+    /// <summary>
+    ///     Enters the gates of one host ID after another, negative ones included, and leaves none of them until a gate is taken, returning whether one was, which shows that the host IDs share a fixed number of gates.
+    /// </summary>
+    private static async Task<bool> EnterGatesUntilOneIsTaken(Func<int, Task<StaleHostReaper.GatePass>> enterGate)
+    {
+        List<Task<StaleHostReaper.GatePass>> entries = [];
+
+        bool gateIsTaken = false;
+
+        for (int hostID = -5_000; hostID < 5_000 && gateIsTaken is false; hostID++)
+        {
+            Task<StaleHostReaper.GatePass> entry = enterGate(hostID);
+
+            entries.Add(entry);
+
+            gateIsTaken = entry.IsCompleted is false;
+        }
+
+        // The Entry Which Waits Is The Last One, So The Gate Which It Waits For Is Left Before It Is Awaited
+        foreach (Task<StaleHostReaper.GatePass> entry in entries)
+            (await entry).Dispose();
+
+        return gateIsTaken;
     }
 
     private static MatchServer CreateMatchServer(string hostAccountName) => new ()

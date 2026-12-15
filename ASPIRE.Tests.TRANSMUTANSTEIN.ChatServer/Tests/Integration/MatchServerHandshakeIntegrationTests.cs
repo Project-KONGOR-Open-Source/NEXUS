@@ -206,11 +206,14 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         List<(int ServerID, string Cookie)> matchServers = [];
 
+        // Hosts Whose IDs Follow Each Other Never Share A Gate, Which The Sweep Would Otherwise Hold While It Waits For The Handshake
+        int firstServerID = Random.Shared.Next(100_000, 999_999);
+
         for (int index = 0; index < 2; index++)
         {
             (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
 
-            (int ServerID, string Cookie) matchServer = (Random.Shared.Next(100_000, 999_999), Guid.CreateVersion7().ToString());
+            (int ServerID, string Cookie) matchServer = (firstServerID + index, Guid.CreateVersion7().ToString());
 
             await ChatTestData.SeedMatchServer(host.Services, matchServer.ServerID, hostAccountID, hostAccountName, matchServer.Cookie);
 

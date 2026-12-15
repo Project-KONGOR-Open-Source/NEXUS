@@ -43,31 +43,45 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     private Dictionary<int, MissingHost> MatchServerManagersFirstObservedMissing { get; set; } = [];
 
     /// <summary>
-    ///     The gates which keep a host's handshake, from its check of the host's registration to its entry in the pool, apart from the reaping of the host, from the check of the pool to the end of the host's removal, so that either the reaper finds the host's session in the pool or the handshake finds no registration.
-    ///     Each host has a gate of its own, by its kind and its ID, so that the handshakes of different hosts never wait for each other, and the gates are static because the pools which they guard are too.
+    ///     The number of gates which the hosts of each kind share, which is large enough that hosts whose handshakes coincide rarely share one.
     /// </summary>
-    private static readonly ConcurrentDictionary<int, SemaphoreSlim> MatchServerGates = [];
-
-    private static readonly ConcurrentDictionary<int, SemaphoreSlim> MatchServerManagerGates = [];
+    private const int GatesPerHostKind = 256;
 
     /// <summary>
-    ///     Enters the gate of the match server, once no handshake or reaping of the match server holds it, and returns the pass which leaves the gate when disposed.
+    ///     The gates which keep a host's handshake, from its check of the host's registration to its entry in the pool, apart from the reaping of the host, from the check of the pool to the end of the host's removal, so that either the reaper finds the host's session in the pool or the handshake finds no registration.
+    ///     The hosts of each kind share a fixed number of gates, chosen by their IDs, so that a handshake with a made-up ID adds none.
+    ///     Hosts which share a gate only wait for each other, because nothing holds two gates.
+    ///     The gates are static because the pools which they guard are too.
+    /// </summary>
+    private static readonly SemaphoreSlim[] MatchServerGates = CreateGates();
+
+    private static readonly SemaphoreSlim[] MatchServerManagerGates = CreateGates();
+
+    private static SemaphoreSlim[] CreateGates() => [.. Enumerable.Range(0, GatesPerHostKind).Select(index => new SemaphoreSlim(1, 1))];
+
+    /// <summary>
+    ///     Enters the gate of the match server, once no handshake or reaping holds it, and returns the pass which leaves the gate when disposed.
     /// </summary>
     public static Task<GatePass> EnterMatchServerGate(int matchServerID) => EnterGate(MatchServerGates, matchServerID);
 
     /// <summary>
-    ///     Enters the gate of the match server manager, once no handshake or reaping of the match server manager holds it, and returns the pass which leaves the gate when disposed.
+    ///     Enters the gate of the match server manager, once no handshake or reaping holds it, and returns the pass which leaves the gate when disposed.
     /// </summary>
     public static Task<GatePass> EnterMatchServerManagerGate(int matchServerManagerID) => EnterGate(MatchServerManagerGates, matchServerManagerID);
 
-    private static async Task<GatePass> EnterGate(ConcurrentDictionary<int, SemaphoreSlim> gates, int hostID)
+    private static async Task<GatePass> EnterGate(SemaphoreSlim[] gates, int hostID)
     {
-        SemaphoreSlim gate = gates.GetOrAdd(hostID, newHostID => new SemaphoreSlim(1, 1));
+        SemaphoreSlim gate = ChooseGate(gates, hostID);
 
         await gate.WaitAsync();
 
         return new GatePass(gate);
     }
+
+    /// <summary>
+    ///     Chooses the gate of the host by its ID, which may be negative, because a handshake enters the gate before its ID is checked.
+    /// </summary>
+    private static SemaphoreSlim ChooseGate(SemaphoreSlim[] gates, int hostID) => gates[(uint) hostID % gates.Length];
 
     /// <summary>
     ///     A pass through a host's gate, which leaves the gate when it is first disposed, so that a handshake can leave the gate as soon as its session is in the pool.
