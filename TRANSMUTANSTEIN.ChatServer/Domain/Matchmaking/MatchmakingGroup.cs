@@ -189,7 +189,6 @@ public class MatchmakingGroup
         return group;
     }
 
-
     internal static async Task<MatchmakingGroup> Create(ClientChatSession session, MatchmakingGroupInformation information, MerrickContext merrick)
     {
         // Check If Already In A Matchmaking Group And Remove From It First
