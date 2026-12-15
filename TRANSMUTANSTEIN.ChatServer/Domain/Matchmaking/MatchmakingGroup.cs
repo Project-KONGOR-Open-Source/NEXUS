@@ -255,6 +255,7 @@ public class MatchmakingGroup
         invite.WriteInt8(session.Account.GetChatClientFlags());                                       // Invite Issuer Chat Flags
         invite.WriteString(session.Account.NameColourNoPrefixCode);                                   // Invite Issuer Chat Name Colour
         invite.WriteString(session.Account.IconNoPrefixCode);                                         // Invite Issuer Icon
+        invite.WriteInt32(session.Account.AscensionLevel);                                            // Invite Issuer Ascension Level
         invite.WriteString(Information.MapName);                                                      // Map Name
         invite.WriteInt8(Convert.ToByte(Information.GameType));                                       // Game Type
         invite.WriteString(string.Join('|', Information.GameModes));                                  // Game Modes

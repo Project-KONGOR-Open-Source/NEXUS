@@ -66,6 +66,8 @@ public static class MatchInvite
             }
         }
 
+        invite.WriteInt32(senderSession.Account.AscensionLevel); // Account Ascension Level
+
         targetSession.Send(invite);
     }
 }
