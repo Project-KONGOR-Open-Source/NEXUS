@@ -312,19 +312,28 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
 
     /// <summary>
     ///     Makes this session the holder of its match server's entry in the pool, returning the session which held it before, if any, and the change which takes the expiry off the match information of the match server's newest match, which the close of an earlier connection started.
+    ///     The session which held the entry before can announce no match any more, so the match which it was given is released, unless it was announced.
     /// </summary>
     public (MatchServerChatSession? ExistingSession, Task MatchInformationKept) RegisterInPool()
     {
+        MatchServerChatSession? existingSession;
+        Task matchInformationKept;
+
         lock (PoolChanges)
         {
             int serverID = Metadata.ServerID;
 
-            Context.MatchServerChatSessions.TryGetValue(serverID, out MatchServerChatSession? existingSession);
+            Context.MatchServerChatSessions.TryGetValue(serverID, out existingSession);
 
             Context.MatchServerChatSessions[serverID] = this;
 
-            return (existingSession, ChangeMatchInformation(serverID, distributedCacheStore => distributedCacheStore.KeepMatchInformationOfNewestMatch(serverID)));
+            matchInformationKept = ChangeMatchInformation(serverID, distributedCacheStore => distributedCacheStore.KeepMatchInformationOfNewestMatch(serverID));
         }
+
+        if (existingSession is not null)
+            MatchmakingService.ReleaseUnannouncedMatches(existingSession);
+
+        return (existingSession, matchInformationKept);
     }
 
     /// <summary>
@@ -332,6 +341,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     ///     Returns whether this session was the current pool holder, so the caller tears down the shared host state (the distributed cache entry) only when this session genuinely owned it.
     ///     A session that has been superseded by a reconnecting one returns <see langword="false"/> and leaves the shared host state for its replacement.
     ///     Removing the current holder starts the expiry of the match information of its match server, which the match server's next accepted connection takes off its newest match again.
+    ///     It also releases the match which the session was given, unless it was announced, because the session can announce no match any more.
     /// </summary>
     private bool RemoveFromPoolIfCurrentHolder()
     {
@@ -362,6 +372,8 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
             Log.Information(@"Match Server ID ""{MatchServerID}"" Was Removed From The Match Server Pool", Metadata.ServerID);
 
             Terminal.Broadcast($"Match Server {Metadata.ServerID} Terminated", Terminal.ServersPerRegion());
+
+            MatchmakingService.ReleaseUnannouncedMatches(this);
 
             return true;
         }

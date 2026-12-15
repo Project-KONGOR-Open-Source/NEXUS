@@ -49,8 +49,6 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
 
             await session.Terminate(distributedCacheStore);
 
-            await MatchmakingService.ReleaseMatchesOfEndedMatchServers(distributedCacheStore);
-
             return;
         }
 

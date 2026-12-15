@@ -124,10 +124,9 @@ public class MatchmakingMatch
     public int? AssignedServerID { get; set; }
 
     /// <summary>
-    ///     The session cookie with which the assigned match server was registered when it was given the match, if any, which tells its process from a later one of the same match server.
-    ///     It is the registration's session cookie rather than that of the chat session, because a match server registers again after every match without connecting to the chat server again.
+    ///     The chat session of the assigned match server which was given the match, if any, and the only one on which the match server can announce it.
     /// </summary>
-    public string? ServerSessionCookie { get; set; }
+    public MatchServerChatSession? ServerSession { get; set; }
 
     /// <summary>
     ///     The address of the assigned game server, if any.

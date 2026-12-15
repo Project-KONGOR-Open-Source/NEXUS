@@ -1,9 +1,9 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for releasing a match which its match server was given but never announced, once the match server's process is gone: a new process of the match server connects, or the match server's registration is removed.
+///     Tests for releasing a match which its match server was given but never announced, once the chat session which was given the match loses its entry in the pool, or once the match server has aborted the match.
 ///     Every waiting player is told that the match server could not be joined, which takes their game client off the "match found" screen, and a party is shown its group again after that.
-///     A match server which only connects again keeps the match, because it can still announce it.
+///     A match whose chat session keeps its entry is kept, because the match server can still announce it, and so is a match which was announced.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
 public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext containerContext)
@@ -19,65 +19,116 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     private static readonly TimeSpan QuietPeriod = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    ///     What ends a match server's process before it announces its match, and shows the chat server that it is gone.
+    ///     What makes a match server's chat session lose its entry in the pool.
     /// </summary>
-    public enum ProcessEnd
+    public enum SessionEnd
     {
-        Respawn,
+        ConnectedAgain,
+        Disconnected,
+        ConnectionDropped,
         Killed,
-        Shutdown,
-        ReapedWhileMissing,
-        ReapedWhileSilent
+        TerminatedWhileSilent
     }
 
     [Test]
-    [Arguments(ProcessEnd.Respawn, 1)]
-    [Arguments(ProcessEnd.Respawn, 2)]
-    [Arguments(ProcessEnd.Killed, 1)]
-    [Arguments(ProcessEnd.Killed, 2)]
-    [Arguments(ProcessEnd.Shutdown, 1)]
-    [Arguments(ProcessEnd.Shutdown, 2)]
-    [Arguments(ProcessEnd.ReapedWhileMissing, 1)]
-    [Arguments(ProcessEnd.ReapedWhileMissing, 2)]
-    [Arguments(ProcessEnd.ReapedWhileSilent, 1)]
-    [Arguments(ProcessEnd.ReapedWhileSilent, 2)]
-    public async Task A_Match_Server_Whose_Process_Is_Gone_Releases_The_Match_It_Never_Announced(ProcessEnd processEnd, int memberCount)
+    [Arguments(SessionEnd.ConnectedAgain, 1)]
+    [Arguments(SessionEnd.ConnectedAgain, 2)]
+    [Arguments(SessionEnd.Disconnected, 1)]
+    [Arguments(SessionEnd.Disconnected, 2)]
+    [Arguments(SessionEnd.ConnectionDropped, 1)]
+    [Arguments(SessionEnd.ConnectionDropped, 2)]
+    [Arguments(SessionEnd.Killed, 1)]
+    [Arguments(SessionEnd.Killed, 2)]
+    [Arguments(SessionEnd.TerminatedWhileSilent, 1)]
+    [Arguments(SessionEnd.TerminatedWhileSilent, 2)]
+    public async Task A_Match_Server_Whose_Session_Ends_Releases_The_Match_It_Never_Announced(SessionEnd sessionEnd, int memberCount)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-
-        // The Master Server Purges Every Session Cookie When It Starts, So It Starts Before The Players Are Seeded
-        await using MasterServerHost? masterServer = processEnd is ProcessEnd.Shutdown ? MasterServerHost.Start(host) : null;
 
         using ConnectedParty party = await ConnectedParty.Seed(host, memberCount, ChatProtocol.TMMType.TMM_TYPE_COOP);
 
         await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
 
-        await EndProcess(host, masterServer, match, processEnd);
+        await EndSession(host, match, sessionEnd);
 
         foreach (ConnectedPlayer player in party.Players)
             await AssertReleased(player, match.Match, inParty: memberCount > 1);
 
-        using (Assert.Multiple())
+        await AssertReadyToQueueAgain(party, match.Match);
+    }
+
+    /// <summary>
+    ///     A session can end after the broker has chosen it and before the match is recorded, so nothing finds the match when the session ends.
+    /// </summary>
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task A_Match_Server_Whose_Session_Ended_While_It_Was_Being_Given_A_Match_Releases_It(int memberCount)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        TcpClient matchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+        MatchServerChatSession session = Context.MatchServerChatSessions[serverID];
+
+        matchServer.Dispose();
+
+        bool sessionEnded = await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.ContainsKey(serverID) is false, FrameTimeout);
+
+        MatchServer registeredMatchServer = await distributedCacheStore.GetMatchServerByID(serverID)
+            ?? throw new InvalidOperationException(@$"Match Server ID ""{serverID}"" Is Not Registered");
+
+        // The Group Is Committed To The Match Without Being Queued, So That The Broker Of The Host Does Not Match It Too
+        MatchmakingMatch match = MatchmakingMatch.FromBotGroup(party.Group);
+
+        party.Group.MatchedUp = true;
+
+        try
         {
-            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.Match.GUID)).IsFalse();
-            await Assert.That(party.Group.MatchedUp).IsFalse();
-            await Assert.That(party.Group.AssignedMatchGUID).IsNull();
-            await Assert.That(party.Group.Members.Any(member => member.IsInGame)).IsFalse();
+            host.Services.GetServices<IHostedService>().OfType<MatchmakingService>().Single().SpawnMatchOnServer(match, registeredMatchServer, session);
+
+            await Assert.That(sessionEnded).IsTrue();
+
+            foreach (ConnectedPlayer player in party.Players)
+                await AssertReleased(player, match, inParty: memberCount > 1);
+
+            await AssertReadyToQueueAgain(party, match);
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+
+            await distributedCacheStore.RemoveMatchServerByID(serverID);
         }
     }
 
+    /// <summary>
+    ///     A match server can be given its next match while it is still registered with the session cookie of its last one, which it replaces while it stays connected.
+    /// </summary>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task A_Match_Server_Which_Connects_Again_Still_Announces_Its_Match(bool renewsSession)
+    public async Task A_Match_Server_Which_Only_Registers_Again_Still_Announces_Its_Match()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
         using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
 
-        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party, renewsSession);
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
 
-        await match.Reconnect();
+        await match.RenewRegistration();
+
+        await CreateStaleHostReaper(host).Sweep(DateTimeOffset.UtcNow);
 
         // A Failure To Send Any Player To The Match Within The Timeout Throws
         await match.Announce(party.Players);
@@ -86,7 +137,37 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     }
 
     [Test]
-    public async Task A_New_Process_Leaves_A_Match_Which_Was_Announced_To_The_Status_It_Reports()
+    public async Task A_Connection_Which_Is_Refused_Leaves_The_Match_To_The_Session_Which_Was_Given_It()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        using TcpClient refusedConnection = await host.ConnectMatchServerAsync();
+
+        await ChatTestProtocol.WriteFrame(refusedConnection.GetStream(), ChatTestProtocol.BuildServerHandshake(match.Match.AssignedServerID ?? 0, Guid.CreateVersion7().ToString()));
+
+        ChatBuffer? reject = await ChatTestProtocol.ReadUntilCommand(refusedConnection.GetStream(), ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT, FrameTimeout);
+
+        bool closed = await ChatTestProtocol.WaitForClose(refusedConnection.GetStream(), FrameTimeout);
+
+        // A Failure To Send Any Player To The Match Within The Timeout Throws
+        await match.Announce(party.Players);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(reject).IsNotNull();
+            await Assert.That(closed).IsTrue();
+            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.Match.GUID)).IsTrue();
+        }
+    }
+
+    [Test]
+    [Arguments(SessionEnd.ConnectedAgain)]
+    [Arguments(SessionEnd.ConnectionDropped)]
+    public async Task A_Match_Server_Whose_Session_Ends_Keeps_The_Match_It_Announced(SessionEnd sessionEnd)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -96,7 +177,7 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
 
         await match.Announce(party.Players);
 
-        await match.Respawn();
+        await EndSession(host, match, sessionEnd);
 
         List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(party.Players[0].Stream, ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE, QuietPeriod);
 
@@ -104,6 +185,46 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
         {
             await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE)).IsFalse();
             await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.Match.GUID)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Which_Was_Released_Sends_Nobody_To_It_When_It_Is_Announced_After_All()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
+
+        await match.Reconnect();
+        await match.Announce();
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(party.Players[0].Stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE)).IsTrue();
+            await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT)).IsFalse();
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Match_Is_Either_Announced_Or_Released(bool announcedFirst)
+    {
+        MatchmakingMatch match = MatchmakingMatch.FromBotGroup(MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR, information: MatchmakingTestBuilder.CoopInformation()));
+
+        match.State = MatchmakingMatchState.WaitingForPlayers;
+
+        bool first = announcedFirst ? match.TryAnnounce() : match.TryAbandonUnannounced();
+        bool second = announcedFirst ? match.TryAbandonUnannounced() : match.TryAnnounce();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(first).IsTrue();
+            await Assert.That(second).IsFalse();
         }
     }
 
@@ -123,6 +244,7 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
         foreach (ConnectedPlayer player in party.Players)
             await AssertReleased(player, match.Match, inParty: memberCount > 1);
     }
+
 
     [Test]
     public async Task A_Match_Server_Which_Ends_A_Match_It_Announced_Does_Not_Tell_Its_Players_That_It_Could_Not_Be_Joined()
@@ -158,7 +280,7 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
 
         bool formed = await ChatTestProtocol.WaitUntil(() => MatchmakingService.GetMatchmakingGroup(player.AccountID) is not null, FrameTimeout);
 
-        await match.Respawn();
+        await match.Reconnect();
 
         bool released = await ChatTestProtocol.WaitUntil(() => MatchmakingService.ActiveMatches.ContainsKey(match.Match.GUID) is false, FrameTimeout);
 
@@ -175,44 +297,58 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     }
 
     /// <summary>
-    ///     Ends the match server's process in the given way, as far as the chat server can see it.
+    ///     Ends the chat session which was given the match in the given way, and returns once another session has its entry in the pool or none has.
     /// </summary>
-    private static async Task EndProcess(ChatServerHost host, MasterServerHost? masterServer, SpawnedMatch match, ProcessEnd processEnd)
+    private static async Task EndSession(ChatServerHost host, SpawnedMatch match, SessionEnd sessionEnd)
     {
-        StaleHostReaper staleHostReaper = new (host.Services.GetRequiredService<IDatabase>(), NullLogger<StaleHostReaper>.Instance);
+        int serverID = match.Match.AssignedServerID ?? throw new InvalidOperationException("The Match Has No Match Server");
 
-        DateTimeOffset now = DateTimeOffset.UtcNow;
+        MatchServerChatSession session = Context.MatchServerChatSessions[serverID];
 
-        switch (processEnd)
+        switch (sessionEnd)
         {
-            case ProcessEnd.Respawn:
-                await match.Respawn();
+            case SessionEnd.ConnectedAgain:
+                await match.Reconnect();
                 break;
 
-            case ProcessEnd.Killed:
+            case SessionEnd.Disconnected:
+                await match.Disconnect();
+                break;
+
+            case SessionEnd.ConnectionDropped:
+                match.DropConnection();
+                break;
+
+            case SessionEnd.Killed:
                 await match.ReportKilled();
                 break;
 
-            case ProcessEnd.Shutdown:
-                (await (masterServer ?? throw new InvalidOperationException("No Master Server Was Started")).ShutDownMatchServer(match.SessionCookie)).EnsureSuccessStatusCode();
-                break;
-
-            case ProcessEnd.ReapedWhileMissing:
-                match.Disconnect();
-
-                if (await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.ContainsKey(match.Match.AssignedServerID ?? 0) is false, FrameTimeout) is false)
-                    throw new InvalidOperationException("The Match Server Session Was Not Removed Within The Timeout");
-
-                await staleHostReaper.Sweep(now);
-                await staleHostReaper.Sweep(now + StaleHostReaper.StaleGracePeriod);
-                break;
-
-            case ProcessEnd.ReapedWhileSilent:
-                await staleHostReaper.Sweep(now + StaleHostReaper.MatchServerSessionStaleStateThreshold + StaleHostReaper.MatchServerSessionStaleStateThreshold);
+            case SessionEnd.TerminatedWhileSilent:
+                await CreateStaleHostReaper(host).Sweep(DateTimeOffset.UtcNow + StaleHostReaper.MatchServerSessionStaleStateThreshold * 2);
                 break;
 
             default:
-                throw new ArgumentOutOfRangeException(nameof(processEnd), processEnd, "Unsupported Process End");
+                throw new ArgumentOutOfRangeException(nameof(sessionEnd), sessionEnd, "Unsupported Session End");
+        }
+
+        if (await ChatTestProtocol.WaitUntil(() => Context.MatchServerChatSessions.GetValueOrDefault(serverID) != session, FrameTimeout) is false)
+            throw new InvalidOperationException("The Match Server Session Did Not End Within The Timeout");
+    }
+
+    private static StaleHostReaper CreateStaleHostReaper(ChatServerHost host)
+        => new (host.Services.GetRequiredService<IDatabase>(), NullLogger<StaleHostReaper>.Instance);
+
+    /// <summary>
+    ///     Asserts that the match is gone, and that the party does not belong to it any more.
+    /// </summary>
+    private static async Task AssertReadyToQueueAgain(ConnectedParty party, MatchmakingMatch match)
+    {
+        using (Assert.Multiple())
+        {
+            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsFalse();
+            await Assert.That(party.Group.MatchedUp).IsFalse();
+            await Assert.That(party.Group.AssignedMatchGUID).IsNull();
+            await Assert.That(party.Group.Members.Any(member => member.IsInGame)).IsFalse();
         }
     }
 

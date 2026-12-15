@@ -24,22 +24,13 @@ internal sealed class MasterServerHost(ChatServerHost chatServerHost, IIntercept
     /// </summary>
     public async Task<HttpResponseMessage> ConnectClient(string session, string cookie)
     {
-        return await SendServerRequest("c_conn", new () { { "session", session }, { "cookie", cookie }, { "ip", "127.0.0.1" }, { "cas", "0" }, { "new", "1" } });
-    }
-
-    /// <summary>
-    ///     Sends the request which a match server sends as it exits in an orderly way.
-    /// </summary>
-    public async Task<HttpResponseMessage> ShutDownMatchServer(string session)
-        => await SendServerRequest("shutdown", new () { { "session", session } });
-
-    private async Task<HttpResponseMessage> SendServerRequest(string function, Dictionary<string, string> formData)
-    {
         HttpClient httpClient = CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 
-        return await httpClient.PostAsync($"server_requester.php?f={function}", new FormUrlEncodedContent(formData));
+        Dictionary<string, string> formData = new () { { "session", session }, { "cookie", cookie }, { "ip", "127.0.0.1" }, { "cas", "0" }, { "new", "1" } };
+
+        return await httpClient.PostAsync("server_requester.php?f=c_conn", new FormUrlEncodedContent(formData));
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)

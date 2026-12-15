@@ -13,18 +13,12 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
 
     public MatchmakingMatch Match { get; } = match;
 
-    /// <summary>
-    ///     The session cookie with which the match server is registered.
-    /// </summary>
-    public string SessionCookie { get; private set; } = sessionCookie;
-
     private TcpClient MatchServer { get; set; } = matchServer;
 
     /// <summary>
     ///     Queues the party, and returns once the broker has spawned its match, which the match server has not announced yet.
-    ///     A match server which renews its session has hosted a match before this one, after which it registered again without a new connection to the chat server.
     /// </summary>
-    public static async Task<SpawnedMatch> Spawn(ChatServerHost host, ConnectedParty party, bool renewsSession = false)
+    public static async Task<SpawnedMatch> Spawn(ChatServerHost host, ConnectedParty party)
     {
         (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
 
@@ -34,13 +28,6 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
         await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
 
         TcpClient matchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
-
-        if (renewsSession)
-        {
-            cookie = Guid.CreateVersion7().ToString();
-
-            await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
-        }
 
         // The Broker Only Picks A Match Server Which Has Reported Being Idle Lately
         await ChatTestProtocol.WriteFrame(matchServer.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, "IDLE"));
@@ -63,31 +50,33 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
     }
 
     /// <summary>
-    ///     Replaces the match server's process by a new one, which registers with a session cookie of its own, and returns once the chat server has accepted it.
-    /// </summary>
-    public async Task Respawn()
-    {
-        SessionCookie = Guid.CreateVersion7().ToString();
-
-        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, SessionCookie);
-
-        await Reconnect();
-    }
-
-    /// <summary>
-    ///     Replaces the match server's connection to the chat server by a new one of the same process, and returns once the chat server has accepted it.
+    ///     Connects the match server to the chat server again, and returns once the chat server has accepted it, while the earlier connection is still open, as when it broke without the chat server noticing.
     /// </summary>
     public async Task Reconnect()
     {
-        Disconnect();
+        TcpClient earlierConnection = MatchServer;
 
-        MatchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, SessionCookie);
+        MatchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, sessionCookie);
+
+        earlierConnection.Dispose();
     }
 
     /// <summary>
-    ///     Closes the match server's connection to the chat server, as the end of its process does.
+    ///     Registers the running match server with a new session cookie while it stays connected, as it does after every match.
     /// </summary>
-    public void Disconnect()
+    public async Task RenewRegistration()
+        => await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, Guid.CreateVersion7().ToString());
+
+    /// <summary>
+    ///     Tells the chat server that the match server disconnects, as it does before it connects again and when it exits in an orderly way.
+    /// </summary>
+    public async Task Disconnect()
+        => await ChatTestProtocol.WriteFrame(MatchServer.GetStream(), ChatTestProtocol.BuildServerDisconnect());
+
+    /// <summary>
+    ///     Closes the match server's connection to the chat server without a word, as the end of its process does.
+    /// </summary>
+    public void DropConnection()
         => MatchServer.Dispose();
 
     /// <summary>
