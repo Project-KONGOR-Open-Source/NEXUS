@@ -500,7 +500,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             return MatchLockVerdict.SendBack;
 
         // Pick Phases Only Ever Precede Hero Loading, So From These Phases A Slot Without Time Remaining Can Only Have Been Removed Or Have Outlived Its Match
-        // In Any Other Phase, Or An Unknown One, The Match Server May Answer Zero To Everyone, And A Reported Phase May Be Stale By One Status Interval, So The Lock Is Never Lifted During A Pick Phase
+        // A Match Which Waits For Its Players Answers Zero To Everyone, And A Reported Phase May Be Stale By One Status Interval, So The Lock Is Never Lifted Before Hero Loading Or In An Unknown Phase
         return lastReportedGamePhase switch
         {
             GamePhase.GAME_PHASE_HERO_LOADING => MatchLockVerdict.LiftSlotGone,
@@ -526,7 +526,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         IPEndPoint? gameEndPoint = ResolveGameEndPoint(matchLock, registeredServer, serverSession);
 
         // Without A Chat Session, The Match Server Has No Reported Phase Which Is Known To Be Current
-        // The Phase Is Read Before The Query, Because A Status Reported During The Query's Retries Could Pair A Zero Given During A Pick Phase With A Later Phase And Lift The Lock During That Pick Phase
+        // The Phase Is Read Before The Query, Because A Status Reported During The Query's Retries Could Pair A Zero Given While The Match Waits For Its Players With A Later Phase And Lift The Lock Then
         GamePhase? lastReportedGamePhase = serverSession is null ? null : (GamePhase) serverSession.Metadata.GamePhase;
 
         MatchSlotState? slotState = gameEndPoint is null ? null : await reconnectQuery.QuerySlotState(gameEndPoint, matchLock.MatchID, matchLock.AccountID);

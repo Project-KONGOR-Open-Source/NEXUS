@@ -10,6 +10,13 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
 
     [Test]
     [Arguments(GamePhase.GAME_PHASE_HERO_SELECT, 1u)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_BLIND_BAN, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_LOCK, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_LOCK_PICK, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_SHUFFLE_PICK, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_HERO_VOTE_BLIND_BAN, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_CUSTOM, 240000u)]
+    [Arguments(GamePhase.GAME_PHASE_WAIT, 240000u)]
     [Arguments(GamePhase.GAME_PHASE_ACTIVE, 240000u)]
     [Arguments(GamePhase.GAME_PHASE_ACTIVE, 14_400_000u)]
     [Arguments(GamePhase.GAME_PHASE_ACTIVE, uint.MaxValue)]
@@ -25,7 +32,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
         => await Assert.That(MatchLockService.EvaluateSlot(gamePhase, new MatchSlotState(timeRemaining, Connected: true))).IsEqualTo(MatchLockVerdict.WaitForSlot);
 
     /// <summary>
-    ///     The match server gives no time before the match and in most of the pick phases, but still says whether the slot has a connection.
+    ///     The match server gives no time while the match waits for its players, but still says whether the slot has a connection, and the phase which it last reported can be stale.
     /// </summary>
     [Test]
     [Arguments(GamePhase.GAME_PHASE_WAITING_FOR_PLAYERS)]
