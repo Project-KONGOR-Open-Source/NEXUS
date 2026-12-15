@@ -1008,12 +1008,14 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Starting_A_Search_With_A_Locked_Member_Loads_Nothing_And_Sends_The_Member_Back()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Starting_A_Search_With_A_Locked_Player_In_The_Party_Loads_Nothing_And_Sends_The_Player_Back(bool leaderLocked)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
 
-        (_, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
+        (int leaderUserID, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
         (int memberUserID, int memberAccountID, string memberAccountName, string memberCookie) = await ChatTestData.SeedPlayer(host);
 
         using TcpClient leaderClient = await host.ConnectAndAuthenticateClientAsync(leaderAccountID, leaderAccountName, leaderCookie, RemoteIP);
@@ -1028,21 +1030,24 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await JoinGroup(memberStream, leaderAccountName, leaderStream);
 
-            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, memberUserID, memberAccountID, memberAccountName, gameSocket);
+            await using LockedMatch lockedMatch = leaderLocked
+                ? await ChatTestData.SeedLockedMatch(host, leaderUserID, leaderAccountID, leaderAccountName, gameSocket)
+                : await ChatTestData.SeedLockedMatch(host, memberUserID, memberAccountID, memberAccountName, gameSocket);
 
             await ChatTestProtocol.WriteFrame(leaderStream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
 
-            List<(ushort Command, ChatBuffer Frame)> memberFrames = await ReadThroughSendBack(memberStream);
-            List<(ushort Command, ChatBuffer Frame)> leaderFrames = await ChatTestProtocol.ReadCommandsUntil(leaderStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+            List<(ushort Command, ChatBuffer Frame)> lockedFrames = await ReadThroughSendBack(leaderLocked ? leaderStream : memberStream);
+            List<(ushort Command, ChatBuffer Frame)> otherFrames = await ChatTestProtocol.ReadCommandsUntil(leaderLocked ? memberStream : leaderStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
 
-            string groupMemberLockedMessage = MatchLockService.GroupMemberLockedMessage(memberAccountName);
+            string groupMemberLockedMessage = MatchLockService.GroupMemberLockedMessage(leaderLocked ? leaderAccountName : memberAccountName);
 
             using (Assert.Multiple())
             {
-                await Assert.That(memberFrames.Concat(leaderFrames).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
-                await Assert.That(SendsBack(memberFrames, lockedMatch)).IsTrue();
-                await Assert.That(MatchLockNotices(memberFrames)).IsEquivalentTo([MatchLockService.SlotAccountMessage, groupMemberLockedMessage]);
-                await Assert.That(MatchLockNotices(leaderFrames)).IsEquivalentTo([groupMemberLockedMessage]);
+                await Assert.That(lockedFrames.Concat(otherFrames).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
+                await Assert.That(SendsBack(lockedFrames, lockedMatch)).IsTrue();
+                await Assert.That(MatchLockNotices(lockedFrames)).IsEquivalentTo([MatchLockService.SlotAccountMessage, groupMemberLockedMessage]);
+                await Assert.That(MatchLockNotices(otherFrames)).IsEquivalentTo([groupMemberLockedMessage]);
+                await Assert.That(group.Members.Count).IsEqualTo(2);
                 await Assert.That(group.Leader.IsReady).IsFalse();
             }
         }
