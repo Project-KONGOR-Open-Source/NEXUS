@@ -206,9 +206,16 @@ internal static class ChatTestProtocol
     }
 
     /// <summary>
-    ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes.
     /// </summary>
     public static List<bool> ParseGroupUpdateReadiness(ChatBuffer frame)
+        => [.. ParseGroupUpdateMembers(frame).Select(member => member.IsReady)];
+
+    /// <summary>
+    ///     Reads each member's medals and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    ///     A partial group update carries no medals, so they are <see langword="null"/> then.
+    /// </summary>
+    public static List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
     {
         ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
 
@@ -234,17 +241,22 @@ internal static class ChatTestProtocol
 
         bool fullGroupUpdate = updateType is not ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE;
 
-        List<bool> readiness = [];
+        List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> members = [];
 
         for (int index = 0; index < memberCount; index++)
         {
+            Rank? normalMedal = null;
+            Rank? casualMedal = null;
+
             if (fullGroupUpdate)
             {
                 frame.ReadInt32();  // Account ID
                 frame.ReadString(); // Account Name
                 frame.ReadInt8();   // Group Slot
-                frame.ReadInt32();  // Normal Rank Level
-                frame.ReadInt32();  // Casual Rank Level
+
+                normalMedal = (Rank) frame.ReadInt32();
+                casualMedal = (Rank) frame.ReadInt32();
+
                 frame.ReadInt32();  // Normal Ranking
                 frame.ReadInt32();  // Casual Ranking
                 frame.ReadBool();   // Eligible For Campaign
@@ -253,7 +265,7 @@ internal static class ChatTestProtocol
 
             frame.ReadInt8(); // Loading Percent
 
-            readiness.Add(frame.ReadBool());
+            members.Add((normalMedal, casualMedal, frame.ReadBool()));
 
             frame.ReadBool(); // In-Game Status
 
@@ -268,7 +280,7 @@ internal static class ChatTestProtocol
             }
         }
 
-        return readiness;
+        return members;
     }
 
     /// <summary>
@@ -642,21 +654,30 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
-    public static ChatBuffer BuildGroupCreate(ChatProtocol.TMMType groupType)
+    public static ChatBuffer BuildGroupCreate(ChatProtocol.TMMType groupType, ChatProtocol.TMMGameType gameType = ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL, string mapName = "caldavar")
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_CREATE);
-        buffer.WriteString(ClientVersion);                                               // Client Version
-        buffer.WriteInt8((byte) groupType);                                              // Group Type
-        buffer.WriteInt8((byte) ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL); // Game Type
-        buffer.WriteString("caldavar");                                                  // Map Name
-        buffer.WriteString("ap");                                                        // Game Modes
-        buffer.WriteString("USE");                                                       // Game Regions
-        buffer.WriteBool(true);                                                          // Ranked
-        buffer.WriteInt8(0);                                                             // Match Fidelity
-        buffer.WriteInt8(1);                                                             // Bot Difficulty
-        buffer.WriteBool(false);                                                         // Randomise Bots
+        buffer.WriteString(ClientVersion);    // Client Version
+        buffer.WriteInt8((byte) groupType);   // Group Type
+        buffer.WriteInt8((byte) gameType);    // Game Type
+        buffer.WriteString(mapName);          // Map Name
+        buffer.WriteString("ap");             // Game Modes
+        buffer.WriteString("USE");            // Game Regions
+        buffer.WriteBool(true);               // Ranked
+        buffer.WriteInt8(0);                  // Match Fidelity
+        buffer.WriteInt8(1);                  // Bot Difficulty
+        buffer.WriteBool(false);              // Randomise Bots
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildSeasonStatisticsRequest()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_CAMPAIGN_STATS);
 
         return buffer;
     }

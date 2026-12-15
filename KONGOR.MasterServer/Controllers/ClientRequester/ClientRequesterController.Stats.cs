@@ -255,7 +255,7 @@ public partial class ClientRequesterController
                 RankedMatchesWon = rankedWins,
                 RankedMatchesLost = rankedLosses,
                 WinStreak = 0, // TODO: Implement Win Streak Tracking
-                InPlacementPhase = (rankedStatistics?.IsInPlacementPhase ?? false) ? 1 : 0,
+                InPlacementPhase = (rankedStatistics?.IsInPlacementPhase ?? true) ? 1 : 0,
                 CurrentMedal = (int) (rankedStatistics?.CurrentMedal() ?? Rank.NO_MEDAL)
             },
             SimpleCasualSeasonStats = new SimpleSeasonStats
@@ -263,7 +263,7 @@ public partial class ClientRequesterController
                 RankedMatchesWon = casualWins,
                 RankedMatchesLost = casualLosses,
                 WinStreak = 0, // TODO: Implement Win Streak Tracking
-                InPlacementPhase = (casualStatistics?.IsInPlacementPhase ?? false) ? 1 : 0,
+                InPlacementPhase = (casualStatistics?.IsInPlacementPhase ?? true) ? 1 : 0,
                 CurrentMedal = (int) (casualStatistics?.CurrentMedal() ?? Rank.NO_MEDAL)
             },
             MVPAwardsCount = aggregatedAwards.MVPAwards,

@@ -699,7 +699,7 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Loads each member's rating and match counts from the database for the currently-selected game type.
+    ///     Loads each member's rating and match counts from the database for the currently-selected game type, and their medals of the normal and the casual season, which do not depend on it.
     ///     A member without a statistics row for a given type falls back to the default values of a fresh account.
     /// </summary>
     public async Task LoadMemberStatistics(MerrickContext merrick)
@@ -719,13 +719,13 @@ public class MatchmakingGroup
             List<AccountStatistics> memberStatistics = [.. statistics.Where(accountStatistics => accountStatistics.AccountID == member.Account.ID)];
 
             AccountStatistics? gameTypeStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == statisticsType);
-            AccountStatistics? casualStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
+            AccountStatistics? normalSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.Matchmaking);
+            AccountStatistics? casualSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
 
             member.TMR = gameTypeStatistics?.SkillRating ?? 1500.0;
             member.GameTypeMatchCount = gameTypeStatistics?.MatchesPlayed ?? 0;
-            member.IsInPlacementPhase = gameTypeStatistics?.IsInPlacementPhase ?? false;
-            member.CasualTMR = casualStatistics?.SkillRating ?? 1500.0;
-            member.IsInCasualPlacementPhase = casualStatistics?.IsInPlacementPhase ?? false;
+            member.NormalMedal = normalSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
+            member.CasualMedal = casualSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
             member.TotalMatchCount = memberStatistics.Sum(accountStatistics => accountStatistics.MatchesPlayed);
         }
     }
@@ -881,16 +881,12 @@ public class MatchmakingGroup
                 update.WriteString(member.Account.Name);                                 // Account Name
                 update.WriteInt8(member.Slot);                                           // Group Slot
 
-                // Calculate Rank Level From TMR (Campaign Level / Medal); No Medal Is Shown While The Rating's Placement Phase Is Incomplete
-                int normalRankLevel = member.IsInPlacementPhase ? 0 : RankExtensions.CalculateCampaignLevel(member.TMR);
-                int casualRankLevel = member.IsInCasualPlacementPhase ? 0 : RankExtensions.CalculateCampaignLevel(member.CasualTMR);
-
                 // Get Global Leaderboard Index
                 int normalGlobalLeaderboardIndex = -1; // TODO: Implement Global Leaderboard Index Calculation
                 int casualGlobalLeaderboardIndex = -1; // TODO: Implement Global Leaderboard Index Calculation
 
-                update.WriteInt32(normalRankLevel);                                      // Normal Rank Level (Campaign Level / Medal)
-                update.WriteInt32(casualRankLevel);                                      // Casual Rank Level (Campaign Level / Medal)
+                update.WriteInt32((int) member.NormalMedal);                             // Normal Rank Level (Campaign Level / Medal)
+                update.WriteInt32((int) member.CasualMedal);                             // Casual Rank Level (Campaign Level / Medal)
                 update.WriteInt32(normalGlobalLeaderboardIndex);                         // Normal Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
                 update.WriteInt32(casualGlobalLeaderboardIndex);                         // Casual Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
                 update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Campaign
