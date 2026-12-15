@@ -212,6 +212,14 @@ public class MatchmakingGroup
 
     public MatchmakingGroup Invite(ClientChatSession session, MerrickContext merrick, string receiverAccountName)
     {
+        // The Inviter Gets No Answer When The Receiver Is Not Online, Because The Game Client Would Leave Its Own Group On The Failure Reply, And Shows The Player No Other Reply
+        if (Context.ClientChatSessions.TryGetValue(receiverAccountName, out ClientChatSession? inviteReceiverSession) is false)
+        {
+            Log.Debug(@"Account ""{InviterAccountName}"" Invited Account ""{ReceiverAccountName}"", Which Is Not Online", session.Account.Name, receiverAccountName);
+
+            return this;
+        }
+
         ChatBuffer invite = new ();
 
         invite.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE);
@@ -225,9 +233,6 @@ public class MatchmakingGroup
         invite.WriteInt8(Convert.ToByte(Information.GameType));                                       // Game Type
         invite.WriteString(string.Join('|', Information.GameModes));                                  // Game Modes
         invite.WriteString(string.Join('|', Information.GameRegions));                                // Game Regions
-
-        ClientChatSession inviteReceiverSession = Context.ClientChatSessions
-            .Values.Single(session => session.Account.Name.Equals(receiverAccountName));
 
         inviteReceiverSession.Send(invite);
 
