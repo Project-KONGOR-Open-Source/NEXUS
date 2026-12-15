@@ -545,13 +545,14 @@ public class MatchmakingGroup
     ///     Unreadies the group and sends its state to every member, or only to the members which <paramref name="isRecipient"/> accepts when it is given, and returns whether it did.
     ///     The game client shows its matchmaking loading screen while every member is ready and the group is not in the queue ("CChatManager::UpdateReadyStatus"), so this is what hides it.
     ///     A group which is in the queue is left alone, because its members show the queue, and so is an unready group when <paramref name="onlyWhileReady"/> is given, because it has been released already.
+    ///     A group which is not registered any more is left alone too, because its player's game client has deleted it, and the update would put the game client back into it.
     /// </summary>
     public bool ReleaseLoadingScreens(Func<MatchmakingGroupMember, bool>? isRecipient = null, bool onlyWhileReady = false)
     {
         // A Removal Changes The Members Under The Same Lock, So The Group Cannot Empty While It Is Being Sent
         lock (MembershipLock)
         {
-            if (Members.Count is 0)
+            if (IsRegistered is false)
                 return false;
 
             // The Group Is Queued Under The Same Lock, So That It Is Either Released Or Queued, But Never Queued Unready

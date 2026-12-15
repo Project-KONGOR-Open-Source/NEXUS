@@ -206,6 +206,27 @@ public sealed class MatchmakingGroupReleaseTests(ServiceContainerContext contain
         }
     }
 
+    [Test]
+    public async Task Releasing_The_Loading_Screens_Of_A_Group_Which_Was_Sent_To_Its_Match_Sends_Nothing()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1, ChatProtocol.TMMType.TMM_TYPE_COOP);
+
+        party.Group.Unregister();
+
+        bool released = party.Group.ReleaseLoadingScreens();
+
+        // The Game Client Deleted The Group When It Was Sent To The Match, And A Group Update Would Put It Back Into A Group Which The Chat Server Has Dropped
+        List<ushort> commands = await ReadQuietly(party.Players[0]);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(released).IsFalse();
+            await Assert.That(commands.Contains(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
+        }
+    }
+
     /// <summary>
     ///     Searches again with the party for a match of players, for which it waits in the queue, and returns whether it was queued.
     /// </summary>
