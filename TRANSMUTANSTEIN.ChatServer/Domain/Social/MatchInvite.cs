@@ -42,28 +42,30 @@ public static class MatchInvite
         if (targetSession.Metadata.ClientChatModeState is ChatProtocol.ChatModeType.CHAT_MODE_DND)
             return;
 
+        // The Status Decides Which Fields The Game Client Reads, So It Is Read Once
+        ChatProtocol.ChatClientStatus status = senderSession.Metadata.LastKnownClientState;
+
         ChatBuffer invite = new ();
 
         invite.WriteCommand(ChatProtocol.Command.CHAT_CMD_INVITED_TO_SERVER);
-        invite.WriteString(senderSession.Account.Name);                                // Account Name
-        invite.WriteInt32(senderSession.Account.ID);                                   // Account ID
-        invite.WriteInt8(Convert.ToByte(senderSession.Metadata.LastKnownClientState)); // Chat Client Status
-        invite.WriteInt8(senderSession.Account.GetChatClientFlags());                  // Chat Client Flags
-        invite.WriteString(senderSession.Account.NameColourNoPrefixCode);              // Account Name Colour
-        invite.WriteString(senderSession.Account.IconNoPrefixCode);                    // Account Icon
+        invite.WriteString(senderSession.Account.Name);                   // Account Name
+        invite.WriteInt32(senderSession.Account.ID);                      // Account ID
+        invite.WriteInt8(Convert.ToByte(status));                         // Chat Client Status
+        invite.WriteInt8(senderSession.Account.GetChatClientFlags());     // Chat Client Flags
+        invite.WriteString(senderSession.Account.NameColourNoPrefixCode); // Account Name Colour
+        invite.WriteString(senderSession.Account.IconNoPrefixCode);       // Account Icon
 
-        // Server Info (Only If Joining Or In-Match)
-        if (senderSession.Metadata.MatchServerConnectedTo is not null)
+        // Server Info, Which The Game Client Reads For Every Inviter In A Match, So A Match Server Or A Match Which Is Not Known Is Sent As Empty Values
+        MatchServer? matchServer = senderSession.Metadata.MatchServerConnectedTo;
+
+        invite.WriteString(matchServer is null ? string.Empty : $"{matchServer.IPAddress}:{matchServer.Port}");
+
+        if (status is ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME)
         {
-            MatchServer matchServer = senderSession.Metadata.MatchServerConnectedTo;
+            MatchInformation? matchInformation = matchServer is null ? null : senderSession.MatchInformation;
 
-            invite.WriteString($"{matchServer.IPAddress}:{matchServer.Port}");
-
-            if (senderSession.Metadata.LastKnownClientState is ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME)
-            {
-                invite.WriteString(senderSession.MatchInformation?.MatchName ?? string.Empty);
-                invite.WriteInt32(senderSession.MatchInformation?.MatchID ?? 0);
-            }
+            invite.WriteString(matchInformation?.MatchName ?? string.Empty);
+            invite.WriteInt32(matchInformation?.MatchID ?? 0);
         }
 
         invite.WriteInt32(senderSession.Account.AscensionLevel); // Account Ascension Level

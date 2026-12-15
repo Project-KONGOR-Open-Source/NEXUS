@@ -89,9 +89,11 @@ public sealed class MatchmakingGroupInviteTests(ServiceContainerContext containe
     }
 
     [Test]
-    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_JOINING_GAME)]
-    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME)]
-    public async Task An_Invite_To_A_Game_Carries_The_Fields_Which_The_Game_Client_Reads(ChatProtocol.ChatClientStatus status)
+    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_JOINING_GAME, true)]
+    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_JOINING_GAME, false)]
+    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME, true)]
+    [Arguments(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME, false)]
+    public async Task An_Invite_To_A_Game_Carries_The_Fields_Which_The_Game_Client_Reads(ChatProtocol.ChatClientStatus status, bool matchServerIsKnown)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -110,7 +112,7 @@ public sealed class MatchmakingGroupInviteTests(ServiceContainerContext containe
         inviterSession.Account.AscensionLevel = 666;
         inviterSession.Metadata.LastKnownClientState = status;
 
-        inviterSession.Metadata.MatchServerConnectedTo = new MatchServer
+        inviterSession.Metadata.MatchServerConnectedTo = matchServerIsKnown is false ? null : new MatchServer
         {
             ID = ChatTestData.NextSeededServerID(),
             HostAccountID = 0,
@@ -137,7 +139,7 @@ public sealed class MatchmakingGroupInviteTests(ServiceContainerContext containe
         {
             await AssertInviter(invite, inviterSession.Account, status);
 
-            await Assert.That(invite.ReadString()).IsEqualTo("127.0.0.1:11235");
+            await Assert.That(invite.ReadString()).IsEqualTo(matchServerIsKnown ? "127.0.0.1:11235" : string.Empty);
 
             if (status is ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME)
             {
