@@ -319,6 +319,36 @@ public sealed class MatchmakingSearchTests(ServiceContainerContext containerCont
         }
     }
 
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Party_Which_Is_Queued_Or_Matched_While_Its_Members_Are_Checked_Is_Not_Ordered_To_Load(bool matched)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+
+        // The Request Waits For The Distributed Cache To Say Whether A Member Is Locked, So The Party Changes While It Waits
+        Task search = party.Group.SendPlayerReadinessStatusUpdate(party.Players[0].Session, party.Group.Information.GameType, host.Services.GetRequiredService<MatchLockService>());
+
+        if (matched)
+            _ = MatchmakingMatch.FromBotGroup(party.Group);
+
+        else
+            party.Group.QueueStartTime = DateTimeOffset.UtcNow;
+
+        await search;
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(party.Players[1].Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING, QuietPeriod);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(OrdersLoading(frames)).IsFalse();
+            await Assert.That(UpdatesGroup(frames)).IsFalse();
+            await Assert.That(party.Group.Leader.IsReady).IsFalse();
+        }
+    }
+
     /// <summary>
     ///     Requests the queue for the group with services of its own, as the command of each player's connection does.
     /// </summary>

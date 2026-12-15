@@ -454,37 +454,56 @@ public class MatchmakingGroup
             if (Members.SingleOrDefault(member => member.Account.ID == session.Account.ID) is not { IsLeader: true } leader)
                 return this;
 
-            Information.GameType = matchType;
-
-            if (leader.IsReady is false)
+            // Another Member's Request Can Have Queued The Group In The Meantime, And The Broker Can Have Matched It, So The Group Is Only Ordered To Load While Neither Can Happen
+            lock (QueueStateLock)
             {
-                foreach (MatchmakingGroupMember member in Members)
+                if (IsQueued || MatchedUp)
                 {
-                    if (member.IsReady is false)
-                    {
-                        if (member.IsLeader is false)
-                            Log.Error(@"[BUG] Non-Leader Group Member ""{AccountName}"" With ID ""{AccountID}"" Was Not Ready", member.Account.Name, member.Account.ID);
+                    Log.Debug(@"Ignoring The Readiness Of Group GUID ""{GroupGUID}"" Because It Was Queued While Its Members Were Checked", GUID);
 
-                        // All Matchmaking Group Members Need To Be Ready For The Queue To Start
-                        member.IsReady = true;
-                    }
+                    return this;
                 }
 
-                MulticastUpdate(session.Account.ID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
-            }
-
-            if (Members.All(member => member.IsReady))
-            {
-                ChatBuffer load = new ();
-
-                load.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING);
-
-                foreach (MatchmakingGroupMember member in Members)
-                    member.Session.Send(load);
+                ReadyAndLoadMembers(leader, matchType);
             }
         }
 
         return this;
+    }
+
+    /// <summary>
+    ///     Readies every member, and orders every member's game client to load.
+    /// </summary>
+    private void ReadyAndLoadMembers(MatchmakingGroupMember leader, ChatProtocol.TMMGameType matchType)
+    {
+        Information.GameType = matchType;
+
+        if (leader.IsReady is false)
+        {
+            foreach (MatchmakingGroupMember member in Members)
+            {
+                if (member.IsReady is false)
+                {
+                    if (member.IsLeader is false)
+                        Log.Error(@"[BUG] Non-Leader Group Member ""{AccountName}"" With ID ""{AccountID}"" Was Not Ready", member.Account.Name, member.Account.ID);
+
+                    // All Matchmaking Group Members Need To Be Ready For The Queue To Start
+                    member.IsReady = true;
+                }
+            }
+
+            MulticastUpdate(leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
+        }
+
+        if (Members.All(member => member.IsReady))
+        {
+            ChatBuffer load = new ();
+
+            load.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING);
+
+            foreach (MatchmakingGroupMember member in Members)
+                member.Session.Send(load);
+        }
     }
 
     /// <summary>
