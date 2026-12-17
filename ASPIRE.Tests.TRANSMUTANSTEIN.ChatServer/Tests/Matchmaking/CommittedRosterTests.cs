@@ -405,6 +405,80 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     }
 
     /// <summary>
+    ///     A match which is given to its match server without one of its players starts short of them, or fails for everybody.
+    /// </summary>
+    [Test]
+    [Arguments(1)]
+    [Arguments(2)]
+    public async Task A_Match_Which_A_Player_Leaves_While_Its_Match_Server_Is_Looked_For_Is_Not_Given_And_The_Other_Group_Stays_Queued(int memberCount)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount);
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+
+        using TcpClient matchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+        // A Match Is Only Given To A Match Server Which Has Reported Being Idle Lately
+        await ChatTestProtocol.WriteFrame(matchServer.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, "IDLE"));
+
+        bool idle = await ChatTestProtocol.WaitUntil(async () => await distributedCacheStore.GetMatchServerByID(serverID) is { Status: ChatProtocol.ServerStatus.SERVER_STATUS_IDLE }, FrameTimeout);
+
+        MatchmakingMatch match = CommittedMatch.Match(party, opponents);
+
+        IDatabase interleavedDistributedCacheStore = InterleavedDistributedCache.Wrap(distributedCacheStore,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async _ => await PressLeave(party.Players[^1]));
+
+        MatchmakingService matchmakingService = new (host.Services.GetRequiredService<IOptionsMonitor<MatchmakingSettings>>(), interleavedDistributedCacheStore, NullLogger<MatchmakingService>.Instance);
+
+        try
+        {
+            bool spawned = await matchmakingService.TrySpawnMatch(match);
+
+            List<(ushort Command, ChatBuffer Frame)> matchServerFrames = await ChatTestProtocol.ReadCommandsUntil(matchServer.GetStream(), ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_CREATE_MATCH, QuietPeriod);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(idle).IsTrue();
+                await Assert.That(spawned).IsFalse();
+                await Assert.That(matchServerFrames.Any(frame => frame.Command is ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_CREATE_MATCH)).IsFalse();
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsFalse();
+                await Assert.That(opponents.Group.IsQueued).IsTrue();
+                await Assert.That(opponents.Group.MatchedUp).IsFalse();
+            }
+
+            foreach (ConnectedPlayer opponent in opponents.Players)
+            {
+                List<(ushort Command, ChatBuffer Frame)> frames = await ReadFrames(opponent);
+
+                // The Queue Goes On Without A Word, So The Players Are Told Neither That They Left It Nor That No Match Server Was Found
+                using (Assert.Multiple())
+                {
+                    await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_LEAVE_QUEUE)).IsFalse();
+                    await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_QUEUE_UPDATE && frame.Frame.ReadInt8() == Convert.ToByte(ChatProtocol.TMMUpdateType.TMM_GROUP_NO_SERVERS_FOUND))).IsFalse();
+                }
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+
+            await distributedCacheStore.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    /// <summary>
     ///     A co-op match locks nobody, but its match server waits for its players all the same.
     /// </summary>
     [Test]
@@ -675,7 +749,18 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
         MatchServer registeredMatchServer = await distributedCacheStore.GetMatchServerByID(serverID)
             ?? throw new InvalidOperationException(@$"Match Server ID ""{serverID}"" Is Not Registered");
 
-        // The Groups Are Matched Without Being Queued, So That The Broker Of The Host Does Not Match Them Too
+        MatchmakingMatch match = Match(legionParty, hellbourneParty);
+
+        host.Services.GetServices<IHostedService>().OfType<MatchmakingService>().Single().SpawnMatchOnServer(match, registeredMatchServer, Context.MatchServerChatSessions[serverID]);
+
+        return new CommittedMatch(distributedCacheStore, match, serverID, matchServer);
+    }
+
+    /// <summary>
+    ///     Matches the two parties, as the match broker does with queued groups.
+    /// </summary>
+    public static MatchmakingMatch Match(ConnectedParty legionParty, ConnectedParty hellbourneParty)
+    {
         MatchmakingMatch match = MatchmakingMatch.FromTeams
         (
             MatchmakingTeam.FromGroups([legionParty.Group], teamSize: legionParty.Players.Count),
@@ -685,9 +770,11 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
         match.GameType = legionParty.Group.Information.GameType;
         match.SelectedMap = legionParty.Group.Information.MapName;
 
-        host.Services.GetServices<IHostedService>().OfType<MatchmakingService>().Single().SpawnMatchOnServer(match, registeredMatchServer, Context.MatchServerChatSessions[serverID]);
+        // The Groups Are Only Queued Once They Are Matched, So That The Broker Of The Host Does Not Match Them Too
+        foreach (MatchmakingGroup group in match.GetAllGroups())
+            group.QueueStartTime = DateTimeOffset.UtcNow;
 
-        return new CommittedMatch(distributedCacheStore, match, serverID, matchServer);
+        return match;
     }
 
     /// <summary>

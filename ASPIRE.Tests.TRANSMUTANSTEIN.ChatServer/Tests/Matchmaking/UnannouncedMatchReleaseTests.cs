@@ -89,10 +89,10 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
         MatchServer registeredMatchServer = await distributedCacheStore.GetMatchServerByID(serverID)
             ?? throw new InvalidOperationException(@$"Match Server ID ""{serverID}"" Is Not Registered");
 
-        // The Group Is Committed To The Match Without Being Queued, So That The Broker Of The Host Does Not Match It Too
         MatchmakingMatch match = MatchmakingMatch.FromBotGroup(party.Group);
 
-        party.Group.MatchedUp = true;
+        // The Group Is Only Queued Once It Is Matched, So That The Broker Of The Host Does Not Match It Too
+        party.Group.QueueStartTime = DateTimeOffset.UtcNow;
 
         try
         {

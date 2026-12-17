@@ -212,11 +212,11 @@ public class MatchmakingService : BackgroundService, IDisposable
 
     /// <summary>
     ///     Spawns a single match, isolating any failure so that it cannot abort sibling matches or the broker cycle.
-    ///     The match's groups are first re-validated at the commitment point, as a group can leave the queue or lose a member between the broker cycle snapshot and the spawn; a match that fails the re-validation is cancelled and its remaining groups are returned to the queue.
+    ///     The match's groups are first re-validated at the commitment point, as a group can leave the queue or lose a member between the broker cycle snapshot and the spawn; a match that fails the re-validation, or which a player leaves while its server is looked for, is cancelled and its remaining groups are returned to the queue.
     ///     When no server is available, the players are notified with a "No Servers Found" message and their groups are returned to the queue.
     ///     When the spawn fails unexpectedly, the failure is logged and the match's groups are returned to the queue so the broker re-matches them on a later cycle, without misreporting the failure to the players as a server-availability problem.
     /// </summary>
-    private async Task<bool> TrySpawnMatch(MatchmakingMatch match)
+    internal async Task<bool> TrySpawnMatch(MatchmakingMatch match)
     {
         try
         {
@@ -236,11 +236,7 @@ public class MatchmakingService : BackgroundService, IDisposable
             bool spawned = await SpawnMatch(match);
 
             if (spawned is false)
-            {
-                SendNoServersFound(match);
-
                 ReturnMatchGroupsToQueue(match);
-            }
 
             return spawned;
         }
@@ -455,18 +451,19 @@ public class MatchmakingService : BackgroundService, IDisposable
         {
             _logger.LogWarning(@"No Available Server Found For Match GUID {MatchGUID}", match.GUID);
 
+            SendNoServersFound(match);
+
             return false;
         }
 
-        SpawnMatchOnServer(match, server, serverSession);
-
-        return true;
+        return SpawnMatchOnServer(match, server, serverSession);
     }
 
     /// <summary>
     ///     Assigns the match server to the match and gives it the match through the given chat session, and releases the match again when that chat session has lost its entry in the pool meanwhile.
+    ///     Returns <see langword="false"/> when a player has left the match since its groups were claimed, in which case the match is not given to the match server.
     /// </summary>
-    internal void SpawnMatchOnServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
+    internal bool SpawnMatchOnServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
     {
         // Assign Server To Match
         match.AssignedServerID = server.ID;
@@ -474,17 +471,23 @@ public class MatchmakingService : BackgroundService, IDisposable
         match.ServerPort = (ushort)server.Port;
 
         lock (match.StateLock)
-            GiveMatchToServer(match, server, serverSession);
+        {
+            if (GiveMatchToServer(match, server, serverSession) is false)
+                return false;
+        }
 
         // A Session Which Loses Its Entry In The Pool Only Releases The Matches Which Are In The Registry By Then, So One Which Lost It Before This Match Was There Is Looked For Here
         if (Context.MatchServerChatSessions.GetValueOrDefault(server.ID) != serverSession)
             ReleaseUnannouncedMatches(serverSession);
+
+        return true;
     }
 
     /// <summary>
     ///     Records the match as active, sends it to the match server which was assigned to it, and tells its players, while the caller holds the match's <see cref="MatchmakingMatch.StateLock"/>.
+    ///     Returns <see langword="false"/>, and gives the match to nobody, when a player has left it since its groups were claimed.
     /// </summary>
-    private void GiveMatchToServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
+    private bool GiveMatchToServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
     {
         match.State = MatchmakingMatchState.ServerAllocating;
         match.ServerSession = serverSession;
@@ -499,8 +502,22 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It, And Is Sent To It Unless They Gave It Up
         match.CommitRoster();
 
+        ChatBuffer createMatch = BuildCreateMatch(match);
+
+        // A Player Who Has Left While The Match Server Was Looked For Is Missing From The Roster And CreateMatch, And The Check Follows Both, So That A Player Who Leaves After It Is In Both
+        if (TryClaimMatchGroups(match) is false)
+        {
+            _logger.LogInformation(@"Match GUID {MatchGUID} Was Not Given To Match Server ID ""{MatchServerID}"" Because A Group Left The Queue Or Changed Composition", match.GUID, server.ID);
+
+            match.State = MatchmakingMatchState.Abandoned;
+
+            ActiveMatches.TryRemove(match.GUID, out _);
+
+            return false;
+        }
+
         // Send CreateMatch Command To The Game Server
-        SendCreateMatch(match, serverSession);
+        serverSession.Send(createMatch);
 
         _logger.LogInformation(@"CreateMatch Sent: MatchGUID={MatchGUID}, ServerID={MatchServerID}, Server={MatchServerAddress}:{MatchServerPort}",
             match.GUID, server.ID, match.ServerAddress, match.ServerPort);
@@ -558,12 +575,14 @@ public class MatchmakingService : BackgroundService, IDisposable
 
         _logger.LogInformation(@"Match Notifications Sent: GUID={MatchGUID}, Server={MatchServerAddress}:{MatchServerPort}",
             match.GUID, server.IPAddress, server.Port);
+
+        return true;
     }
 
     /// <summary>
-    ///     Sends NET_CHAT_GS_CREATE_MATCH (0x1502) to the game server to set up the match.
+    ///     Builds NET_CHAT_GS_CREATE_MATCH (0x1502), which tells the game server to set up the match.
     /// </summary>
-    private static void SendCreateMatch(MatchmakingMatch match, MatchServerChatSession serverSession)
+    private static ChatBuffer BuildCreateMatch(MatchmakingMatch match)
     {
         // Determine Match Type Using The Centralised Mapping On MatchmakingMatch
         byte matchType = (byte)match.ArrangedMatchType;
@@ -674,8 +693,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         Log.Debug(@"CreateMatch Packet: MatchType={MatchType}, CorrelationID={CorrelationID}, PlayerCount={PlayerCount}, GroupCount={GroupCount}, PacketSize={PacketSize}",
             matchType, match.CorrelationID, totalPlayers, groupIDs.Count, createMatch.Size);
 
-        // Send To Game Server
-        serverSession.Send(createMatch);
+        return createMatch;
     }
 
     /// <summary>
