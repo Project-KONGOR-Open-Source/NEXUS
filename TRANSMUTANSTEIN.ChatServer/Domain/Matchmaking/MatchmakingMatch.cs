@@ -233,10 +233,9 @@ public class MatchmakingMatch
     }
 
     /// <summary>
-    ///     Returns whether the player gave the match up before it was announced and is in no group now, so that they are not sent to it.
+    ///     Returns whether the player gave the match up before it was announced, so that they are not sent to it, which nothing changes any more after that.
     /// </summary>
-    internal bool HasGivenUp(int accountID)
-        => PlayersWhoGaveUp.Contains(accountID) && MatchmakingService.GetMatchmakingGroup(accountID) is null;
+    internal bool HasGivenUp(int accountID) => PlayersWhoGaveUp.Contains(accountID);
 
     /// <summary>
     ///     Returns whether the player entered another group before the match was announced, whatever has become of that group since.

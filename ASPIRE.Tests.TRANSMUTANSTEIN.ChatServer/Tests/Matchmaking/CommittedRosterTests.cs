@@ -210,6 +210,31 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     }
 
     /// <summary>
+    ///     Whether a player gave the match up is settled once it is announced, so a party which they join after that does not bring them back.
+    /// </summary>
+    [Test]
+    public async Task A_Player_Who_Pressed_Leave_And_Joins_A_Party_While_The_Players_Are_Being_Locked_Is_Not_Sent()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty otherParty = await ConnectedParty.Seed(host, memberCount: 1);
+
+        await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
+
+        ConnectedPlayer player = party.Players[1];
+
+        await PressLeave(player);
+
+        await match.ProcessInterruptedAnnouncement(host, async () => await Depart(host, party, otherParty, Departure.JoinedAnotherParty));
+
+        await Assert.That(MatchesSentTo(await ReadFrames(player))).IsEmpty();
+
+        await AssertSentOnce(match.MatchID, opponents.Players.Prepend(party.Players[0]));
+    }
+
+    /// <summary>
     ///     A player is never in two registered groups, but an error in that must not cost the other players their match.
     /// </summary>
     [Test]
