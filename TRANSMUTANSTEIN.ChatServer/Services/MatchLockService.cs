@@ -56,7 +56,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         => $@"""{inviteeNameWithClanTag}"" is under a match lock until their match in progress ends, so they cannot join your group.";
 
     /// <summary>
-    ///     The notice to a player who left their group after a match was found for it, and who is sent to the match once it starts, locked to it or not.
+    ///     The notice to a player who is not with their group any more when the match which was found for it starts, and who is sent to the match, locked to it or not.
     /// </summary>
     internal const string MatchStartedMessage = "The match which was found for you has started, and it still has your place. Sending you to it.";
 
@@ -122,7 +122,8 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     }
 
     /// <summary>
-    ///     Sends every committed player who was not sent to the announced match with their group to it, however they left their group, because the match server keeps a place for each committed player and waits for them all.
+    ///     Sends every committed player who was not sent to the announced match with their group to it, because the match server keeps a place for each committed player and waits for them all.
+    ///     A player who gave the match up is let go, although the match server then cancels the match once it has waited for them, and is sent back only when they next try to play, if they are locked.
     ///     The player is sent as a locked player is sent back, so the send is repeated until the player joins the match, the lock no longer holds, or the return expires.
     ///     A player who is never locked, or whose lock could not be written, is sent once, as a player who is sent with their group is.
     ///     A player without a chat session is not sent, and a locked one is sent back when they next try to play.
@@ -141,6 +142,14 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             if (Context.ClientChatSessions.TryGetValue(member.Account.Name, out ClientChatSession? session) is false || sentSessions.Contains(session))
                 continue;
 
+            if (match.HasGivenUp(member.Account.ID))
+            {
+                logger.LogInformation(@"Not Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Because It Left Its Group By Its Own Request Before The Match Was Announced",
+                    session.Account.NameWithClanTag, matchID, serverID);
+
+                continue;
+            }
+
             DateTimeOffset now = DateTimeOffset.UtcNow;
 
             MatchLock matchLock = CreateMatchLock(match, member, matchID, serverID, serverAddress, serverPort, now);
@@ -153,7 +162,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
             session.SendNotice(MatchmakingGroup.MessageSenderName, MatchStartedMessage);
 
-            logger.LogInformation(@"Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Although It Left Its Group After The Match Was Found",
+            logger.LogInformation(@"Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Although It Is Not With Its Group Any More",
                 session.Account.NameWithClanTag, matchID, serverID);
 
             _ = RemindToReturn(session, matchLock, matchLockReturn);

@@ -1,7 +1,8 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for sending every player who was committed to a match to it once it is announced, however they left their group since the match was given to its match server, because the match server keeps their places and waits for them.
+///     Tests for sending every player who was committed to a match to it once it is announced, whether they are still with their group or not, because the match server keeps their places and waits for them.
+///     A player who has pressed Leave since the match was given to its match server, and who is in no group by then, is the only one who is not sent, although they are locked to the match like everybody else.
 ///     Every match removes the locks which its announcement wrote, because every chat server host shares the unprefixed distributed cache while each host's database restarts its identifiers.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -20,23 +21,28 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     private static readonly TimeSpan QuietPeriod = TimeSpan.FromSeconds(2);
 
     /// <summary>
-    ///     How a player leaves their group after a match was found for it.
+    ///     How a player comes to be without the group for which a match was found, other than by leaving it and staying out of any group.
     /// </summary>
     public enum Departure
     {
         JoinedAnotherParty,
-        Left,
+        LeftAndJoinedAnotherParty,
+        JoinedAndLeftAnotherParty,
         CreatedGroup,
+        Kicked,
         ChatReconnected
     }
 
     [Test]
     [Arguments(Departure.JoinedAnotherParty, 2)]
-    [Arguments(Departure.Left, 2)]
+    [Arguments(Departure.LeftAndJoinedAnotherParty, 2)]
+    [Arguments(Departure.LeftAndJoinedAnotherParty, 1)]
+    [Arguments(Departure.JoinedAndLeftAnotherParty, 2)]
     [Arguments(Departure.CreatedGroup, 2)]
+    [Arguments(Departure.Kicked, 2)]
     [Arguments(Departure.ChatReconnected, 2)]
     [Arguments(Departure.ChatReconnected, 1)]
-    public async Task A_Player_Who_Left_Their_Group_Before_The_Announcement_Is_Locked_And_Sent_Once(Departure departure, int memberCount)
+    public async Task A_Player_Who_Is_Not_With_Their_Group_At_The_Announcement_Is_Locked_And_Sent_Once(Departure departure, int memberCount)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -59,8 +65,11 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
         using (Assert.Multiple())
         {
             await Assert.That(MatchesSentTo(frames)).IsEquivalentTo([match.MatchID]);
-            await Assert.That(Notices(frames)).IsEquivalentTo([MatchLockService.MatchStartedMessage]);
             await Assert.That(await match.GetLockedAccountID(player)).IsEqualTo(player.AccountID);
+
+            // A Player Who Queued Alone Is Sent With The Group Which They Queued With, Whichever Group They Are In By Now, Unless Their Chat Session Is Another One
+            if (memberCount > 1 || departure is Departure.ChatReconnected)
+                await Assert.That(Notices(frames)).IsEquivalentTo([MatchLockService.MatchStartedMessage]);
 
             // The Group Which The Player Is In By Now Is Kept, Because Their Game Client Has Not Acted On The Send Yet
             await Assert.That(MatchmakingService.GetMatchmakingGroup(player.AccountID)).IsEqualTo(group);
@@ -76,6 +85,141 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
                 await Assert.That(Notices(otherFrames)).IsEmpty();
                 await Assert.That(await match.GetLockedAccountID(otherPlayer)).IsEqualTo(otherPlayer.AccountID);
             }
+        }
+    }
+
+    /// <summary>
+    ///     The match server cancels the match for everybody once it has waited for the player.
+    ///     When a leader leaves, the game clients of the other members leave by themselves, which is no wish of those players.
+    /// </summary>
+    [Test]
+    [Arguments(2, false)]
+    [Arguments(3, true)]
+    [Arguments(1, true)]
+    public async Task A_Player_Who_Pressed_Leave_Before_The_Announcement_Is_Locked_And_Is_The_Only_One_Who_Is_Not_Sent(int memberCount, bool isLeader)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount);
+
+        await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
+
+        ConnectedPlayer player = isLeader ? party.Players[0] : party.Players[^1];
+
+        List<ConnectedPlayer> otherMembers = [.. party.Players.Where(member => member.AccountID != player.AccountID)];
+
+        await PressLeave(player);
+
+        if (isLeader)
+            foreach (ConnectedPlayer member in otherMembers)
+                await PressLeave(member);
+
+        await match.Announce();
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ReadFrames(player);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(MatchesSentTo(frames)).IsEmpty();
+            await Assert.That(Notices(frames)).IsEmpty();
+            await Assert.That(await match.GetLockedAccountID(player)).IsEqualTo(player.AccountID);
+            await Assert.That(player.Session.PendingMatchLockReturn).IsNull();
+        }
+
+        await AssertSentOnce(match.MatchID, otherMembers.Concat(opponents.Players));
+    }
+
+    /// <summary>
+    ///     The game clients of the other members leave by themselves once their leader is gone, so nobody has asked to leave.
+    /// </summary>
+    [Test]
+    public async Task A_Party_Whose_Leader_Lost_Their_Connection_Before_The_Announcement_Is_Sent_Once()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 3);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount: 3);
+
+        await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
+
+        await Disconnect(party.Players[0]);
+
+        foreach (ConnectedPlayer member in party.Players.Skip(1))
+            await PressLeave(member);
+
+        ConnectedPlayer leader = await Reconnect(host, party.Players[0]);
+
+        using TcpClient client = leader.Client;
+
+        await match.Announce();
+
+        await AssertSentOnce(match.MatchID, party.Players.Skip(1).Concat(opponents.Players).Prepend(leader));
+    }
+
+    /// <summary>
+    ///     The announcement comes first when a player leaves while the chat server handles it, and its locks and its sends follow the leave.
+    /// </summary>
+    [Test]
+    [Arguments(2)]
+    [Arguments(1)]
+    public async Task A_Player_Who_Pressed_Leave_After_The_Announcement_Is_Sent_Once(int memberCount)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount);
+
+        await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
+
+        match.BeginAnnouncement();
+
+        await PressLeave(party.Players[^1]);
+
+        await match.Announce();
+
+        await AssertSentOnce(match.MatchID, party.Players.Concat(opponents.Players));
+    }
+
+    /// <summary>
+    ///     The match server still waits for its players, so it has no time for any slot, and its match still has the player's place.
+    /// </summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Player_Who_Pressed_Leave_Is_Sent_To_The_Match_When_They_Join_A_Party_Or_Search(bool searches)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining: 0);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty otherParty = await ConnectedParty.Seed(host, memberCount: 1);
+
+        await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents, gameSocket.Port);
+
+        ConnectedPlayer player = party.Players[1];
+
+        await PressLeave(player);
+
+        await match.Announce();
+
+        await Assert.That(MatchesSentTo(await ReadFrames(player))).IsEmpty();
+
+        if (searches)
+        {
+            await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupCreate(ChatProtocol.TMMType.TMM_TYPE_PVP));
+            await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(party.Group.Information.GameType));
+        }
+
+        else await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupJoin(otherParty.Players[0].AccountName));
+
+        (byte ArrangedMatchType, int MatchID, string Address, short Port, int RandomInteger)? sentBack = await ChatTestProtocol.ReadAutoMatchConnect(player.Stream, FrameTimeout);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(sentBack?.MatchID).IsEqualTo(match.MatchID);
+            await Assert.That(otherParty.Group.Members.Count).IsEqualTo(1);
         }
     }
 
@@ -101,7 +245,7 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     }
 
     [Test]
-    public async Task A_Player_Who_Left_Their_Group_Is_Sent_Although_Their_Lock_Could_Not_Be_Written()
+    public async Task A_Player_Who_Is_Not_With_Their_Group_Is_Sent_Although_Their_Lock_Could_Not_Be_Written()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -110,7 +254,7 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
 
         await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
 
-        ConnectedPlayer player = await Depart(host, party, opponents, Departure.Left);
+        ConnectedPlayer player = await Depart(host, party, opponents, Departure.CreatedGroup);
 
         MatchLockService matchLockService = new (DispatchProxy.Create<IDatabase, UnreachableDistributedCache>(), host.Services.GetRequiredService<MatchServerReconnectQuery>(), NullLogger<MatchLockService>.Instance);
 
@@ -126,7 +270,9 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     ///     A co-op match locks nobody, but its match server waits for its players all the same.
     /// </summary>
     [Test]
-    public async Task A_Player_Who_Left_A_Co_Op_Party_Before_The_Announcement_Is_Sent_Once()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Player_Who_Is_Not_With_Their_Co_Op_Party_At_The_Announcement_Is_Sent_Once_Unless_They_Pressed_Leave(bool pressedLeave)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -134,16 +280,23 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
 
         await using SpawnedMatch match = await SpawnedMatch.Spawn(host, party);
 
-        ConnectedPlayer player = await Depart(host, party, party, Departure.Left);
+        ConnectedPlayer player = party.Players[1];
 
-        await match.Announce();
+        if (pressedLeave)
+            await PressLeave(player);
+
+        else await Depart(host, party, party, Departure.CreatedGroup);
+
+        await match.Announce(party.Players[0]);
 
         List<(ushort Command, ChatBuffer Frame)> frames = await ReadFrames(player);
 
+        List<string> expectedNotices = pressedLeave ? [] : [MatchLockService.MatchStartedMessage];
+
         using (Assert.Multiple())
         {
-            await Assert.That(MatchesSentTo(frames).Count).IsEqualTo(1);
-            await Assert.That(Notices(frames)).IsEquivalentTo([MatchLockService.MatchStartedMessage]);
+            await Assert.That(MatchesSentTo(frames).Count).IsEqualTo(pressedLeave ? 0 : 1);
+            await Assert.That(Notices(frames)).IsEquivalentTo(expectedNotices);
             await Assert.That(await host.Services.GetRequiredService<IDatabase>().GetMatchLock(player.Session.Account.User.ID)).IsNull();
         }
     }
@@ -189,6 +342,28 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     }
 
     /// <summary>
+    ///     Asserts that every given player is sent to the match exactly once.
+    /// </summary>
+    private static async Task AssertSentOnce(int matchID, IEnumerable<ConnectedPlayer> players)
+    {
+        foreach (ConnectedPlayer player in players)
+            await Assert.That(MatchesSentTo(await ReadFrames(player))).IsEquivalentTo([matchID]);
+    }
+
+    /// <summary>
+    ///     Asks to leave the player's group, as the game client does when the player presses Leave, and when it leaves by itself, and returns once the chat server has handled it.
+    /// </summary>
+    private static async Task PressLeave(ConnectedPlayer player)
+    {
+        // A Player's Commands Are Handled In Order, So The Answer To The Ping Which Follows Only Comes Once The Leave Has Been Handled
+        await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupLeave());
+        await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildPing());
+
+        if (await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, FrameTimeout) is null)
+            throw new InvalidOperationException(@$"The Leave Of Account ""{player.AccountName}"" Was Not Handled Within The Timeout");
+    }
+
+    /// <summary>
     ///     Makes the last player of the party leave it in the given way, and returns the player with the connection which they have then, once the chat server has handled it.
     /// </summary>
     private static async Task<ConnectedPlayer> Depart(ChatServerHost host, ConnectedParty party, ConnectedParty otherParty, Departure departure)
@@ -201,8 +376,21 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
                 await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupJoin(otherParty.Players[0].AccountName));
                 break;
 
-            case Departure.Left:
-                await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupLeave());
+            case Departure.LeftAndJoinedAnotherParty:
+                await PressLeave(player);
+                await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupJoin(otherParty.Players[0].AccountName));
+                break;
+
+            case Departure.JoinedAndLeftAnotherParty:
+                await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildGroupJoin(otherParty.Players[0].AccountName));
+                await PressLeave(player);
+                break;
+
+            case Departure.Kicked:
+                party.Group.KickMember(player.AccountID);
+
+                // A Leave Which Follows Takes The Player Out Of No Group, So It Is Not Taken For Their Own Wish
+                await PressLeave(player);
                 break;
 
             case Departure.CreatedGroup:
@@ -212,11 +400,7 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
             case Departure.ChatReconnected:
                 await Disconnect(player);
 
-                string cookie = Guid.CreateVersion7().ToString();
-
-                await ChatTestData.SeedClientSessionCookie(host.Services, cookie, player.AccountName);
-
-                return player with { Client = await host.ConnectAndAuthenticateClientAsync(player.AccountID, player.AccountName, cookie, RemoteIP) };
+                return await Reconnect(host, player);
 
             default:
                 throw new ArgumentOutOfRangeException(nameof(departure), departure, "Unknown Departure");
@@ -226,7 +410,7 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
         {
             MatchmakingGroup? group = MatchmakingService.GetMatchmakingGroup(player.AccountID);
 
-            return departure is Departure.Left ? group is null : group is not null && group != party.Group;
+            return departure is Departure.Kicked or Departure.JoinedAndLeftAnotherParty ? group is null : group is not null && group != party.Group;
         }, FrameTimeout);
 
         return departed ? player : throw new InvalidOperationException(@$"Account ""{player.AccountName}"" Did Not Leave Its Group Within The Timeout");
@@ -241,6 +425,18 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
 
         if (await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(player.AccountName) is false, FrameTimeout) is false)
             throw new InvalidOperationException(@$"The Session Of Account ""{player.AccountName}"" Did Not End Within The Timeout");
+    }
+
+    /// <summary>
+    ///     Connects a player whose session has ended again, and returns the player with their new connection.
+    /// </summary>
+    private static async Task<ConnectedPlayer> Reconnect(ChatServerHost host, ConnectedPlayer player)
+    {
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedClientSessionCookie(host.Services, cookie, player.AccountName);
+
+        return player with { Client = await host.ConnectAndAuthenticateClientAsync(player.AccountID, player.AccountName, cookie, RemoteIP) };
     }
 
     /// <summary>
@@ -282,8 +478,9 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
 
     /// <summary>
     ///     Gives the match between the two parties to a new match server, as the match broker does once it has matched them.
+    ///     The match server only answers questions about its slots when it is given the port of a game socket which does.
     /// </summary>
-    public static async Task<CommittedMatch> Give(ChatServerHost host, ConnectedParty legionParty, ConnectedParty hellbourneParty)
+    public static async Task<CommittedMatch> Give(ChatServerHost host, ConnectedParty legionParty, ConnectedParty hellbourneParty, int gamePort = 11235)
     {
         IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
@@ -292,7 +489,7 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
         int serverID = ChatTestData.NextSeededServerID();
         string cookie = Guid.CreateVersion7().ToString();
 
-        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie, gamePort);
 
         TcpClient matchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
 
@@ -312,6 +509,15 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
         host.Services.GetServices<IHostedService>().OfType<MatchmakingService>().Single().SpawnMatchOnServer(match, registeredMatchServer, Context.MatchServerChatSessions[serverID]);
 
         return new CommittedMatch(distributedCacheStore, match, serverID, matchServer);
+    }
+
+    /// <summary>
+    ///     Records the announcement of the match without sending anybody to it yet, as the chat server does first when it handles one.
+    /// </summary>
+    public void BeginAnnouncement()
+    {
+        if (match.TryAnnounce() is false)
+            throw new InvalidOperationException("The Match Was Released Already");
     }
 
     /// <summary>

@@ -74,6 +74,10 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
         {
             group.StartMatch(pendingMatch.GUID, (member, soleMember) =>
             {
+                // A Player Who Queued Alone And Then Left Is Still In The Group With Which They Queued, Because It Was Not Registered Any More When They Left
+                if (pendingMatch.HasGivenUp(member.Account.ID))
+                    return;
+
                 // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
                 if (soleMember)
                     group.Unregister();
@@ -96,7 +100,7 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
 
         finally
         {
-            // The Match Server Waits For Every Committed Player, So A Player Who Has Left Their Group Is Sent To It Too, Even When A Lock Could Not Be Written
+            // The Match Server Waits For Every Committed Player, So A Player Who Is Not With Their Group Any More Is Sent To It Too, Even When A Lock Could Not Be Written, Unless They Gave The Match Up
             matchLockService.SendAbsentRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort, sentSessions);
         }
     }

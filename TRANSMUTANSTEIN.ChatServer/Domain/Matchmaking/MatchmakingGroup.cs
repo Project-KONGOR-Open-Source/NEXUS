@@ -165,6 +165,11 @@ public class MatchmakingGroup
     public Guid? AssignedMatchGUID { get; set; }
 
     /// <summary>
+    ///     The account ID of the leader whom this group had when it was assigned to the match, for as long as it is assigned to it.
+    /// </summary>
+    public int? AssignedLeaderAccountID { get; set; }
+
+    /// <summary>
     ///     The bot roster for the ally team in a bot-match group, indexed by team slot (0 to 4).
     ///     A <see langword="null"/> slot is empty.
     /// </summary>
@@ -796,6 +801,7 @@ public class MatchmakingGroup
                 // A Match Which The Group Played Before Can Still Be Running, And Its End Must Not Touch The Group Any More
                 AssignedMatchGUID = null;
                 AssignedTeamGUID = null;
+                AssignedLeaderAccountID = null;
 
                 foreach (MatchmakingGroupMember member in Members)
                     member.IsInGame = false;
@@ -1095,6 +1101,32 @@ public class MatchmakingGroup
     }
 
     /// <summary>
+    ///     Removes a member whose game client asked to leave, and returns the GUID of the match which the member gives up with that, or <see langword="null"/> when they give none up.
+    ///     The request is only taken for the member's own wish while the leader whom the group had when it was matched is in it, because the game clients of the other members send the same request by themselves once that leader has gone.
+    ///     The group of a player who queued alone is not registered any more once its match is found, so there is nothing to remove the player from, and they only give the match up.
+    /// </summary>
+    internal Guid? Leave(int accountID)
+    {
+        // The Request Is Judged And Carried Out In One Step, So That The Leader Cannot Go In Between
+        lock (MembershipLock)
+        {
+            Guid? givenUpMatchGUID = null;
+
+            lock (QueueStateLock)
+            {
+                if (Members.Any(member => member.Account.ID == accountID) && Members.Any(member => member.Account.ID == AssignedLeaderAccountID))
+                    givenUpMatchGUID = AssignedMatchGUID;
+            }
+
+            // The Membership Lock Is Re-Entrant, So The Removal Takes It Again On The Same Thread Without Waiting
+            if (IsRegistered)
+                RemoveMember(accountID);
+
+            return givenUpMatchGUID;
+        }
+    }
+
+    /// <summary>
     ///     Removes the specified member from the group and records the action as a kick.
     /// </summary>
     public void KickMember(int accountID) => RemoveMember(accountID, kick: true);
@@ -1179,6 +1211,9 @@ public class MatchmakingGroup
             MatchedUp = true;
             AssignedMatchGUID = matchGUID;
             AssignedTeamGUID = teamGUID;
+
+            // A Removal Can Be Under Way, During Which The Group Has No Leader For A Moment, And Which Takes The Group Out Of The Queue, So That It Is Not Given This Match
+            AssignedLeaderAccountID = Members.SingleOrDefault(member => member.IsLeader)?.Account.ID;
         }
     }
 
@@ -1240,6 +1275,7 @@ public class MatchmakingGroup
                 MatchedUp = false;
                 AssignedMatchGUID = null;
                 AssignedTeamGUID = null;
+                AssignedLeaderAccountID = null;
 
                 foreach (MatchmakingGroupMember member in Members)
                     member.IsInGame = false;

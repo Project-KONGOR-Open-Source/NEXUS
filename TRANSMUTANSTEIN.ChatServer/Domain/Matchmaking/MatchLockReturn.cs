@@ -2,7 +2,7 @@ namespace TRANSMUTANSTEIN.ChatServer.Domain.Matchmaking;
 
 /// <summary>
 ///     A locked player's return to their match in progress, which a chat session holds from the moment the player is sent back, or told to wait for another machine to leave the match, until the player reaches the locked match server, the lock lifts, the session ends, or the return expires.
-///     A player who left their group after a match was found for it is sent to that match in the same way once it starts.
+///     A player who is not with their group any more when the match which was found for it starts is sent to that match in the same way, unless they gave it up.
 ///     While it is pending, further attempts to play another game are refused without starting another return.
 /// </summary>
 public sealed class MatchLockReturn(int matchID, DateTimeOffset expires)

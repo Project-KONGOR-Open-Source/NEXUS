@@ -55,6 +55,24 @@ public class MatchmakingService : BackgroundService, IDisposable
     public static MatchmakingGroup? GetMatchmakingGroupByMemberName(string memberName)
         => Groups.Values.SingleOrDefault(group => group.Members.Any(member => member.Account.Name.Equals(memberName)));
 
+    /// <summary>
+    ///     Removes the player from their group because their game client asked to leave it, and lets the player go from the match which the group was given, if the request is the player's own wish (see <see cref="MatchmakingGroup.Leave"/>) and the match has not been announced yet.
+    ///     The group of a player who queued alone is not registered any more once its match is found, so it is looked for in the active matches.
+    /// </summary>
+    public static void LeaveGroup(int accountID)
+    {
+        List<MatchmakingGroup> groups = GetMatchmakingGroup(accountID) is { } registeredGroup
+            ? [registeredGroup]
+            : [.. ActiveMatches.Values.SelectMany(match => match.GetAllGroups()).Where(group => group.Members.Any(member => member.Account.ID == accountID))];
+
+        foreach (MatchmakingGroup group in groups)
+        {
+            // The Match's State Lock Comes Before The Locks Of A Group, So The Match Is Only Told Once The Group Has Released Its Own
+            if (group.Leave(accountID) is { } matchGUID && ActiveMatches.TryGetValue(matchGUID, out MatchmakingMatch? match))
+                match.GiveUp(accountID);
+        }
+    }
+
     public static ConcurrentDictionary<int, MatchmakingGroup> SoloPlayerGroups
         => new (Groups.Where(group => group.Value.Members.Count == 1));
 
@@ -337,6 +355,7 @@ public class MatchmakingService : BackgroundService, IDisposable
             group.MatchedUp = false;
             group.AssignedMatchGUID = null;
             group.AssignedTeamGUID = null;
+            group.AssignedLeaderAccountID = null;
         }
     }
 
@@ -467,7 +486,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Store Match In Active Matches Registry
         ActiveMatches.TryAdd(match.GUID, match);
 
-        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It And Sent To It
+        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It, And Is Sent To It Unless They Gave It Up
         match.CommitRoster();
 
         // Send CreateMatch Command To The Game Server
