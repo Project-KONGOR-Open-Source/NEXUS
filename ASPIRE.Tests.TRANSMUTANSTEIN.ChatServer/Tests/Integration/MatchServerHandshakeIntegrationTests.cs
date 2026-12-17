@@ -787,6 +787,8 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, false)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_CRASHED, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, true)]
     public async Task A_Silent_Match_Server_Which_May_Be_Hosting_Is_Reaped_Once_The_Lifetime_Of_Its_Match_Information_Has_Passed_Since_Its_Connection_Was_Closed(ChatProtocol.ServerStatus lastStatus, bool hasAnnouncedMatch)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
@@ -878,7 +880,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     /// <summary>
-    ///     When a whole machine is cut off, the registration of its match server manager is reaped long before that of a match server which may be hosting, so nothing which the match server does once it is back may need it.
+    ///     When a whole machine is cut off, the registration of its match server manager is reaped long before that of a match server which may be hosting, so the return of the match server, its next status, and the removal of its registration must not need it.
     /// </summary>
     [Test]
     public async Task A_Hosting_Match_Server_Comes_Back_After_The_Registration_Of_Its_Manager_Was_Reaped()
