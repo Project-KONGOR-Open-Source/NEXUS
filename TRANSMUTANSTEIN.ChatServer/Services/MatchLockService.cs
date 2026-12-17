@@ -607,6 +607,15 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         MatchLockVerdict verdict = EvaluateSlot(lastReportedGamePhase, slotState);
 
+        // A Match Server Which Has Taken The Port Of One Which Died Answers Without Any Time For The Locked Match, As A Match Server Does Whose Match Still Waits For Its Players
+        if (serverSession is null && registeredServer is not null && slotState is { Connected: false, TimeRemaining: 0 } && await AnotherServerHoldsThePort(registeredServer))
+        {
+            logger.LogInformation(@"Lifting The Match Lock Of Account ""{AccountName}"" On Match ID ""{MatchID}"", Because Another Match Server Has Taken The Port Of Match Server ID ""{MatchServerID}""",
+                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID);
+
+            return MatchLockVerdict.LiftServerGone;
+        }
+
         if (slotState is null)
         {
             if (UnreachableServerIDs.TryAdd(matchLock.ServerID, default))
@@ -652,6 +661,17 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         }
 
         return verdict;
+    }
+
+    /// <summary>
+    ///     Returns whether another match server runs at the address and port of the registered one, which proves that the registered one has ended, because only one process can hold a port.
+    ///     A later registration does not prove it before its match server has reported a status, because a forked match server registers before it opens its port, and ends when it finds the port taken.
+    /// </summary>
+    private async Task<bool> AnotherServerHoldsThePort(MatchServer registeredServer)
+    {
+        MatchServer? latestServer = await distributedCacheStore.GetMatchServerByIPAddressAndPort(registeredServer.IPAddress, registeredServer.Port);
+
+        return latestServer is not null && latestServer.ID != registeredServer.ID && latestServer.Status is not ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN;
     }
 
     /// <summary>

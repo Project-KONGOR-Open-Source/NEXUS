@@ -18,7 +18,7 @@ public enum MatchLockVerdict
     WaitForSlot,
 
     /// <summary>
-    ///     The match server is no longer registered, or has stopped reporting its status.
+    ///     The match server is no longer registered, has stopped reporting its status, or has lost its port to another one.
     /// </summary>
     LiftServerGone,
 
