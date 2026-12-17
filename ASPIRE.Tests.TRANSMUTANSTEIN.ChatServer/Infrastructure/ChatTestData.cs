@@ -149,8 +149,10 @@ internal static class ChatTestData
     /// <summary>
     ///     Seeds a match server in the distributed cache so that a match server handshake with the matching cookie and identifier succeeds.
     ///     The address and port are those at which the match server registers, which tests of the reconnect query point at a fake game socket.
+    ///     The status is the one which its registration has recorded last, and which a match server that has only just registered lacks.
     /// </summary>
-    public static async Task SeedMatchServer(IServiceProvider services, int serverID, int hostAccountID, string hostAccountName, string cookie, int port = 11235, string ipAddress = "127.0.0.1")
+    public static async Task SeedMatchServer(IServiceProvider services, int serverID, int hostAccountID, string hostAccountName, string cookie, int port = 11235, string ipAddress = "127.0.0.1",
+        ChatProtocol.ServerStatus status = ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, int? matchServerManagerID = null)
     {
         await using AsyncServiceScope scope = services.CreateAsyncScope();
 
@@ -162,13 +164,14 @@ internal static class ChatTestData
             HostAccountID = hostAccountID,
             HostAccountName = hostAccountName,
             Name = $"server-{serverID}",
-            MatchServerManagerID = null,
+            MatchServerManagerID = matchServerManagerID,
             Instance = 1,
             IPAddress = ipAddress,
             Port = port,
             Location = "USE",
             Description = "Integration Test Server",
-            Cookie = cookie
+            Cookie = cookie,
+            Status = status
         };
 
         await distributedCacheStore.SetMatchServer(matchServer);
@@ -230,7 +233,7 @@ internal static class ChatTestData
         int matchID = Random.Shared.Next(100_000, 999_999);
         string cookie = Guid.CreateVersion7().ToString();
 
-        await SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie, gameSocket.Port, registeredAddress);
+        await SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie, gameSocket.Port, registeredAddress, ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE);
 
         TcpClient? matchServerConnection = null;
 

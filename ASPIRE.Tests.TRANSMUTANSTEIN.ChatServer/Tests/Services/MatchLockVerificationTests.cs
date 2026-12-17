@@ -212,7 +212,9 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
 
     [Test]
     [NotInParallel(nameof(ChatServerHost))]
-    public async Task Verifying_Against_An_Unanswering_Server_Lifts_The_Lock()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Verifying_Against_An_Unanswering_Server_Lifts_The_Lock(bool withChatSession)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
@@ -221,7 +223,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
 
         (int userID, int accountID, string accountName) = await SeedPlayer(host);
 
-        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket, withChatSession: withChatSession);
 
         MatchLockVerdict verdict = await host.Services.GetRequiredService<MatchLockService>().Verify(lockedMatch.Lock);
 

@@ -219,41 +219,57 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
         }
     }
 
+    /// <summary>
+    ///     A match server whose machine was cut off keeps its registration without a chat session for a long time, during which its players must still be able to join a party.
+    /// </summary>
     [Test]
-    public async Task Inviting_A_Locked_Player_Whose_Match_Server_Does_Not_Answer_Delivers_The_Invite_And_Keeps_The_Lock()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Inviting_A_Locked_Player_Whose_Match_Server_Does_Not_Answer_Delivers_The_Invite_And_Keeps_The_Lock_Until_The_Invitee_Accepts(bool withChatSession)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
 
-        // The Match Server's Game Socket Does Not Answer The Reconnect Query, As When A Few Datagrams Are Lost, While The Match Server Still Reports Its Status
+        // The Match Server's Game Socket Does Not Answer The Reconnect Query, As When A Few Datagrams Are Lost While The Match Server Still Reports Its Status, Or When The Match Server Is Gone
         gameSocket.Answers = false;
 
         (_, int inviterAccountID, string inviterAccountName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
         (int inviteeUserID, int inviteeAccountID, string inviteeAccountName, string inviteeCookie) = await ChatTestData.SeedPlayer(host);
 
-        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, inviteeUserID, inviteeAccountID, inviteeAccountName, gameSocket);
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, inviteeUserID, inviteeAccountID, inviteeAccountName, gameSocket, withChatSession: withChatSession);
 
         using TcpClient inviterClient = await host.ConnectAndAuthenticateClientAsync(inviterAccountID, inviterAccountName, inviterCookie, RemoteIP);
         using TcpClient inviteeClient = await host.ConnectAndAuthenticateClientAsync(inviteeAccountID, inviteeAccountName, inviteeCookie, RemoteIP);
 
         NetworkStream inviterStream = inviterClient.GetStream();
+        NetworkStream inviteeStream = inviteeClient.GetStream();
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
         try
         {
-            await CreateGroup(inviterStream, inviterAccountID);
+            MatchmakingGroup group = await CreateGroup(inviterStream, inviterAccountID);
 
             // An Invite Is Not The Invitee's Own Attempt To Play, So An Unconfirmed Slot Neither Holds The Invite Back Nor Lifts The Invitee's Lock, And The Invitee's Own Group Join Decides
             await ChatTestProtocol.WriteFrame(inviterStream, ChatTestProtocol.BuildGroupInvite(inviteeAccountName));
 
-            ChatBuffer? invite = await ChatTestProtocol.ReadUntilCommand(inviteeClient.GetStream(), ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE, FrameTimeout);
+            ChatBuffer? invite = await ChatTestProtocol.ReadUntilCommand(inviteeStream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE, FrameTimeout);
 
             (string SenderName, string Message)? notice = await ChatTestProtocol.ReadNotice(inviterStream, QuietPeriod);
+
+            MatchLock? matchLockAfterTheInvite = await distributedCacheStore.GetMatchLock(inviteeUserID);
+
+            await ChatTestProtocol.WriteFrame(inviteeStream, ChatTestProtocol.BuildGroupJoin(inviterAccountName));
+
+            bool joined = await ChatTestProtocol.WaitUntil(() => group.Members.Any(member => member.Account.ID == inviteeAccountID), FrameTimeout);
 
             using (Assert.Multiple())
             {
                 await Assert.That(invite).IsNotNull();
                 await Assert.That(notice).IsNull();
-                await Assert.That(await host.Services.GetRequiredService<IDatabase>().GetMatchLock(inviteeUserID)).IsNotNull();
+                await Assert.That(matchLockAfterTheInvite).IsNotNull();
+                await Assert.That(joined).IsTrue();
+                await Assert.That(await distributedCacheStore.GetMatchLock(inviteeUserID)).IsNull();
                 await Assert.That(Context.ClientChatSessions[inviteeAccountName].PendingMatchLockReturn).IsNull();
             }
         }

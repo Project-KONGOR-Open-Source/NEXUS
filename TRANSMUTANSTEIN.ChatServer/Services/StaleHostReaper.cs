@@ -4,6 +4,7 @@ namespace TRANSMUTANSTEIN.ChatServer.Services;
 ///     Periodically reconciles the distributed cache of match servers and match server managers against the live in-memory chat sessions, removing cache entries that have had no live session for longer than a grace period.
 ///     This reaps hosts that registered through HTTP authentication but never completed (or lost) their chat handshake, and orphaned entries left behind when the chat server restarts, neither of which the per-session disconnect cleanup can catch.
 ///     The reconciliation treats the in-memory session pools as the authoritative record of live hosts, which holds for the single-instance chat server because those pools are process-local static state.
+///     The grace period is <see cref="StaleGracePeriod"/>, except for a match server which may be hosting, whose grace period is longer (see <see cref="GetGracePeriod"/>).
 ///     It also removes the copy-on-write masters, which have no chat session to reconcile, once their heartbeats to the master server are stale.
 /// </summary>
 public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<StaleHostReaper> logger) : BackgroundService
@@ -14,6 +15,13 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     ///     A grace period comfortably larger than the host reconnection window (approximately fifteen to forty-five seconds) so that briefly-disconnected or newly-authenticated hosts are not reaped before they establish or re-establish their chat session.
     /// </summary>
     internal static readonly TimeSpan StaleGracePeriod = TimeSpan.FromMinutes(2);
+
+    /// <summary>
+    ///     Returns how long the match server may have no live chat session before its registration is removed.
+    ///     A match server which may be hosting is given as long as the match information of its match is kept once its chat connection has closed, because it can come back and finish its match until then, as after its machine was cut off.
+    /// </summary>
+    private static TimeSpan GetGracePeriod(MatchServer matchServer)
+        => MatchServerChatSession.MayBeHosting(matchServer.ID, matchServer.Status) ? DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch : StaleGracePeriod;
 
     /// <summary>
     ///     The maximum age of a match server's last status update before its chat session is treated as a hung "zombie" and forcibly terminated, even though its socket is still open.
@@ -148,13 +156,13 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     }
 
     /// <summary>
-    ///     Terminates the zombie match server sessions, reaps the cached hosts which have had no live chat session for longer than the grace period, and reaps the copy-on-write masters whose heartbeats are stale, as of the given instant.
+    ///     Terminates the zombie match server sessions, reaps the cached hosts which have had no live chat session for longer than their grace periods, and reaps the copy-on-write masters whose heartbeats are stale, as of the given instant.
     /// </summary>
     internal async Task Sweep(DateTimeOffset now)
     {
         // Terminate Zombie Match Server Sessions Before Reconciling: A Hung Match Server Whose Socket Is Still Open Keeps Its Chat Session In The Pool (So It Is Never Reaped As Absent) But Has Stopped Sending Status Updates, So It Is Perpetually Skipped On Matchmaking Selection As Stale And Lingers As A Dead-But-Present Entry That Can Never Host A Match Until Its Socket Eventually Drops
         // Doing So Removes The Zombie Match Server Session From The In-Memory Match Server Pool And Closes Its Connection, So The Stale Server Is No Longer Considered As A Candidate For Matchmaking
-        // A Match Server Which May Be Hosting Keeps Its Registration, So That It Can Connect Again And Finish Its Match Once It Resumes, And Is Reaped Like Any Other Host Without A Session If It Does Not Within The Grace Period
+        // A Match Server Which May Be Hosting Keeps Its Registration, So That It Can Connect Again And Finish Its Match Once It Resumes, And Is Reaped Like Any Other Host Without A Session If It Does Not Within Its Grace Period
         // Any Other Match Server Is Told To Quit, Which It Does If It Resumes, And Its Registration Is Removed At Once
         foreach (MatchServerChatSession zombieMatchServerSession in Context.MatchServerChatSessions.Values.Where(session => session.Metadata is not null && SessionIsStale(session.Metadata.LastStatusUpdate, now, MatchServerSessionStaleStateThreshold)).ToList())
         {
@@ -184,7 +192,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         lock (MissingHostsLock)
         {
             (staleMatchServerIDs, MatchServersFirstObservedMissing) = Reconcile(
-                matchServers.Select(matchServer => (matchServer.ID, matchServer.Cookie)), Context.MatchServerChatSessions.Keys, MatchServersFirstObservedMissing, now, StaleGracePeriod);
+                matchServers.Select(matchServer => (matchServer.ID, matchServer.Cookie, GetGracePeriod(matchServer))), Context.MatchServerChatSessions.Keys, MatchServersFirstObservedMissing, now);
         }
 
         foreach (int matchServerID in staleMatchServerIDs)
@@ -204,7 +212,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
 
             if (removal is RegistrationRemoval.Removed)
-                logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than The Grace Period", matchServerID);
+                logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than Its Grace Period", matchServerID);
 
             else
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
@@ -218,7 +226,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         lock (MissingHostsLock)
         {
             (staleMatchServerManagerIDs, MatchServerManagersFirstObservedMissing) = Reconcile(
-                matchServerManagers.Select(matchServerManager => (matchServerManager.ID, matchServerManager.Cookie)), Context.MatchServerManagerChatSessions.Keys, MatchServerManagersFirstObservedMissing, now, StaleGracePeriod);
+                matchServerManagers.Select(matchServerManager => (matchServerManager.ID, matchServerManager.Cookie, StaleGracePeriod)), Context.MatchServerManagerChatSessions.Keys, MatchServerManagersFirstObservedMissing, now);
         }
 
         foreach (int matchServerManagerID in staleMatchServerManagerIDs)
@@ -259,18 +267,17 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     }
 
     /// <summary>
-    ///     Determines which cached host identifiers should be reaped: those without a live in-memory session that have remained missing for at least the grace period.
+    ///     Determines which cached host identifiers should be reaped: those without a live in-memory session that have remained missing for at least their grace period.
     ///     Returns the identifiers to reap and the next "first observed missing" map to carry into the following sweep, so that an entry must be continuously missing across the grace period, under the same registration, before it is removed.
     ///     The mark of a host to reap is carried too, so that a host which the sweep leaves is reaped by the next one, and is dropped once the host is no longer in the distributed cache.
     /// </summary>
-    /// <param name="cachedHosts">The identifiers of the hosts currently present in the distributed cache, each with the session cookie of its registration.</param>
+    /// <param name="cachedHosts">The identifiers of the hosts currently present in the distributed cache, each with the session cookie of its registration, and with the duration for which it must remain missing before it is reaped.</param>
     /// <param name="liveIdentifiers">The host identifiers with a live in-memory chat session.</param>
     /// <param name="firstObservedMissing">The instant at which each currently-missing identifier was first observed to be missing, with the session cookie of its registration at the time, carried over from the previous sweep.</param>
     /// <param name="now">The current instant.</param>
-    /// <param name="gracePeriod">The duration a cached identifier must remain missing before it is reaped.</param>
     public static (List<int> ToReap, Dictionary<int, MissingHost> NextFirstObservedMissing) Reconcile
     (
-        IEnumerable<(int Identifier, string SessionCookie)> cachedHosts, IEnumerable<int> liveIdentifiers, IReadOnlyDictionary<int, MissingHost> firstObservedMissing, DateTimeOffset now, TimeSpan gracePeriod
+        IEnumerable<(int Identifier, string SessionCookie, TimeSpan GracePeriod)> cachedHosts, IEnumerable<int> liveIdentifiers, IReadOnlyDictionary<int, MissingHost> firstObservedMissing, DateTimeOffset now
     )
     {
         HashSet<int> liveIdentifierSet = [.. liveIdentifiers];
@@ -278,7 +285,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
         List<int> toReap = [];
         Dictionary<int, MissingHost> nextFirstObservedMissing = [];
 
-        foreach ((int identifier, string sessionCookie) in cachedHosts)
+        foreach ((int identifier, string sessionCookie, TimeSpan gracePeriod) in cachedHosts)
         {
             // A Live Session Exists, So The Host Is Not Stale; Any Pending Mark Is Cleared By Not Carrying It Forward
             if (liveIdentifierSet.Contains(identifier))

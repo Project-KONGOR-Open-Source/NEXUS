@@ -400,8 +400,9 @@ public static partial class DistributedCacheExtensions
 
     /// <summary>
     ///     How long the match information of a match is kept once its match server has started its next match, which shows that the match has ended, or once the chat connection of its match server has closed, so that a leaver report which the match server sends again after a reconnection still finds the match.
+    ///     The registration of a match server which may be hosting is kept for as long without a chat connection, so that the match server can come back for as long as its match is known.
     /// </summary>
-    private static readonly TimeSpan MatchInformationLifetimeAfterTheMatch = TimeSpan.FromHours(1);
+    public static readonly TimeSpan MatchInformationLifetimeAfterTheMatch = TimeSpan.FromHours(1);
 
     /// <summary>
     ///     Stores match information in the cache.

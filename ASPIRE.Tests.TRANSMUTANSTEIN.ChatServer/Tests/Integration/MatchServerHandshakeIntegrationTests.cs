@@ -730,7 +730,6 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     [Test]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, false)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, false)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_CRASHED, false)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, false)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING, true)]
@@ -780,12 +779,21 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
         }
     }
 
+    /// <summary>
+    ///     A match server which may be hosting can come back and finish its match for as long as the match information of its match is kept, so its registration is kept as long, although every other host without a chat session is reaped much sooner.
+    /// </summary>
     [Test]
-    public async Task A_Silent_Match_Server_Which_May_Be_Hosting_Is_Reaped_Once_A_Full_Grace_Period_Has_Passed_Since_Its_Connection_Was_Closed()
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING, true)]
+    public async Task A_Silent_Match_Server_Which_May_Be_Hosting_Is_Reaped_Once_The_Lifetime_Of_Its_Match_Information_Has_Passed_Since_Its_Connection_Was_Closed(ChatProtocol.ServerStatus lastStatus, bool hasAnnouncedMatch)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        (int serverID, _, TcpClient client) = await ConnectSilentMatchServer(host, ChatTestData.NextSeededServerID(), ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE);
+        (int serverID, _, TcpClient client) = await ConnectSilentMatchServer(host, ChatTestData.NextSeededServerID(), lastStatus);
+
+        MatchmakingMatch announcedMatch = MatchmakingTestBuilder.BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
 
         IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
 
@@ -793,7 +801,62 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         try
         {
-            // The Match Server Is Silent Before The Sweep Which Closes Its Connection, Which Must Not Count Towards The Grace Period
+            if (hasAnnouncedMatch)
+                MatchmakingService.ActiveMatches.TryAdd(announcedMatch.GUID, announcedMatch);
+
+            // The Match Server Is Silent Before The Sweep Which Closes Its Connection, Which Must Not Count Towards The Time For Which Its Registration Is Kept
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+            await staleHostReaper.Sweep(SilentSessionsSweep + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch - TimeSpan.FromSeconds(1));
+
+            MatchServer? registrationWithinTheLifetime = await distributedCache.GetMatchServerByID(serverID);
+
+            await staleHostReaper.Sweep(SilentSessionsSweep + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(registrationWithinTheLifetime).IsNotNull();
+                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(announcedMatch.GUID, out _);
+
+            client.Dispose();
+
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
+
+    /// <summary>
+    ///     A registration outlives the chat server, which has seen no chat session of the match server since it started, and knows no match which the match server announced, so the recorded status alone tells whether the match server may be hosting.
+    ///     A match server which has only just registered has recorded none.
+    /// </summary>
+    [Test]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_CRASHED, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, false)]
+    public async Task A_Match_Server_Which_The_Chat_Server_Has_Not_Seen_Outlasts_The_Grace_Period_Only_When_Its_Registration_Says_That_It_Hosts(ChatProtocol.ServerStatus recordedStatus, bool outlastsTheGracePeriod)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, Guid.CreateVersion7().ToString(), status: recordedStatus);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
             await staleHostReaper.Sweep(SilentSessionsSweep);
             await staleHostReaper.Sweep(SilentSessionsSweep + StaleHostReaper.StaleGracePeriod - TimeSpan.FromSeconds(1));
 
@@ -804,14 +867,67 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
             using (Assert.Multiple())
             {
                 await Assert.That(registrationWithinTheGracePeriod).IsNotNull();
-                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
+                await Assert.That(await distributedCache.GetMatchServerByID(serverID) is not null).IsEqualTo(outlastsTheGracePeriod);
             }
         }
 
         finally
         {
-            client.Dispose();
+            await distributedCache.RemoveMatchServerByID(serverID);
+        }
+    }
 
+    /// <summary>
+    ///     When a whole machine is cut off, the registration of its match server manager is reaped long before that of a match server which may be hosting, so nothing which the match server does once it is back may need it.
+    /// </summary>
+    [Test]
+    public async Task A_Hosting_Match_Server_Comes_Back_After_The_Registration_Of_Its_Manager_Was_Reaped()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+        int serverManagerID = hostAccountName.GetDeterministicInt32Hash();
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServerManager(host.Services, serverManagerID, hostAccountID, hostAccountName, Guid.CreateVersion7().ToString());
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie, status: ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, matchServerManagerID: serverManagerID);
+
+        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            await staleHostReaper.Sweep(SilentSessionsSweep);
+            await staleHostReaper.Sweep(SilentSessionsSweep + StaleHostReaper.StaleGracePeriod);
+
+            MatchServerManager? managerRegistration = await distributedCache.GetMatchServerManagerByID(serverManagerID);
+
+            // The Handshake Throws When It Is Not Accepted
+            using TcpClient client = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
+
+            // The Match Server Reports That Its Match Is Over
+            await ChatTestProtocol.WriteFrame(client.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, "RETURNED"));
+
+            bool statusRecorded = await ChatTestProtocol.WaitUntil(async () => await distributedCache.GetMatchServerByID(serverID) is { Status: ChatProtocol.ServerStatus.SERVER_STATUS_IDLE }, TimeSpan.FromSeconds(10));
+
+            MatchServer registration = await distributedCache.GetMatchServerByID(serverID) ?? throw new InvalidOperationException("The Match Server Is Not Registered");
+
+            RegistrationRemoval removal = await distributedCache.RemoveMatchServerRegistration(registration);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(managerRegistration).IsNull();
+                await Assert.That(statusRecorded).IsTrue();
+                await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            }
+        }
+
+        finally
+        {
             await distributedCache.RemoveMatchServerByID(serverID);
         }
     }
@@ -877,7 +993,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
 
         string cookie = Guid.CreateVersion7().ToString();
 
-        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie, status: lastStatus);
 
         TcpClient client = await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie);
 
@@ -907,6 +1023,7 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, RegistrationChange.Renewed)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, RegistrationChange.Removed)]
     [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING, RegistrationChange.None)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_CRASHED, RegistrationChange.None)]
     public async Task Graceful_Terminate_Delivers_The_Quit_Remote_Command_Signed_With_The_Current_Session_Cookie_To_A_Match_Server_Which_Hosts_Nothing(ChatProtocol.ServerStatus lastStatus, RegistrationChange registrationChange)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

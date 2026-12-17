@@ -431,16 +431,23 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
-    ///     Returns whether the match server may be hosting a match, or a lobby with players in it, as far as its last recorded status tells.
-    ///     Only a status of idle, sleeping, or killed says that it is not, so a match server which has reported any other status, or none yet, may be hosting.
-    ///     An idle or sleeping match server may still be hosting a match which it has announced, because such a status ends every match which was announced before it, so one which is left was announced after it.
+    ///     Returns whether this session's match server may be hosting, as <see cref="MayBeHosting(int, ChatProtocol.ServerStatus)"/> tells from the last status which it reported on this session.
+    ///     One which has reported none yet can have come back in the middle of its match, so it may be hosting too, and the reaper then decides by the status in its registration, which outlives its sessions.
     /// </summary>
-    private bool MayBeHosting() => Metadata.Status switch
+    private bool MayBeHosting() => Metadata.Status is ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN || MayBeHosting(Metadata.ServerID, Metadata.Status);
+
+    /// <summary>
+    ///     Returns whether a match server may be hosting a match, or a lobby with players in it, as far as its last recorded status tells.
+    ///     A loading or active match server may be, and any other may still be hosting a match which it has announced, because an idle or sleeping status ends every match which was announced before it, so one which is left was announced after it.
+    ///     A killed match server hosts nothing any more, whatever it announced.
+    ///     No match server reports that it has crashed, because its process has ended by then, and its match with it, so that status alone does not say that it may be hosting.
+    /// </summary>
+    internal static bool MayBeHosting(int serverID, ChatProtocol.ServerStatus lastStatus) => lastStatus switch
     {
-        ChatProtocol.ServerStatus.SERVER_STATUS_KILLED   => false,
-        ChatProtocol.ServerStatus.SERVER_STATUS_IDLE     => MatchmakingService.GetAnnouncedMatches(Metadata.ServerID).Any(),
-        ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING => MatchmakingService.GetAnnouncedMatches(Metadata.ServerID).Any(),
-        _                                                => true
+        ChatProtocol.ServerStatus.SERVER_STATUS_LOADING => true,
+        ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE  => true,
+        ChatProtocol.ServerStatus.SERVER_STATUS_KILLED  => false,
+        _                                               => MatchmakingService.GetAnnouncedMatches(serverID).Any()
     };
 
     private async Task QuitAndRemove(IDatabase distributedCacheStore)
