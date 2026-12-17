@@ -35,10 +35,12 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
 
     [Test]
     [Arguments(Departure.JoinedAnotherParty, 2)]
+    [Arguments(Departure.JoinedAnotherParty, 1)]
     [Arguments(Departure.LeftAndJoinedAnotherParty, 2)]
     [Arguments(Departure.LeftAndJoinedAnotherParty, 1)]
     [Arguments(Departure.JoinedAndLeftAnotherParty, 2)]
     [Arguments(Departure.CreatedGroup, 2)]
+    [Arguments(Departure.CreatedGroup, 1)]
     [Arguments(Departure.Kicked, 2)]
     [Arguments(Departure.ChatReconnected, 2)]
     [Arguments(Departure.ChatReconnected, 1)]
@@ -65,11 +67,8 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
         using (Assert.Multiple())
         {
             await Assert.That(MatchesSentTo(frames)).IsEquivalentTo([match.MatchID]);
+            await Assert.That(Notices(frames)).IsEquivalentTo([MatchLockService.MatchStartedMessage]);
             await Assert.That(await match.GetLockedAccountID(player)).IsEqualTo(player.AccountID);
-
-            // A Player Who Queued Alone Is Sent With The Group Which They Queued With, Whichever Group They Are In By Now, Unless Their Chat Session Is Another One
-            if (memberCount > 1 || departure is Departure.ChatReconnected)
-                await Assert.That(Notices(frames)).IsEquivalentTo([MatchLockService.MatchStartedMessage]);
 
             // The Group Which The Player Is In By Now Is Kept, Because Their Game Client Has Not Acted On The Send Yet
             await Assert.That(MatchmakingService.GetMatchmakingGroup(player.AccountID)).IsEqualTo(group);
@@ -305,17 +304,21 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     ///     A match which is found for the party would wait in vain for the player, who is in another match by then.
     /// </summary>
     [Test]
-    public async Task A_Party_Which_Is_Queued_Leaves_The_Queue_When_A_Player_Who_Joined_It_Is_Sent_To_Another_Match()
+    [Arguments(Departure.JoinedAnotherParty, 2)]
+    [Arguments(Departure.LeftAndJoinedAnotherParty, 2)]
+    [Arguments(Departure.JoinedAnotherParty, 1)]
+    [Arguments(Departure.LeftAndJoinedAnotherParty, 1)]
+    public async Task A_Party_Which_Is_Queued_Leaves_The_Queue_When_A_Player_Who_Joined_It_Is_Sent_To_Another_Match(Departure departure, int memberCount)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
-        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount);
         using ConnectedParty otherParty = await ConnectedParty.Seed(host, memberCount: 1);
 
         await using CommittedMatch match = await CommittedMatch.Give(host, party, opponents);
 
-        ConnectedPlayer player = await Depart(host, party, otherParty, Departure.JoinedAnotherParty);
+        ConnectedPlayer player = await Depart(host, party, otherParty, departure);
 
         foreach (MatchmakingGroupMember member in otherParty.Group.Members)
         {
