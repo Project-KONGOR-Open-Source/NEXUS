@@ -126,6 +126,11 @@ public static partial class DistributedCacheExtensions
         return matchServers;
     }
 
+    /// <summary>
+    ///     Returns the match server which is registered at the given address and port, or <see langword="null"/> when none is.
+    ///     The registration of a match server which died while it may have been hosting is kept for a while, during which another one can register at the same address and port.
+    ///     The latest registration is then the right one, because two processes cannot hold one port.
+    /// </summary>
     public static async Task<MatchServer?> GetMatchServerByIPAddressAndPort(this IDatabase distributedCacheStore, string ipAddress, int port)
     {
         HashEntry[] serializedMatchServers = await distributedCacheStore.HashGetAllAsync(MatchServersKey);
@@ -133,7 +138,9 @@ public static partial class DistributedCacheExtensions
         List<MatchServer> matchServers = [.. serializedMatchServers
             .Select(entry => JsonSerializer.Deserialize<MatchServer>(entry.Value.ToString())).OfType<MatchServer>()];
 
-        MatchServer? matchServer = matchServers.SingleOrDefault(server => server.IPAddress.Equals(ipAddress) && server.Port == port);
+        MatchServer? matchServer = matchServers
+            .Where(server => server.IPAddress.Equals(ipAddress) && server.Port == port)
+            .MaxBy(server => server.TimestampRegistered);
 
         return matchServer;
     }
