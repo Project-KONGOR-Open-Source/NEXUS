@@ -73,6 +73,16 @@ public class MatchmakingService : BackgroundService, IDisposable
         }
     }
 
+    /// <summary>
+    ///     Tells every active match that the player has entered a group, which the match was not given, so that a player who is committed to the match is sent to it once it is announced (see <see cref="MatchmakingMatch.EnterAnotherGroup"/>).
+    ///     No lock of a group may be held, because a match's state lock comes before those.
+    /// </summary>
+    internal static void EnterGroup(int accountID)
+    {
+        foreach (MatchmakingMatch match in ActiveMatches.Values)
+            match.EnterAnotherGroup(accountID);
+    }
+
     public static ConcurrentDictionary<int, MatchmakingGroup> SoloPlayerGroups
         => new (Groups.Where(group => group.Value.Members.Count == 1));
 

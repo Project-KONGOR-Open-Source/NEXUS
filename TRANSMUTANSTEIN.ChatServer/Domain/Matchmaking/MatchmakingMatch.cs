@@ -155,6 +155,11 @@ public class MatchmakingMatch
     internal Lock StateLock { get; } = new ();
 
     /// <summary>
+    ///     Whether the match was given to its match server, and was neither announced nor released since.
+    /// </summary>
+    private bool AwaitsAnnouncement => State is MatchmakingMatchState.ServerAllocating or MatchmakingMatchState.WaitingForPlayers;
+
+    /// <summary>
     ///     Records that the match server has announced the match, and returns whether it did so before the match was released.
     /// </summary>
     internal bool TryAnnounce()
@@ -177,7 +182,7 @@ public class MatchmakingMatch
     {
         lock (StateLock)
         {
-            if (State is not (MatchmakingMatchState.ServerAllocating or MatchmakingMatchState.WaitingForPlayers))
+            if (AwaitsAnnouncement is false)
                 return false;
 
             State = MatchmakingMatchState.Abandoned;
@@ -187,29 +192,56 @@ public class MatchmakingMatch
     }
 
     /// <summary>
-    ///     The account IDs of the players who left their groups by their own request between the giving of the match to its match server and its announcement.
+    ///     The account IDs of the players who left the group which was given the match by their own request before its announcement, and have entered no other group since.
     ///     It only changes under <see cref="StateLock"/>, and never once the match was announced.
     /// </summary>
     private HashSet<int> PlayersWhoGaveUp { get; } = [];
 
     /// <summary>
-    ///     Records that the player gave the match up by leaving their group, unless the match was announced or released first, after which a leave changes nothing.
+    ///     The account IDs of the committed players who entered another group between the giving of the match to its match server and its announcement.
+    ///     It only changes under <see cref="StateLock"/>, and never once the match was announced.
+    /// </summary>
+    private HashSet<int> PlayersWhoEnteredAnotherGroup { get; } = [];
+
+    /// <summary>
+    ///     Records that the player gave the match up by leaving the group which was given it, unless the match was announced or released first, after which a leave changes nothing.
+    ///     A player who has entered another group since gives nothing up any more, because it is that group which their game client asks to leave.
     /// </summary>
     internal void GiveUp(int accountID)
     {
         lock (StateLock)
         {
-            if (State is MatchmakingMatchState.ServerAllocating or MatchmakingMatchState.WaitingForPlayers)
+            if (AwaitsAnnouncement && PlayersWhoEnteredAnotherGroup.Contains(accountID) is false)
                 PlayersWhoGaveUp.Add(accountID);
         }
     }
 
     /// <summary>
+    ///     Records that the player entered another group than the one which was given the match, unless the match was announced or released first.
+    ///     Such a player has not stopped playing, because the game client also leaves a group on its way to another one, so they are sent to the match whatever becomes of the other group.
+    /// </summary>
+    internal void EnterAnotherGroup(int accountID)
+    {
+        lock (StateLock)
+        {
+            if (AwaitsAnnouncement && CommittedRoster.Any(member => member.Account.ID == accountID))
+            {
+                PlayersWhoEnteredAnotherGroup.Add(accountID);
+                PlayersWhoGaveUp.Remove(accountID);
+            }
+        }
+    }
+
+    /// <summary>
     ///     Returns whether the player gave the match up before it was announced and is in no group now, so that they are not sent to it.
-    ///     A player who is in a group again has not stopped playing, because the game client also leaves a group on its way to another one.
     /// </summary>
     internal bool HasGivenUp(int accountID)
         => PlayersWhoGaveUp.Contains(accountID) && MatchmakingService.GetMatchmakingGroup(accountID) is null;
+
+    /// <summary>
+    ///     Returns whether the player entered another group before the match was announced, whatever has become of that group since.
+    /// </summary>
+    internal bool HasEnteredAnotherGroup(int accountID) => PlayersWhoEnteredAnotherGroup.Contains(accountID);
 
     /// <summary>
     ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it, and is sent to it unless they gave it up.

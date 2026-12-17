@@ -229,6 +229,8 @@ public class MatchmakingGroup
                 throw new InvalidOperationException($@"Failed To Update Matchmaking Group For Account ID ""{session.Account.ID}""");
         }
 
+        MatchmakingService.EnterGroup(session.Account.ID);
+
         await group.LoadMemberStatistics(merrick);
 
         group.MulticastUpdate(session.Account.ID, ChatProtocol.TMMUpdateType.TMM_CREATE_GROUP);
@@ -319,6 +321,8 @@ public class MatchmakingGroup
 
         if (TryAddMember(newMember) is { } lateRefusal)
             RefuseJoin(session, lateRefusal);
+
+        else MatchmakingService.EnterGroup(session.Account.ID);
 
         return this;
     }

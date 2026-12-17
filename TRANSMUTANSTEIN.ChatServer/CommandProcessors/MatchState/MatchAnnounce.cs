@@ -78,8 +78,8 @@ public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService mat
                 if (pendingMatch.HasGivenUp(member.Account.ID))
                     return;
 
-                // Such A Player Can Be In Another Group By Now, And Is Then Sent With The Absent Players, So That A Party Which They Joined Leaves The Queue
-                if (soleMember && MatchmakingService.GetMatchmakingGroup(member.Account.ID) is { } currentGroup && currentGroup != group)
+                // Such A Player Who Has Entered Another Group Is Sent With The Absent Players, So That A Party Which They Joined Leaves The Queue
+                if (pendingMatch.HasEnteredAnotherGroup(member.Account.ID))
                     return;
 
                 // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
