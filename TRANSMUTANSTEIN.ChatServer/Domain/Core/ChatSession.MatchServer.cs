@@ -431,10 +431,10 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
-    ///     Returns whether this session's match server may be hosting, as <see cref="MayBeHosting(int, ChatProtocol.ServerStatus)"/> tells from the last status which it reported on this session.
+    ///     Returns whether this session's match server may be hosting, as <see cref="MayBeHostingWithStatus"/> tells from the last status which it reported on this session.
     ///     One which has reported none yet can have come back in the middle of its match, so it may be hosting too, and the reaper then decides by the status in its registration, which outlives its sessions.
     /// </summary>
-    private bool MayBeHosting() => Metadata.Status is ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN || MayBeHosting(Metadata.ServerID, Metadata.Status);
+    private bool MayBeHosting() => Metadata.Status is ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN || MayBeHostingWithStatus(Metadata.ServerID, Metadata.Status);
 
     /// <summary>
     ///     Returns whether a match server may be hosting a match, or a lobby with players in it, as far as its last recorded status tells.
@@ -442,7 +442,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     ///     A killed match server hosts nothing any more, whatever it announced.
     ///     No match server reports that it has crashed, because its process has ended by then, and its match with it, so that status alone does not say that it may be hosting.
     /// </summary>
-    internal static bool MayBeHosting(int serverID, ChatProtocol.ServerStatus lastStatus) => lastStatus switch
+    internal static bool MayBeHostingWithStatus(int serverID, ChatProtocol.ServerStatus lastStatus) => lastStatus switch
     {
         ChatProtocol.ServerStatus.SERVER_STATUS_LOADING => true,
         ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE  => true,

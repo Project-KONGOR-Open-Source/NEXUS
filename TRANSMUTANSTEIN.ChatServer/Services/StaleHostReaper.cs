@@ -21,7 +21,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
     ///     A match server which may be hosting is given as long as the match information of its match is kept once its chat connection has closed, because it can come back and finish its match until then, as after its machine was cut off.
     /// </summary>
     private static TimeSpan GetGracePeriod(MatchServer matchServer)
-        => MatchServerChatSession.MayBeHosting(matchServer.ID, matchServer.Status) ? DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch : StaleGracePeriod;
+        => MatchServerChatSession.MayBeHostingWithStatus(matchServer.ID, matchServer.Status) ? DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch : StaleGracePeriod;
 
     /// <summary>
     ///     The maximum age of a match server's last status update before its chat session is treated as a hung "zombie" and forcibly terminated, even though its socket is still open.
