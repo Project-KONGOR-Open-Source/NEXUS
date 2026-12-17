@@ -323,20 +323,21 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
 
     /// <summary>
     ///     A match server which has taken the port of one which died gives no time for the locked match, as a match server does whose match still waits for its players.
-    ///     The locked match server still runs when it is connected, when it still has time for the slot, and when it registered last, and a forked match server also registers before it finds its port taken, so that only a later one which has reported a status since proves that the locked one is gone.
+    ///     The locked match server still runs when it has a chat session, when it answers that the slot is connected or has time left, and when it registered last, and a forked match server also registers before it finds its port taken, so that only a later one which has reported a status since proves that the locked one is gone.
     /// </summary>
     [Test]
     [NotInParallel(nameof(ChatServerHost))]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 0u, false, MatchLockVerdict.LiftServerGone)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, true, 0u, false, MatchLockVerdict.LiftServerGone)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, true, 0u, false, MatchLockVerdict.SendBack)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, false, 0u, false, MatchLockVerdict.SendBack)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 120000u, false, MatchLockVerdict.SendBack)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 0u, true, MatchLockVerdict.SendBack)]
-    public async Task Verifying_Lifts_The_Lock_Once_Another_Server_Runs_At_The_Port_Of_A_Server_Which_Is_Gone(ChatProtocol.ServerStatus otherServerStatus, bool otherServerRegisteredLater, uint slotTimeRemaining, bool withChatSession, MatchLockVerdict expectedVerdict)
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 0u, false, false, MatchLockVerdict.LiftServerGone)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, true, 0u, false, false, MatchLockVerdict.LiftServerGone)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, true, 0u, false, false, MatchLockVerdict.SendBack)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, false, 0u, false, false, MatchLockVerdict.SendBack)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 120000u, false, false, MatchLockVerdict.SendBack)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 0u, true, false, MatchLockVerdict.WaitForSlot)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true, 0u, false, true, MatchLockVerdict.SendBack)]
+    public async Task Verifying_Lifts_The_Lock_Once_Another_Server_Runs_At_The_Port_Of_A_Server_Which_Is_Gone(ChatProtocol.ServerStatus otherServerStatus, bool otherServerRegisteredLater, uint slotTimeRemaining, bool slotConnected, bool withChatSession, MatchLockVerdict expectedVerdict)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(slotTimeRemaining, slotConnected);
 
         IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
@@ -363,7 +364,7 @@ public sealed class MatchLockVerificationTests(ServiceContainerContext container
             using (Assert.Multiple())
             {
                 await Assert.That(verdict).IsEqualTo(expectedVerdict);
-                await Assert.That(await distributedCacheStore.GetMatchLock(userID) is not null).IsEqualTo(expectedVerdict is MatchLockVerdict.SendBack);
+                await Assert.That(await distributedCacheStore.GetMatchLock(userID) is not null).IsEqualTo(MatchLockService.KeepsLock(expectedVerdict));
             }
         }
 
