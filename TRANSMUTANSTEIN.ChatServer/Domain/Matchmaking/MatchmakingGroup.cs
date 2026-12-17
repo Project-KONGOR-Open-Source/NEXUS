@@ -1224,12 +1224,16 @@ public class MatchmakingGroup
     /// <summary>
     ///     Atomically confirms that this group is still queued with at least one member, as part of the broker's match commitment.
     ///     Taking the queue-state lock orders the confirmation against concurrent queue transitions, so a leave request is either observed before the commitment or refused after it.
+    ///     Taking the membership lock first makes the confirmation wait for a removal which is under way, which changes the members before it takes the group out of the queue.
     /// </summary>
     internal bool TryClaimForMatch()
     {
-        lock (QueueStateLock)
+        lock (MembershipLock)
         {
-            return QueueStartTime is not null && Members.Count > 0;
+            lock (QueueStateLock)
+            {
+                return QueueStartTime is not null && Members.Count > 0;
+            }
         }
     }
 

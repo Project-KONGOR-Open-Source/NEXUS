@@ -22,6 +22,30 @@ public sealed class MatchCommitmentTests
     }
 
     [Test]
+    public async Task A_Group_Is_Not_Claimed_While_Its_Members_Change()
+    {
+        MatchmakingGroup group = MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR);
+
+        Task<bool>? claim = null;
+
+        bool claimedDuringTheChange = true;
+
+        // A Member's Send To A Match Runs Under The Lock Which Every Change Of The Members Takes
+        group.SendMemberToMatch(group.Leader.Account.ID, _ =>
+        {
+            claim = Task.Run(group.TryClaimForMatch);
+
+            claimedDuringTheChange = claim.Wait(TimeSpan.FromMilliseconds(250));
+        });
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(claimedDuringTheChange).IsFalse();
+            await Assert.That(await claim!).IsTrue();
+        }
+    }
+
+    [Test]
     public async Task A_Match_With_Queued_Full_Teams_Can_Be_Claimed()
     {
         MatchmakingMatch match = BuildMatch(out _, out _);
