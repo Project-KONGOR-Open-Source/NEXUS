@@ -65,10 +65,21 @@ public sealed class LeaderboardPositionTests_Integration(KONGORIntegrationWebApp
         await Assert.That(await GetLeaderboardPosition(statistics)).IsEqualTo(1);
     }
 
+    [Test]
+    [Arguments(AccountStatisticsType.Public)]
+    [Arguments(AccountStatisticsType.MidWars)]
+    public async Task A_Player_Of_A_Game_Type_Without_A_Season_Has_No_Position(AccountStatisticsType type)
+    {
+        // Game Types Without A Season Have No Placement Matches, So Their Rows Are Never In The Placement Phase
+        AccountStatistics statistics = await SeedStatistics("Leaderboard1", type, 2000, placementMatchesData: null);
+
+        await Assert.That(await GetLeaderboardPosition(statistics)).IsNull();
+    }
+
     /// <summary>
     ///     Seeds an account whose statistics row of the given type has the given rating and placement match results, and returns that row.
     /// </summary>
-    private async Task<AccountStatistics> SeedStatistics(string accountName, AccountStatisticsType type, double skillRating, string placementMatchesData)
+    private async Task<AccountStatistics> SeedStatistics(string accountName, AccountStatisticsType type, double skillRating, string? placementMatchesData)
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 

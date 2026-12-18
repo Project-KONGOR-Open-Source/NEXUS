@@ -186,6 +186,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
 
         await SetStatistics(host, party.Players[0].AccountID, AccountStatisticsType.Matchmaking, 2000, CompletedPlacementMatches);
+        await SetStatistics(host, party.Players[0].AccountID, AccountStatisticsType.MatchmakingCasual, 2100, "11010");
         await SetStatistics(host, party.Players[1].AccountID, AccountStatisticsType.Matchmaking, 1960, CompletedPlacementMatches);
         await SetStatistics(host, party.Players[1].AccountID, AccountStatisticsType.MatchmakingCasual, 1990, CompletedPlacementMatches);
 
@@ -198,7 +199,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
 
             List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
 
-            // The First Member's Casual Placement Matches Are Not Complete, So They Have No Casual Position
+            // The First Member Is Rated Immortal In The Casual Season But Has Not Completed Their Placement Matches, So They Have No Casual Position And Are Not Counted Above The Second Member
             await Assert.That(members.Select(member => (member.NormalLeaderboardPosition, member.CasualLeaderboardPosition))).IsEquivalentTo(new (int?, int?)[] { (1, -1), (2, 1) });
         }
     }

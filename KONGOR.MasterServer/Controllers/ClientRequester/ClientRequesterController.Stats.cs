@@ -771,9 +771,7 @@ public partial class ClientRequesterController
 
             AccountStatistics matchmakingStatistics = accountStatistics.Single(statistics => statistics.Type == AccountStatisticsType.Matchmaking);
 
-            // Only The Normal And The Casual Season Have A Leaderboard
-            int? leaderboardPosition = statisticsType is AccountStatisticsType.Matchmaking or AccountStatisticsType.MatchmakingCasual
-                ? await MerrickContext.GetLeaderboardPositionAsync(currentMatchTypeStatistics, HttpContext.RequestAborted) : null;
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(currentMatchTypeStatistics, HttpContext.RequestAborted);
 
             // Use PrimaryMatchPlayerStatistics With Additional Information For The Primary (Requesting) Player And MatchPlayerStatistics With The Standard Amount Of Information For Secondary Players
             matchPlayerStatistics[playerStatistics.AccountID] = playerStatistics.AccountID == account.ID

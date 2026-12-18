@@ -6,11 +6,14 @@ namespace MERRICK.DatabaseContext.Extensions;
 public static class LeaderboardExtensions
 {
     /// <summary>
-    ///     Returns the position of the statistics row on the leaderboard of its type, or <see langword="null"/> unless the row is placed and its rating is Immortal.
-    ///     The position is 1 plus the number of placed rows of the same type with a higher rating, so rows with the same rating share a position.
+    ///     Returns the position of the statistics row on the leaderboard of its season, or <see langword="null"/> unless the row belongs to the normal or the casual season, is placed, and its rating is Immortal.
+    ///     The position is 1 plus the number of placed rows of the same season with a higher rating, so rows with the same rating share a position.
     /// </summary>
     public static async Task<int?> GetLeaderboardPositionAsync(this MerrickContext context, AccountStatistics statistics, CancellationToken cancellationToken)
     {
+        if (statistics.Type is not (AccountStatisticsType.Matchmaking or AccountStatisticsType.MatchmakingCasual))
+            return null;
+
         if (statistics.IsInPlacementPhase || RankExtensions.GetRank(statistics.SkillRating) is not Rank.IMMORTAL)
             return null;
 

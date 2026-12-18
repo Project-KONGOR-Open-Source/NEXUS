@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.KONGOR.MasterServer.Helpers;
 
 /// <summary>
-///     Shared helpers between the Plinko test classes for seeding authenticated sessions and issuing HTTP requests.
+///     Shared helpers between the Plinko test classes for seeding authenticated sessions, issuing HTTP requests, and reading their PHP responses.
 /// </summary>
 internal static class PlinkoTestsHelper
 {
@@ -74,4 +74,14 @@ internal static class PlinkoTestsHelper
         return PhpSerialization.Deserialize(body) as IDictionary<object, object>
             ?? throw new InvalidOperationException($@"Response Body Was Not A PHP Array: ""{body}""");
     }
+
+    /// <summary>
+    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
+    /// </summary>
+    public static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
+    {
+        IDictionary<object, object> dictionary => [.. dictionary.Values],
+        IEnumerable<object> values              => [.. values],
+        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
+    };
 }

@@ -132,7 +132,7 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
 
         IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
 
-        IDictionary<object, object> playerRow = (IDictionary<object, object>) EnumeratePHPArrayValues(body["match_player_stats"]).Select(matchPlayers => EnumeratePHPArrayValues(matchPlayers).Single()).Single();
+        IDictionary<object, object> playerRow = (IDictionary<object, object>) PlinkoTestsHelper.EnumeratePHPArrayValues(body["match_player_stats"]).Select(matchPlayers => PlinkoTestsHelper.EnumeratePHPArrayValues(matchPlayers).Single()).Single();
 
         IDictionary<object, object> campaignInformation = (IDictionary<object, object>) playerRow["campaign_info"];
 
@@ -294,14 +294,4 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
 
         await databaseContext.SaveChangesAsync();
     }
-
-    /// <summary>
-    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
-    /// </summary>
-    private static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
-    {
-        IDictionary<object, object> dictionary => [.. dictionary.Values],
-        IEnumerable<object> values              => [.. values],
-        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
-    };
 }
