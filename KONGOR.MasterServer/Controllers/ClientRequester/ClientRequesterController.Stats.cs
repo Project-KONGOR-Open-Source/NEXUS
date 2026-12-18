@@ -238,8 +238,14 @@ public partial class ClientRequesterController
         int rankedWins = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out AccountStatistics? rankedStatistics) ? rankedStatistics.MatchesWon : 0;
         int rankedLosses = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out _) ? rankedStatistics?.MatchesLost ?? 0 : 0;
 
+        if (rankedStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, account.ID);
+
         int casualWins = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out AccountStatistics? casualStatistics) ? casualStatistics.MatchesWon : 0;
         int casualLosses = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out _) ? casualStatistics?.MatchesLost ?? 0 : 0;
+
+        if (casualStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, account.ID);
 
         ShowSimpleStatsResponse response = new ()
         {

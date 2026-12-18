@@ -739,6 +739,12 @@ public class MatchmakingGroup
             AccountStatistics? normalSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.Matchmaking);
             AccountStatistics? casualSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
 
+            if (normalSeasonStatistics is null)
+                Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, member.Account.ID);
+
+            if (casualSeasonStatistics is null)
+                Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, member.Account.ID);
+
             member.TMR = gameTypeStatistics?.SkillRating ?? 1500.0;
             member.GameTypeMatchCount = gameTypeStatistics?.MatchesPlayed ?? 0;
             member.NormalMedal = normalSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;

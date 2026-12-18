@@ -219,6 +219,36 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
         }
     }
 
+    [Test]
+    public async Task Show_Simple_Stats_Logs_A_Missing_Season_Statistics_Row_As_A_Bug()
+    {
+        (Account account, string cookie) = await SeedRankedAccount("season.bug@kongor.com", "SeasonBug");
+
+        using (IServiceScope scope = webApplicationFactory.Services.CreateScope())
+        {
+            MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+            await databaseContext.AccountStatistics.Where(statistics => statistics.AccountID == account.ID && statistics.Type == AccountStatisticsType.Matchmaking).ExecuteDeleteAsync();
+        }
+
+        RecordingLogger<ClientRequesterController> logger = new ();
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILogger<ClientRequesterController>>(logger)));
+
+        HttpResponseMessage response = await factory.CreateClient().PostAsync($"{ClientRequesterRoute}?f=show_simple_stats", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["cookie"]   = cookie,
+            ["nickname"] = account.Name
+        }));
+
+        await Assert.That(response.IsSuccessStatusCode).IsTrue();
+
+        List<string> errors = [.. logger.Entries.Where(entry => entry.Level is LogLevel.Error).Select(entry => entry.Message)];
+
+        await Assert.That(errors).IsEquivalentTo([$"[BUG] No Matchmaking Statistics Found For Account ID {account.ID}"]);
+    }
+
     /// <summary>
     ///     Seeds an account that has completed its ranked placement matches but is still in its casual placement matches, with an authenticated session.
     /// </summary>

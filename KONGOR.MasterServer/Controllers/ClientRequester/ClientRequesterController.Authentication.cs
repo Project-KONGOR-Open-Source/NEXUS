@@ -223,6 +223,12 @@ public partial class ClientRequesterController
         Dictionary<AccountStatisticsType, AccountStatistics> statisticsByType = await MerrickContext.AccountStatistics
             .Where(statistics => statistics.AccountID == account.ID).ToDictionaryAsync(statistics => statistics.Type);
 
+        if (statisticsByType.ContainsKey(AccountStatisticsType.Matchmaking) is false)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, account.ID);
+
+        if (statisticsByType.ContainsKey(AccountStatisticsType.MatchmakingCasual) is false)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, account.ID);
+
         SRPAuthenticationHandlers.StageTwoResponseParameters parameters = new ()
         {
             Account = account,

@@ -13,6 +13,12 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
         AccountStatistics? rankedNormalStatistics = statistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.Matchmaking);
         AccountStatistics? rankedCasualStatistics = statistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
 
+        if (rankedNormalStatistics is null)
+            Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, session.Account.ID);
+
+        if (rankedCasualStatistics is null)
+            Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, session.Account.ID);
+
         int? rankedNormalLeaderboardPosition = rankedNormalStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedNormalStatistics, CancellationToken.None);
         int? rankedCasualLeaderboardPosition = rankedCasualStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedCasualStatistics, CancellationToken.None);
 

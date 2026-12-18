@@ -23,6 +23,7 @@ global using KONGOR.MasterServer.Configuration.Plinko;
 global using KONGOR.MasterServer.Configuration.Store;
 global using KONGOR.MasterServer.Constants;
 global using KONGOR.MasterServer.Controllers.Announcements;
+global using KONGOR.MasterServer.Controllers.ClientRequester;
 global using KONGOR.MasterServer.Controllers.MessageOfTheDay;
 global using KONGOR.MasterServer.Controllers.ServerRequester;
 global using KONGOR.MasterServer.Controllers.StatisticsRequester;
