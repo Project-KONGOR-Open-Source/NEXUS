@@ -479,6 +479,40 @@ public sealed class CommittedRosterTests(ServiceContainerContext containerContex
     }
 
     /// <summary>
+    ///     A game client which is told that no match server was found may stop searching, although its group stays in the queue, where the broker matches it again on a later cycle.
+    /// </summary>
+    [Test]
+    public async Task A_Queued_Group_Without_An_Idle_Match_Server_Gets_No_Notice_And_Stays_Queued()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+        using ConnectedParty opponents = await ConnectedParty.Seed(host, memberCount: 2);
+
+        MatchmakingMatch match = CommittedMatch.Match(party, opponents);
+
+        bool spawned = await host.Services.GetServices<IHostedService>().OfType<MatchmakingService>().Single().TrySpawnMatch(match);
+
+        await Assert.That(spawned).IsFalse();
+
+        foreach (ConnectedPlayer player in party.Players.Concat(opponents.Players))
+        {
+            List<(ushort Command, ChatBuffer Frame)> frames = await ReadFrames(player);
+
+            await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_QUEUE_UPDATE && frame.Frame.ReadInt8() == Convert.ToByte(ChatProtocol.TMMUpdateType.TMM_GROUP_NO_SERVERS_FOUND))).IsFalse();
+        }
+
+        using (Assert.Multiple())
+        {
+            foreach (MatchmakingGroup group in match.GetAllGroups())
+            {
+                await Assert.That(group.IsQueued).IsTrue();
+                await Assert.That(group.MatchedUp).IsFalse();
+            }
+        }
+    }
+
+    /// <summary>
     ///     A co-op match locks nobody, but its match server waits for its players all the same.
     /// </summary>
     [Test]
