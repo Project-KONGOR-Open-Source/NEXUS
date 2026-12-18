@@ -6,21 +6,16 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Infrastructure;
 /// </summary>
 internal sealed class FakeMatchServerGameSocket : IAsyncDisposable
 {
-    /// <summary>
-    ///     A reply for a slot which is still connected to the match, as the match server gives while the slot account plays on from another machine.
-    ///     It lies midway between <see cref="MatchLockService.ConnectedSlotThreshold"/> and the largest possible reply, so that it reads as connected wherever the threshold lies.
-    /// </summary>
-    public const uint ConnectedSlotTimeRemaining = MatchLockService.ConnectedSlotThreshold + (uint.MaxValue - MatchLockService.ConnectedSlotThreshold) / 2;
-
     private const int QueryOffset = 40;
 
     private readonly UdpClient Socket;
     private readonly CancellationTokenSource Cancellation = new ();
     private readonly Task Listener;
 
-    private FakeMatchServerGameSocket(uint slotTimeRemaining)
+    private FakeMatchServerGameSocket(uint slotTimeRemaining, bool slotConnected)
     {
         SlotTimeRemaining = slotTimeRemaining;
+        SlotConnected = slotConnected;
         Socket = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
         Port = ((IPEndPoint) Socket.Client.LocalEndPoint!).Port;
         Listener = Listen();
@@ -30,13 +25,18 @@ internal sealed class FakeMatchServerGameSocket : IAsyncDisposable
 
     public uint SlotTimeRemaining { get; set; }
 
+    /// <summary>
+    ///     Whether the slot still has a connection, as it has while the slot account plays on from another machine, and for which the match server gives a time as ordinary as that of a slot without one.
+    /// </summary>
+    public bool SlotConnected { get; set; }
+
     public bool Answers { get; set; } = true;
 
     public int IgnoredRequestsRemaining { get; set; }
 
     public ConcurrentQueue<(int MatchID, int AccountID)> Requests { get; } = new ();
 
-    public static FakeMatchServerGameSocket Start(uint slotTimeRemaining) => new (slotTimeRemaining);
+    public static FakeMatchServerGameSocket Start(uint slotTimeRemaining, bool slotConnected = false) => new (slotTimeRemaining, slotConnected);
 
     private async Task Listen()
     {
@@ -65,9 +65,10 @@ internal sealed class FakeMatchServerGameSocket : IAsyncDisposable
                     continue;
                 }
 
-                byte[] response = new byte[48];
+                byte[] response = new byte[49];
                 response[43] = 0x6F;
                 BitConverter.TryWriteBytes(response.AsSpan(44), SlotTimeRemaining);
+                response[48] = SlotConnected ? (byte) 1 : (byte) 0;
 
                 await Socket.SendAsync(response, received.RemoteEndPoint, Cancellation.Token);
             }

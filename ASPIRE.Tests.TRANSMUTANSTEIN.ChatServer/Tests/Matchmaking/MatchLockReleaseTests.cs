@@ -114,7 +114,7 @@ public sealed class MatchLockReleaseTests(ServiceContainerContext containerConte
     }
 
     [Test]
-    public async Task Match_Aborted_Lifts_Every_Lock_On_The_Server()
+    public async Task Match_Aborted_Lifts_The_Locks_Of_That_Matchup()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
@@ -131,7 +131,7 @@ public sealed class MatchLockReleaseTests(ServiceContainerContext containerConte
     }
 
     [Test]
-    public async Task Terminating_A_Match_Server_Lifts_The_Locks_On_It()
+    public async Task Match_Aborted_For_Another_Matchup_Keeps_The_Locks()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
@@ -142,10 +142,107 @@ public sealed class MatchLockReleaseTests(ServiceContainerContext containerConte
 
         IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
-        // The Stale Host Reaper Terminates The Session Of A Hung Match Server In The Same Way
-        await Context.MatchServerChatSessions[lockedMatch.Lock.ServerID].Terminate(distributedCacheStore);
+        MatchLock sentinelLock = await SeedSentinelLock(distributedCacheStore, lockedMatch.Lock, sentMatchupID: lockedMatch.Lock.CorrelationID);
 
-        await Assert.That(await distributedCacheStore.GetMatchLock(lockedMatch.Lock.UserID)).IsNull();
+        try
+        {
+            await ChatTestProtocol.WriteFrame(lockedMatch.MatchServerConnection!.GetStream(), ChatTestProtocol.BuildMatchAborted(matchupID: sentinelLock.CorrelationID));
+
+            bool sentinelLifted = await ChatTestData.WaitUntilLockIsGone(host, sentinelLock.UserID, TimeSpan.FromSeconds(10));
+
+            // The Index Is Read In Any Order, So The Locked Match's Lock Is Only Judged Once A Later Frame Of The Match Server Has Been Handled
+            MatchLock laterSentinelLock = await SeedSentinelLock(distributedCacheStore, lockedMatch.Lock, sentMatchupID: lockedMatch.Lock.CorrelationID);
+
+            await ChatTestProtocol.WriteFrame(lockedMatch.MatchServerConnection!.GetStream(), ChatTestProtocol.BuildMatchEnded(matchupID: laterSentinelLock.CorrelationID));
+
+            bool laterSentinelLifted = await ChatTestData.WaitUntilLockIsGone(host, laterSentinelLock.UserID, TimeSpan.FromSeconds(10));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(sentinelLifted).IsTrue();
+                await Assert.That(laterSentinelLifted).IsTrue();
+                await Assert.That(await distributedCacheStore.GetMatchLock(lockedMatch.Lock.UserID)).IsNotNull();
+            }
+        }
+
+        finally
+        {
+            await distributedCacheStore.RemoveMatchLock(sentinelLock.UserID, sentinelLock.MatchID);
+        }
+    }
+
+    /// <summary>
+    ///     The abort names the match by its matchup ID, under which the match information of another match can be stored, because match information is stored under the match ID.
+    /// </summary>
+    [Test]
+    public async Task Match_Aborted_Keeps_The_Match_Information_Of_The_Match_Whose_ID_Equals_The_Matchup_ID()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
+
+        (int userID, int accountID, string accountName) = await SeedPlayer(host);
+
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
+
+        MatchInformation matchInformation = new ()
+        {
+            MatchID = lockedMatch.Lock.CorrelationID,
+            MatchName = "ANOTHER MATCH",
+            ServerID = lockedMatch.Lock.ServerID + 1,
+            ServerName = "ANOTHER SERVER",
+            HostAccountName = "HOST",
+            Map = "caldavar",
+            Version = Distributions.Version,
+            IsCasual = false,
+            MatchType = MatchType.AM_MATCHMAKING_CAMPAIGN,
+            MatchMode = PublicMatchMode.GAME_MODE_NORMAL
+        };
+
+        await distributedCacheStore.SetMatchInformation(matchInformation);
+
+        try
+        {
+            await ChatTestProtocol.WriteFrame(lockedMatch.MatchServerConnection!.GetStream(), ChatTestProtocol.BuildMatchAborted(matchupID: lockedMatch.Lock.CorrelationID));
+
+            bool lifted = await ChatTestData.WaitUntilLockIsGone(host, lockedMatch.Lock.UserID, TimeSpan.FromSeconds(10));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(lifted).IsTrue();
+                await Assert.That(await distributedCacheStore.GetMatchInformation(matchInformation.MatchID)).IsNotNull();
+            }
+        }
+
+        finally
+        {
+            await distributedCacheStore.RemoveMatchInformation(matchInformation.MatchID);
+        }
+    }
+
+    /// <summary>
+    ///     The stale host reaper terminates the session of a hung match server in the same way, and the match of one which may be hosting can still go on.
+    /// </summary>
+    [Test]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, false)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, false)]
+    public async Task Terminating_A_Match_Server_Keeps_The_Locks_On_It_Only_While_It_May_Be_Hosting(ChatProtocol.ServerStatus lastStatus, bool keepsLocks)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(120000);
+
+        (int userID, int accountID, string accountName) = await SeedPlayer(host);
+
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
+
+        await Context.MatchServerChatSessions[lockedMatch.Lock.ServerID].UpdateStatus(lastStatus).Terminate(distributedCacheStore);
+
+        await Assert.That(await distributedCacheStore.GetMatchLock(lockedMatch.Lock.UserID) is not null).IsEqualTo(keepsLocks);
     }
 
     private static async Task<(int UserID, int AccountID, string AccountName)> SeedPlayer(ChatServerHost host)

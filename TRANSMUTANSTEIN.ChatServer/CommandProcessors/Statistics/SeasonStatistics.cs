@@ -37,12 +37,10 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
     {
         double rating = statistics?.SkillRating ?? 1500.0;
         string placementMatchesData = statistics?.PlacementMatchesData ?? string.Empty;
-        bool isInPlacementPhase = statistics?.IsInPlacementPhase ?? false;
-
-        int rankLevel = isInPlacementPhase ? 0 : RankExtensions.CalculateCampaignLevel(rating);
+        Rank medal = statistics?.CurrentMedal() ?? Rank.NO_MEDAL;
 
         response.WriteFloat32((float) rating);                // TMM Rating
-        response.WriteInt32(rankLevel);                       // TMM Rank
+        response.WriteInt32((int) medal);                     // TMM Rank
         response.WriteInt32(statistics?.MatchesWon ?? 0);     // TMM Wins
         response.WriteInt32(statistics?.MatchesLost ?? 0);    // TMM Losses
         response.WriteInt32(0);                               // Ranked Win Streak // TODO: Implement Win Streak Tracking

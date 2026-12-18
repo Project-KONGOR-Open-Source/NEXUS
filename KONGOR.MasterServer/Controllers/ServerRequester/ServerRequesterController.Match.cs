@@ -2,6 +2,8 @@
 
 public partial class ServerRequesterController
 {
+    private const string NextMatchIDQuery = $"SELECT NEXT VALUE FOR [{MerrickContext.StatisticsSchema}].[{MerrickContext.MatchIDSequence}]";
+
     private async Task<IActionResult> HandleMatchStart()
     {
         string? session = Request.Form["session"];
@@ -47,7 +49,8 @@ public partial class ServerRequesterController
 
         DateTimeOffset timestampStarted = DateTimeOffset.UtcNow;
 
-        int matchID = timestampStarted.GetDeterministicInt32Hash();
+        // SQL Server Refuses "NEXT VALUE FOR" In A Derived Table, So The Query Runs As Written And Its Single Value Is Read On The Client
+        int matchID = await MerrickContext.Database.SqlQueryRaw<int>(NextMatchIDQuery).AsAsyncEnumerable().SingleAsync();
 
         MatchInformation matchInformation = new ()
         {
@@ -63,6 +66,9 @@ public partial class ServerRequesterController
             MatchMode = (PublicMatchMode) matchMode,
             TimestampStarted = timestampStarted
         };
+
+        // The Match Server's Earlier Matches Have Ended, So Their Match Information Now Expires
+        await DistributedCache.ExpireMatchInformationOfMatchServer(matchServer.ID);
 
         await DistributedCache.SetMatchInformation(matchInformation);
 

@@ -11,13 +11,11 @@ public class GroupLeave : ISynchronousCommandProcessor<ClientChatSession>
             A Matchmaking Group Leave Request Can Legitimately Arrive With No Matching Server-Side Group
 
             EXAMPLE:
-                A Solo Player's Group Is Removed The Moment Their Match Starts, Yet The Client Still Sends A Leave As It Connects To The Match Server
-                In This Case, The Lookup Returning NULL Is Therefore The Expected No-Op Here Rather Than An Error
+                A Solo Player's Group Is Removed The Moment Their Match Is Found, And A Player Can Be Kicked While Their Request Is Under Way
+                In Such A Case, Finding No Group To Leave Is Expected Here Rather Than An Error, And The Solo Player Still Gives The Match Up
         */
 
-        MatchmakingService
-            .GetMatchmakingGroup(session.Account.ID)?
-            .RemoveMember(session.Account.ID);
+        MatchmakingService.LeaveGroup(session.Account.ID);
     }
 }
 

@@ -55,6 +55,34 @@ public class MatchmakingService : BackgroundService, IDisposable
     public static MatchmakingGroup? GetMatchmakingGroupByMemberName(string memberName)
         => Groups.Values.SingleOrDefault(group => group.Members.Any(member => member.Account.Name.Equals(memberName)));
 
+    /// <summary>
+    ///     Removes the player from their group because their game client asked to leave it, and lets the player go from the match which the group was given, if the request is the player's own wish (see <see cref="MatchmakingGroup.Leave"/>) and the match has not been announced yet.
+    ///     The group of a player who queued alone is not registered any more once its match is found, so it is looked for in the active matches.
+    /// </summary>
+    public static void LeaveGroup(int accountID)
+    {
+        List<MatchmakingGroup> groups = GetMatchmakingGroup(accountID) is { } registeredGroup
+            ? [registeredGroup]
+            : [.. ActiveMatches.Values.SelectMany(match => match.GetAllGroups()).Where(group => group.Members.Any(member => member.Account.ID == accountID))];
+
+        foreach (MatchmakingGroup group in groups)
+        {
+            // The Match's State Lock Comes Before The Locks Of A Group, So The Match Is Only Told Once The Group Has Released Its Own
+            if (group.Leave(accountID) is { } matchGUID && ActiveMatches.TryGetValue(matchGUID, out MatchmakingMatch? match))
+                match.GiveUp(accountID);
+        }
+    }
+
+    /// <summary>
+    ///     Tells every active match that the player has entered a group, which the match was not given, so that a player who is committed to the match is sent to it once it is announced (see <see cref="MatchmakingMatch.EnterAnotherGroup"/>).
+    ///     No lock of a group may be held, because a match's state lock comes before those.
+    /// </summary>
+    internal static void EnterGroup(int accountID)
+    {
+        foreach (MatchmakingMatch match in ActiveMatches.Values)
+            match.EnterAnotherGroup(accountID);
+    }
+
     public static ConcurrentDictionary<int, MatchmakingGroup> SoloPlayerGroups
         => new (Groups.Where(group => group.Value.Members.Count == 1));
 
@@ -184,11 +212,11 @@ public class MatchmakingService : BackgroundService, IDisposable
 
     /// <summary>
     ///     Spawns a single match, isolating any failure so that it cannot abort sibling matches or the broker cycle.
-    ///     The match's groups are first re-validated at the commitment point, as a group can leave the queue or lose a member between the broker cycle snapshot and the spawn; a match that fails the re-validation is cancelled and its remaining groups are returned to the queue.
+    ///     The match's groups are first re-validated at the commitment point, as a group can leave the queue or lose a member between the broker cycle snapshot and the spawn; a match that fails the re-validation, or which a player leaves while its server is looked for, is cancelled and its remaining groups are returned to the queue.
     ///     When no server is available, the players are notified with a "No Servers Found" message and their groups are returned to the queue.
     ///     When the spawn fails unexpectedly, the failure is logged and the match's groups are returned to the queue so the broker re-matches them on a later cycle, without misreporting the failure to the players as a server-availability problem.
     /// </summary>
-    private async Task<bool> TrySpawnMatch(MatchmakingMatch match)
+    internal async Task<bool> TrySpawnMatch(MatchmakingMatch match)
     {
         try
         {
@@ -208,11 +236,7 @@ public class MatchmakingService : BackgroundService, IDisposable
             bool spawned = await SpawnMatch(match);
 
             if (spawned is false)
-            {
-                SendNoServersFound(match);
-
                 ReturnMatchGroupsToQueue(match);
-            }
 
             return spawned;
         }
@@ -337,20 +361,41 @@ public class MatchmakingService : BackgroundService, IDisposable
             group.MatchedUp = false;
             group.AssignedMatchGUID = null;
             group.AssignedTeamGUID = null;
+            group.AssignedLeaderAccountID = null;
         }
     }
 
     /// <summary>
-    ///     Cleans up every active match hosted by the given server. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
-    ///     Invoked when a match ends, is abandoned, or is aborted. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
+    ///     Cleans up every active match hosted by the given server, or only the one with the given correlation ID, when there is one. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
+    ///     Invoked when a match ends, is abandoned, is aborted, or is refused. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
     /// </summary>
-    public static void CleanUpMatchesForServer(int serverID)
+    public static void CleanUpMatchesForServer(int serverID, int? correlationID = null)
     {
-        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.AssignedServerID == serverID).ToList())
+        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && (correlationID is null || match.CorrelationID == correlationID)).ToList())
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 
-            ReturnMatchGroupsToAvailableState(match);
+            ReturnMatchGroupsToAvailableState(match, unannounced: match.TryAbandonUnannounced());
+        }
+    }
+
+    /// <summary>
+    ///     Cleans up, as <see cref="CleanUpMatchesForServer"/> does, every active match which was given to the match server through the given chat session and has not been announced.
+    ///     Invoked once that chat session has lost its entry in the pool, after which such a match can never be announced, because a match server handles the order to create a match in one go, and announces the match on the connection which brought the order.
+    ///     A match which was announced is left alone, because its match server hosts it whether it is connected or not.
+    /// </summary>
+    public static void ReleaseUnannouncedMatches(MatchServerChatSession session)
+    {
+        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.ServerSession == session).ToList())
+        {
+            if (match.TryAbandonUnannounced() is false)
+                continue;
+
+            ActiveMatches.TryRemove(match.GUID, out _);
+
+            ReturnMatchGroupsToAvailableState(match, unannounced: true);
+
+            Log.Warning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Whose Chat Session Ended Before It Announced The Match", match.GUID, match.AssignedServerID);
         }
     }
 
@@ -361,51 +406,41 @@ public class MatchmakingService : BackgroundService, IDisposable
     /// </summary>
     public static List<MatchmakingMatch> CleanUpAnnouncedMatchesForServer(int serverID)
     {
-        List<MatchmakingMatch> announcedMatches = [.. ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && match.State is MatchmakingMatchState.ServerAllocated)];
+        List<MatchmakingMatch> announcedMatches = [.. GetAnnouncedMatches(serverID)];
 
         foreach (MatchmakingMatch match in announcedMatches)
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 
-            ReturnMatchGroupsToAvailableState(match);
+            ReturnMatchGroupsToAvailableState(match, unannounced: false);
         }
 
         return announcedMatches;
     }
 
     /// <summary>
-    ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state.
-    ///     Solo-queued groups are disbanded silently (the client implicitly drops a solo group once it connects to the match).
-    ///     A pre-made party is kept alive so it can re-queue together.
+    ///     Returns every active match which the given server has announced.
     /// </summary>
-    private static void ReturnMatchGroupsToAvailableState(MatchmakingMatch match)
+    public static IEnumerable<MatchmakingMatch> GetAnnouncedMatches(int serverID)
+        => ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && match.State is MatchmakingMatchState.ServerAllocated);
+
+    /// <summary>
+    ///     Returns each group in an ended, abandoned, or aborted match to an available, re-queueable state, leaving alone every group which no longer belongs to the match.
+    ///     A group which queued alone was dropped when its match was found, and a pre-made party is kept alive, whatever remains of it, so it can re-queue together.
+    ///     The players of an unannounced match are told that its match server could not be joined, because nothing else takes their game clients off the "match found" screen.
+    /// </summary>
+    private static void ReturnMatchGroupsToAvailableState(MatchmakingMatch match, bool unannounced)
     {
+        void Release(MatchmakingGroupMember member)
+            => member.Session.SendMatchServerNotIdle(match.ArrangedMatchType, match.CorrelationID, match.ServerAddress ?? string.Empty, match.ServerPort ?? 0);
+
         foreach (MatchmakingGroup group in match.GetAllGroups())
-        {
-            foreach (MatchmakingGroupMember member in group.Members)
-                member.IsInGame = false;
-
-            group.MatchedUp = false;
-            group.AssignedMatchGUID = null;
-            group.AssignedTeamGUID = null;
-
-            // The Group Was Already Disbanded During The Match (For Example, Every Member Disconnected), So There Is Nothing Left To Reset Or Notify
-            if (group.Members.Count is 0)
-                continue;
-
-            // A Solo Queue Group Does Not Persist Across Matches (Groups Are Keyed By The Leader's Account ID)
-            if (group.Members.Count is 1)
-                Groups.TryRemove(group.Leader.Account.ID, out _);
-
-            // A Premade Party Persists So It Can Re-Queue Together; Refresh The Client's Party Interface To Reflect The Cleared In-Game State
-            else
-                group.MulticastUpdate(group.Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
-        }
+            group.ReturnFromMatch(match.GUID, unannounced ? Release : null);
     }
 
     /// <summary>
     ///     Spawns a match by allocating a server and sending CreateMatch to the game server.
-    ///     Player notifications are sent immediately. We don't wait for AnnounceMatch because some game server configurations use the HTTP path instead.
+    ///     The players are told at once that a match was found, and are only sent to it once the match server announces it, which is when it can accept them.
     /// </summary>
     private async Task<bool> SpawnMatch(MatchmakingMatch match)
     {
@@ -416,14 +451,46 @@ public class MatchmakingService : BackgroundService, IDisposable
         {
             _logger.LogWarning(@"No Available Server Found For Match GUID {MatchGUID}", match.GUID);
 
+            SendNoServersFound(match);
+
             return false;
         }
 
+        return SpawnMatchOnServer(match, server, serverSession);
+    }
+
+    /// <summary>
+    ///     Assigns the match server to the match and gives it the match through the given chat session, and releases the match again when that chat session has lost its entry in the pool meanwhile.
+    ///     Returns <see langword="false"/> when a player has left the match since its groups were claimed, in which case the match is not given to the match server.
+    /// </summary>
+    internal bool SpawnMatchOnServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
+    {
         // Assign Server To Match
         match.AssignedServerID = server.ID;
         match.ServerAddress = server.IPAddress;
         match.ServerPort = (ushort)server.Port;
+
+        lock (match.StateLock)
+        {
+            if (GiveMatchToServer(match, server, serverSession) is false)
+                return false;
+        }
+
+        // A Session Which Loses Its Entry In The Pool Only Releases The Matches Which Are In The Registry By Then, So One Which Lost It Before This Match Was There Is Looked For Here
+        if (Context.MatchServerChatSessions.GetValueOrDefault(server.ID) != serverSession)
+            ReleaseUnannouncedMatches(serverSession);
+
+        return true;
+    }
+
+    /// <summary>
+    ///     Records the match as active, sends it to the match server which was assigned to it, and tells its players, while the caller holds the match's <see cref="MatchmakingMatch.StateLock"/>.
+    ///     Returns <see langword="false"/>, and gives the match to nobody, when a player has left it since its groups were claimed.
+    /// </summary>
+    private bool GiveMatchToServer(MatchmakingMatch match, MatchServer server, MatchServerChatSession serverSession)
+    {
         match.State = MatchmakingMatchState.ServerAllocating;
+        match.ServerSession = serverSession;
 
         // Report The Allocated Server's Actual Region To The Players
         if (string.IsNullOrWhiteSpace(server.Location) is false)
@@ -432,11 +499,25 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Store Match In Active Matches Registry
         ActiveMatches.TryAdd(match.GUID, match);
 
-        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It
+        // Snapshot The Roster Which CreateMatch Commits, So That A Player Who Leaves Their Group Or The Chat Server Before The Match Is Announced Is Still Locked To It, And Is Sent To It Unless They Gave It Up
         match.CommitRoster();
 
+        ChatBuffer createMatch = BuildCreateMatch(match);
+
+        // A Player Who Has Left While The Match Server Was Looked For Is Missing From The Roster And CreateMatch, And The Check Follows Both, So That A Player Who Leaves After It Is In Both
+        if (TryClaimMatchGroups(match) is false)
+        {
+            _logger.LogInformation(@"Match GUID {MatchGUID} Was Not Given To Match Server ID ""{MatchServerID}"" Because A Group Left The Queue Or Changed Composition", match.GUID, server.ID);
+
+            match.State = MatchmakingMatchState.Abandoned;
+
+            ActiveMatches.TryRemove(match.GUID, out _);
+
+            return false;
+        }
+
         // Send CreateMatch Command To The Game Server
-        SendCreateMatch(match, serverSession);
+        serverSession.Send(createMatch);
 
         _logger.LogInformation(@"CreateMatch Sent: MatchGUID={MatchGUID}, ServerID={MatchServerID}, Server={MatchServerAddress}:{MatchServerPort}",
             match.GUID, server.ID, match.ServerAddress, match.ServerPort);
@@ -472,7 +553,7 @@ public class MatchmakingService : BackgroundService, IDisposable
                 // A Solo Queue Group Does Not Persist Once The Match Starts; Disband It Server-Side (The Client Implicitly Drops It When It Connects To The Match), So No Update Is Broadcast
                 if (group.Members.Count is 1)
                 {
-                    Groups.TryRemove(group.Leader.Account.ID, out _);
+                    group.Unregister();
 
                     continue;
                 }
@@ -499,9 +580,9 @@ public class MatchmakingService : BackgroundService, IDisposable
     }
 
     /// <summary>
-    ///     Sends NET_CHAT_GS_CREATE_MATCH (0x1502) to the game server to set up the match.
+    ///     Builds NET_CHAT_GS_CREATE_MATCH (0x1502), which tells the game server to set up the match.
     /// </summary>
-    private static void SendCreateMatch(MatchmakingMatch match, MatchServerChatSession serverSession)
+    private static ChatBuffer BuildCreateMatch(MatchmakingMatch match)
     {
         // Determine Match Type Using The Centralised Mapping On MatchmakingMatch
         byte matchType = (byte)match.ArrangedMatchType;
@@ -612,8 +693,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         Log.Debug(@"CreateMatch Packet: MatchType={MatchType}, CorrelationID={CorrelationID}, PlayerCount={PlayerCount}, GroupCount={GroupCount}, PacketSize={PacketSize}",
             matchType, match.CorrelationID, totalPlayers, groupIDs.Count, createMatch.Size);
 
-        // Send To Game Server
-        serverSession.Send(createMatch);
+        return createMatch;
     }
 
     /// <summary>
@@ -650,7 +730,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         return new MatchInformation
         {
             MatchID = matchID,
-            MatchName = $"TMM Match #{matchID}",
+            MatchName = $"TMM Match #{matchID:D10}",
             ServerID = server.ID,
             ServerName = server.Name,
             HostAccountName = server.HostAccountName,

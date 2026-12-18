@@ -49,10 +49,10 @@ public partial class ServerRequesterController
             return Unauthorized($@"The Built-In ""{OOTB.Accounts.OPERATOR.Name}"" Account Cannot Host On The Production Server; Create A Dedicated Host Account");
         }
 
-        int matchServerManagerID = hostAccountName.GetDeterministicInt32Hash();
+        int matchServerManagerID = DeriveHostID(account);
 
         // Re-Adopt Any Of This Manager's Match Servers Which Are Still Registered, So That A Manager Re-Authenticating After Being Reaped Recovers Its Child List Instead Of Resetting It And Losing Track Of Servers Which Are Still Live
-        HashSet<int> matchServerIDs = [.. (await DistributedCache.GetMatchServersByAccountName(hostAccountName))
+        HashSet<int> matchServerIDs = [.. (await DistributedCache.GetMatchServersByAccountName(account.Name))
             .Where(matchServer => matchServer.MatchServerManagerID == matchServerManagerID).Select(matchServer => matchServer.ID)];
 
         MatchServerManager matchServerManager = new ()
@@ -64,7 +64,7 @@ public partial class ServerRequesterController
             IPAddress = Request.HttpContext.Connection.RemoteIpAddress.MapToIPv4().ToString()
         };
 
-        await DistributedCache.SetMatchServerManager(hostAccountName, matchServerManager);
+        await DistributedCache.SetMatchServerManager(matchServerManager);
 
         string chatServerHost = Environment.GetEnvironmentVariable("CHAT_SERVER_HOST")
             ?? throw new NullReferenceException("Chat Server Host Is NULL");
@@ -132,7 +132,7 @@ public partial class ServerRequesterController
         // Linux Match Server Managers Start A Copy-On-Write Master (HON's "cowmaster") Which Authenticates With An Empty Server Instance, And Then Fork Every Match Server From It
         bool isCopyOnWriteMaster = serverInstance.Length is 0;
 
-        // Match Server Managers Number Their Match Servers From One Without Padding, So Zero And Zero-Padded Numbers Are Not Valid Server Instances, And The Server ID Is Derived From The Raw Login
+        // Match Server Managers Number Their Match Servers From One Without Padding, So Zero And Zero-Padded Numbers Are Not Valid Server Instances, And The Server ID Is Derived From The Raw Server Instance
         bool serverInstanceIsValid = int.TryParse(serverInstance, NumberStyles.None, CultureInfo.InvariantCulture, out int serverInstanceNumber) && serverInstanceNumber > 0 && serverInstance.StartsWith('0') is false;
 
         if (isCopyOnWriteMaster is false && serverInstanceIsValid is false)
@@ -197,7 +197,7 @@ public partial class ServerRequesterController
             return Unauthorized($@"The Built-In ""{OOTB.Accounts.OPERATOR.Name}"" Account Cannot Host On The Production Server; Create A Dedicated Host Account");
         }
 
-        MatchServerManager? matchServerManager = (await DistributedCache.GetMatchServerManagersByAccountName(hostAccountName)).SingleOrDefault();
+        MatchServerManager? matchServerManager = (await DistributedCache.GetMatchServerManagersByAccountName(account.Name)).SingleOrDefault();
 
         // The Copy-On-Write Master Is A Non-Joinable Match Server: It Needs A Session To Finish Starting Up, But It Never Hosts A Match, So It Is Registered Apart From The Match Servers, Where No Server List, Matchmaking, Or Match Server Look-Up Finds It; Each Match Server Forked From It Authenticates With Its Own Server Instance
         if (isCopyOnWriteMaster)
@@ -213,7 +213,7 @@ public partial class ServerRequesterController
             {
                 HostAccountID = account.ID,
                 HostAccountName = account.Name,
-                ID = serverIdentifier.GetDeterministicInt32Hash(),
+                ID = DeriveHostID(account, serverInstance),
                 Name = serverName,
                 MatchServerManagerID = matchServerManager?.ID,
                 IPAddress = serverIPAddress,
@@ -244,7 +244,7 @@ public partial class ServerRequesterController
         {
             HostAccountID = account.ID,
             HostAccountName = account.Name,
-            ID = serverIdentifier.GetDeterministicInt32Hash(),
+            ID = DeriveHostID(account, serverInstance),
             Name = serverName,
             MatchServerManagerID = matchServerManager?.ID,
             Instance = serverInstanceNumber,
@@ -256,7 +256,7 @@ public partial class ServerRequesterController
 
         MatchServer? replacedMatchServer = await DistributedCache.GetMatchServerByID(matchServer.ID);
 
-        await DistributedCache.SetMatchServer(hostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
 
         // A Match Server Renews Its Session From The Same Address And Port After Every Match, Which Is Expected And Not Warned About
         // A Replacement From A Different Address Or Port Means That Two Processes Share One Login, And Each Then Replaces The Other's Session, So That They Take Turns Being Told To Authenticate Again
@@ -267,8 +267,7 @@ public partial class ServerRequesterController
         }
 
         // A Match Server Authenticates Again After Every Match And Whenever Its Session Is Renewed, So It Is Only Added To Its Manager When It Is Not Already Listed
-        if (matchServerManager is not null && matchServerManager.MatchServerIDs.Add(matchServer.ID))
-            await DistributedCache.SetMatchServerManager(hostAccountName, matchServerManager);
+        await DistributedCache.AddMatchServerToItsManager(matchServer);
 
         // TODO: Implement Verifier In Description (If The Server Is A COMPEL Server, It Will Have A Verifier In The Description)
         // INFO: The Server Manager Doesn't Send Descriptions, So Use Name Instead Since We Can Override Them Anyway Via Remote Command (svr_name) On TCP Handshake
@@ -278,6 +277,13 @@ public partial class ServerRequesterController
 
         return Ok(ServerAuthenticationResponse(matchServer.Cookie, matchServer.ID));
     }
+
+    /// <summary>
+    ///     Derives the ID of a match server manager from its host account, or that of a match server, or of a copy-on-write master, whose server instance is empty, from its host account and its server instance.
+    ///     The ID comes from the host account's name as the account stores it, like the key of the host's registration, so that a host whose login changes its letter case keeps its ID.
+    /// </summary>
+    private static int DeriveHostID(Account account, string? serverInstance = null)
+        => (serverInstance is null ? account.Name : $"{account.Name}:{serverInstance}").GetDeterministicInt32Hash();
 
     /// <summary>
     ///     Builds the "new_session" response, which gives a match server, or a copy-on-write master, its session cookie, its server ID, and the chat server to connect to.
@@ -528,9 +534,11 @@ public partial class ServerRequesterController
                 copyOnWriteMaster.Status = (ServerStatus) int.Parse(connectionState);
                 copyOnWriteMaster.TimestampLastHeartbeat = DateTimeOffset.UtcNow;
 
-                await DistributedCache.SetCopyOnWriteMaster(copyOnWriteMaster);
+                if (await DistributedCache.UpdateCopyOnWriteMasterRegistration(copyOnWriteMaster))
+                    return Ok();
 
-                return Ok();
+                Logger.LogInformation(@"The Heartbeat Of Copy-On-Write Master ID ""{CopyOnWriteMasterID}"" For Host Account ""{HostAccountName}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie",
+                    copyOnWriteMaster.ID, copyOnWriteMaster.HostAccountName);
             }
 
             // A Session Which Is Not Registered Belongs To A Match Server Which Was Reaped Or Replaced, Or Whose Registration Was Lost, So The Match Server Is Told To Authenticate Again
@@ -542,7 +550,12 @@ public partial class ServerRequesterController
 
         // TODO: Put All The Other Data In The Server Model
 
-        await DistributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        if (await DistributedCache.UpdateMatchServerRegistration(matchServer) is false)
+        {
+            Logger.LogInformation(@"The Heartbeat Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie", matchServer.ID);
+
+            return Ok(ServerAuthenticationFailureResponse());
+        }
 
         /*
             The "new" Parameter Is Only Sent On The First Heartbeat After "StartGame" Loads A New World
@@ -569,10 +582,10 @@ public partial class ServerRequesterController
             // Regular Heartbeat — The Server May Be Idle (Sleeping/No World) Or In An Active Match That Was Already Initialised
             MatchInformation? matchInformation = await DistributedCache.GetMatchInformationByMatchServerSessionCookie(session);
 
+            // The Map Stays As The Match Started On It, Because The Heartbeats Of A Match Server Whose Match Has Ended Name No Map, Or The Next World's, While The Map Tells A MidWars Match From A Reborn One For A Leaver Report Sent Late
             if (matchInformation is not null)
             {
                 matchInformation.ConnectedPlayersCount = int.Parse(connectionsCount);
-                matchInformation.Map = map;
 
                 await DistributedCache.SetMatchInformation(matchInformation);
             }

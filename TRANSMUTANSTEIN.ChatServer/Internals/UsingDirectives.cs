@@ -13,8 +13,9 @@ global using ASPIRE.Common.Extensions.Services;
 global using KONGOR.MasterServer.Configuration;
 global using KONGOR.MasterServer.Configuration.Matchmaking;
 global using KONGOR.MasterServer.Extensions.Cache;
-global using KONGOR.MasterServer.Models.ServerManagement;
 global using KONGOR.MasterServer.Handlers.SRP;
+global using KONGOR.MasterServer.Helpers.Stats;
+global using KONGOR.MasterServer.Models.ServerManagement;
 
 global using MERRICK.DatabaseContext.Entities.Core;
 global using MERRICK.DatabaseContext.Entities.Relational;
@@ -29,6 +30,7 @@ global using Microsoft.AspNetCore.Hosting.Server;
 global using Microsoft.AspNetCore.Hosting.Server.Features;
 global using Microsoft.AspNetCore.HttpOverrides;
 global using Microsoft.AspNetCore.Server.Kestrel.Core;
+global using Microsoft.Data.SqlClient;
 global using Microsoft.EntityFrameworkCore;
 global using Microsoft.EntityFrameworkCore.Diagnostics;
 global using Microsoft.Extensions.Diagnostics.HealthChecks;

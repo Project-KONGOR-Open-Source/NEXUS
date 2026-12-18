@@ -25,7 +25,7 @@ public static class MasteryBoostEligibility
         if (mastery.GetHeroLevelByHeroIdentifier(participant.HeroIdentifier) >= Mastery.MaximumMasteryLevel)
             return new MasteryBoostRejection(1, "Hero Mastery Boosts Cannot Be Applied To A Hero At The Maximum Mastery Level");
 
-        // Match IDs Are Not Chronological, So The Most Recent Mastery Match Is Resolved By The Recorded Timestamp, With The Participant Record As A Deterministic Tie-Breaker
+        // The Most Recent Mastery Match Is Resolved By The Recorded Timestamp, With The Participant Record As A Deterministic Tie-Breaker
         int mostRecentMasteryMatchID = await databaseContext.MatchParticipantStatistics
             .Where(statistics => statistics.AccountID == participant.AccountID && statistics.MasteryProgression != null)
             .Join(databaseContext.MatchStatistics, statistics => statistics.MatchID, match => match.MatchID, (statistics, match) => new { statistics.ID, statistics.MatchID, match.TimestampRecorded })

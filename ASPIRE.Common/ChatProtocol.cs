@@ -276,6 +276,7 @@ public static class ChatProtocol
         public const ushort NET_CHAT_GS_REMOTE_COMMAND                     = 0x1504; // Execute A Command On The Match Server
         public const ushort NET_CHAT_GS_OPTIONS                            = 0x1505; // Options To Set CVARs
         public const ushort NET_CHAT_GS_DYNAMIC_PRODUCTS                   = 0x1506;
+        public const ushort NET_CHAT_GS_LEAVER_RECORDED                    = 0x1507; // Acknowledge That A Reported Leaver Was Handled, So That The Match Server Does Not Send The Report Again After Its Next Reconnection To The Chat Server
     }
 
     public static class ServerManagerToChatServer
@@ -417,7 +418,9 @@ public static class ChatProtocol
         TMMFTJR_BANNED,             // The Account Is Banned From Matchmaking
         TMMFTJR_LOBBY_FULL,
         TMMFTJR_WRONG_PASSWORD,
-        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE
+        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE,
+        TMMFTJR_MATCH_LOCK,         // The User Is Locked To A Match In Progress
+        TMMFTJR_GROUP_DISBANDED     // The Matchmaking Group Does Not Exist Any More
     };
 
     public enum ScheduledMatchUpdateType

@@ -38,12 +38,6 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     internal const string RefusalLiftedMessage = "Your match lock has lifted, because you can no longer return to your last match. Please try again.";
 
     /// <summary>
-    ///     The reply to the reconnect query above which the slot is still connected to the match.
-    ///     The match server answers the time left before the slot is terminated, which is the largest possible time less the game time while the slot is connected, and only the remaining disconnect allowance once it has disconnected, so the middle of the range tells the two apart.
-    /// </summary>
-    internal const uint ConnectedSlotThreshold = uint.MaxValue / 2;
-
-    /// <summary>
     ///     The notice to another account of the locked user, which is not sent back, because only the account which holds the slot can return to the match.
     /// </summary>
     internal static string OtherAccountMessage(string slotAccountNameWithClanTag)
@@ -60,6 +54,11 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     /// </summary>
     internal static string InviteeLockedMessage(string inviteeNameWithClanTag)
         => $@"""{inviteeNameWithClanTag}"" is under a match lock until their match in progress ends, so they cannot join your group.";
+
+    /// <summary>
+    ///     The notice to a player who is not with their group any more when the match which was found for it starts, and who is sent to the match, locked to it or not.
+    /// </summary>
+    internal const string MatchStartedMessage = "The match which was found for you has started, and it still has your place. Sending you to it.";
 
     /// <summary>
     ///     How often a player whose return is pending is reminded to return, which is also how long a verification of the lock is trusted.
@@ -114,27 +113,94 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             if (IsExempt(member.Account))
                 continue;
 
-            MatchLock matchLock = new ()
-            {
-                UserID = member.Account.User.ID,
-                AccountID = member.Account.ID,
-                AccountName = member.Account.Name,
-                AccountNameWithClanTag = member.Account.NameWithClanTag,
-                MatchID = matchID,
-                CorrelationID = match.CorrelationID,
-                ArrangedMatchType = match.ArrangedMatchType,
-                ServerID = serverID,
-                ServerAddress = serverAddress,
-                ServerPort = serverPort,
-                TimestampStarted = now
-            };
-
-            await distributedCacheStore.SetMatchLock(matchLock);
+            await distributedCacheStore.SetMatchLock(CreateMatchLock(match, member, matchID, serverID, serverAddress, serverPort, now));
 
             lockedPlayerCount++;
         }
 
         logger.LogInformation(@"Locked {LockedPlayerCount} Player(s) To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}""", lockedPlayerCount, matchID, serverID);
+    }
+
+    /// <summary>
+    ///     Sends every committed player who was not sent to the announced match with their group to it, because the match server keeps a place for each committed player and waits for them all.
+    ///     A player who gave the match up is let go, although the match server then cancels the match once it has waited for them, and is sent back only when they next try to play, if they are locked.
+    ///     The player is sent as a locked player is sent back, so the send is repeated until the player joins the match, the lock no longer holds, or the return expires.
+    ///     A player who is never locked, or whose lock could not be written, is sent once, as a player who is sent with their group is.
+    ///     A player without a chat session is not sent, and a locked one is sent back when they next try to play.
+    /// </summary>
+    /// <param name="match">The match which its match server has announced.</param>
+    /// <param name="matchID">The ID of the match.</param>
+    /// <param name="serverID">The ID of the match server.</param>
+    /// <param name="serverAddress">The address to which the other players were sent.</param>
+    /// <param name="serverPort">The port to which the other players were sent.</param>
+    /// <param name="sentSessions">The chat sessions which were sent to the match with their groups.</param>
+    public void SendAbsentRoster(MatchmakingMatch match, int matchID, int serverID, string serverAddress, ushort serverPort, IReadOnlySet<ClientChatSession> sentSessions)
+    {
+        foreach (MatchmakingGroupMember member in match.CommittedRoster)
+        {
+            // The Session Is Looked Up Rather Than Taken From The Roster, Because A Player Whose Chat Connection Dropped And Returned Has A New One
+            if (Context.ClientChatSessions.TryGetValue(member.Account.Name, out ClientChatSession? session) is false || sentSessions.Contains(session))
+                continue;
+
+            if (match.HasGivenUp(member.Account.ID))
+            {
+                logger.LogInformation(@"Not Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Because It Left Its Group By Its Own Request Before The Match Was Announced",
+                    session.Account.NameWithClanTag, matchID, serverID);
+
+                continue;
+            }
+
+            DateTimeOffset now = DateTimeOffset.UtcNow;
+
+            MatchLock matchLock = CreateMatchLock(match, member, matchID, serverID, serverAddress, serverPort, now);
+
+            MatchLockReturn matchLockReturn = new (matchID, now + ReturnWindow) { LastVerified = now, LastNotified = now };
+
+            // The Player's Own Attempt To Play Can Have Started The Return Already, Since The Lock Was Written
+            if (TryStartReturn(session, matchLock, matchLockReturn) is false)
+                continue;
+
+            session.SendNotice(MatchmakingGroup.MessageSenderName, MatchStartedMessage);
+
+            logger.LogInformation(@"Sending Account ""{AccountName}"" To Match ID ""{MatchID}"" On Match Server ID ""{MatchServerID}"", Although It Is Not With Its Group Any More",
+                session.Account.NameWithClanTag, matchID, serverID);
+
+            _ = RemindToReturn(session, matchLock, matchLockReturn);
+        }
+    }
+
+    private static MatchLock CreateMatchLock(MatchmakingMatch match, MatchmakingGroupMember member, int matchID, int serverID, string serverAddress, ushort serverPort, DateTimeOffset timestampStarted) => new ()
+    {
+        UserID = member.Account.User.ID,
+        AccountID = member.Account.ID,
+        AccountName = member.Account.Name,
+        AccountNameWithClanTag = member.Account.NameWithClanTag,
+        MatchID = matchID,
+        CorrelationID = match.CorrelationID,
+        ArrangedMatchType = match.ArrangedMatchType,
+        ServerID = serverID,
+        ServerAddress = serverAddress,
+        ServerPort = serverPort,
+        TimestampStarted = timestampStarted
+    };
+
+    /// <summary>
+    ///     Makes the given return the pending one, in place of any for another match or which has expired, unless a return to the lock's match is pending already, and returns whether it did.
+    /// </summary>
+    private static bool TryStartReturn(ClientChatSession session, MatchLock matchLock, MatchLockReturn matchLockReturn)
+    {
+        MatchLockReturn? pendingReturn;
+
+        do
+        {
+            pendingReturn = session.PendingMatchLockReturn;
+
+            if (IsContinuable(pendingReturn, matchLock))
+                return false;
+        }
+        while (session.TryReplacePendingMatchLockReturn(pendingReturn, matchLockReturn) is false);
+
+        return true;
     }
 
     /// <summary>
@@ -169,7 +235,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     ///     A refused player is told why, and the account which holds the slot is sent back to the locked match and reminded to return until it does, unless the game client reports being in a game, in which case it is refused and left undisturbed.
     ///     A relayed refusal, of the server list or of a client connection which the locked account makes on another match server or another account of its user makes on any, proves that the game client is trying to play elsewhere, so it is always sent back, whatever the game client reports.
     ///     While the slot account is still connected to the match from another machine, it is told to close the game there instead, and is sent back only once that connection has left.
-    ///     A refused queue or group join which does not send the player back at once is answered with the game client's "Temporary Ban" popup before the notice, and the player leaves its group, because the game client's matchmaking screen covers the chat in which the notice appears.
+    ///     A refused queue or group join which does not send the player back at once is answered with the game client's "Match Lock" popup before the notice, and the player leaves its group, because the game client's matchmaking screen covers the chat in which the notice appears.
     ///     While a return to the same match is pending, an attempt neither starts another return nor queries the match server again within <see cref="ReturnResendInterval"/> of the last verification, and the player is told why again only once <see cref="NoticeRepeatInterval"/> has passed since the last notice.
     /// </summary>
     /// <param name="session">The chat session of the player whose attempt to play another game is decided.</param>
@@ -217,11 +283,11 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         bool isSlotAccount = matchLock.AccountID == session.Account.ID;
 
-        // Only A Slot Account Which This Attempt Sends Back At Once Releases Its Matchmaking Screen By Itself, So Every Other Refused Queue Or Group Join Gets The "Temporary Ban" Popup Before Its Notice, Even When The Notice Repeat Interval Holds The Notice Back
+        // Only A Slot Account Which This Attempt Sends Back At Once Releases Its Matchmaking Screen By Itself, So Every Other Refused Queue Or Group Join Gets The "Match Lock" Popup Before Its Notice, Even When The Notice Repeat Interval Holds The Notice Back
         if (continuedReturn is not null)
         {
             if (matchmaking)
-                RefuseMatchmaking(session, matchLock);
+                RefuseMatchmaking(session);
 
             ContinueReturn(session, matchLock, isSlotAccount, continuedReturn, verdict, verificationIsDue);
 
@@ -243,7 +309,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
             if (IsContinuable(concurrentReturn, matchLock))
             {
                 if (matchmaking)
-                    RefuseMatchmaking(session, matchLock);
+                    RefuseMatchmaking(session);
 
                 ContinueReturn(session, matchLock, isSlotAccount, concurrentReturn, verdict, verified: true);
 
@@ -257,7 +323,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
                     session.Account.NameWithClanTag, matchLock.MatchID);
 
                 if (matchmaking)
-                    RefuseMatchmaking(session, matchLock);
+                    RefuseMatchmaking(session);
 
                 Notify(session, matchLock, isSlotAccount, verdict);
 
@@ -266,7 +332,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         }
 
         if (matchmaking && (isSlotAccount is false || slotConnected))
-            RefuseMatchmaking(session, matchLock);
+            RefuseMatchmaking(session);
 
         Notify(session, matchLock, isSlotAccount, verdict);
 
@@ -326,11 +392,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         // A Sent-Back Member's Game Client Keeps Its Party, And A Member In A Game Gets No Frame, So Only A Group Update Which Unreadies The Party Releases The Matchmaking Screens Of The Members Which Remain
         if (recipients.Count > 0)
-        {
-            group.UnloadAndUnreadyMembers();
-
-            group.MulticastUpdate(group.Leader.Account.ID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE, isRecipient: member => recipients.Contains(member));
-        }
+            group.ReleaseLoadingScreens(member => recipients.Contains(member));
 
         // Every Member Which The Party Had When The Queue Started, The Leader And The Refused Members Included, Is Told About Each Refused Member, So That Nobody Blames The Leader For The Queue Not Starting
         foreach (MatchmakingGroupMember refusedMember in refusedMembers)
@@ -420,7 +482,8 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     }
 
     /// <summary>
-    ///     Ends the pending return when the game client reports joining the locked match server, which it reports only once it is loading there, so that its connection was accepted.
+    ///     Ends the pending return when the game client reports joining the locked match server, which it reports once it is loading there, so that its connection was accepted.
+    ///     It reports joining while it is still connecting only when it is ordered to load the matchmaking map meanwhile, and a party with a locked member is refused before it is ordered to.
     ///     Joining any other match server leaves the return and its reminders in place.
     /// </summary>
     public async Task EndReturnOnJoiningGame(ClientChatSession session, string serverAddress)
@@ -494,22 +557,22 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
     /// <summary>
     ///     Reads the reply to the reconnect query with the game phase which the match server last reported, which is <see langword="null"/> when it is unknown.
-    ///     The reply is the time remaining on the player's slot, which is <see langword="null"/> when the match server did not answer, and above <see cref="ConnectedSlotThreshold"/> while the slot is still connected.
+    ///     The reply is the state of the player's slot, which is <see langword="null"/> when the match server did not answer.
     /// </summary>
-    internal static MatchLockVerdict EvaluateSlot(GamePhase? lastReportedGamePhase, uint? slotTimeRemaining)
+    internal static MatchLockVerdict EvaluateSlot(GamePhase? lastReportedGamePhase, MatchSlotState? slotState)
     {
-        if (slotTimeRemaining is null)
+        if (slotState is not { } slot)
             return MatchLockVerdict.LiftSlotUnconfirmed;
 
         // The Match Server Ignores Another Connection Of An Account Which Is Still Connected, So The Player Waits For That Connection To Leave, Whatever The Phase
-        if (slotTimeRemaining > ConnectedSlotThreshold)
+        if (slot.Connected)
             return MatchLockVerdict.WaitForSlot;
 
-        if (slotTimeRemaining > 0)
+        if (slot.TimeRemaining > 0)
             return MatchLockVerdict.SendBack;
 
         // Pick Phases Only Ever Precede Hero Loading, So From These Phases A Slot Without Time Remaining Can Only Have Been Removed Or Have Outlived Its Match
-        // In Any Other Phase, Or An Unknown One, The Match Server May Answer Zero To Everyone, And A Reported Phase May Be Stale By One Status Interval, So The Lock Is Never Lifted During A Pick Phase
+        // A Match Which Waits For Its Players Answers Zero To Everyone, And A Reported Phase May Be Stale By One Status Interval, So The Lock Is Never Lifted Before Hero Loading Or In An Unknown Phase
         return lastReportedGamePhase switch
         {
             GamePhase.GAME_PHASE_HERO_LOADING => MatchLockVerdict.LiftSlotGone,
@@ -527,18 +590,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     internal static bool KeepsLock(MatchLockVerdict verdict) => verdict is MatchLockVerdict.SendBack or MatchLockVerdict.WaitForSlot;
 
     /// <summary>
-    ///     The whole seconds left until the match lock's safety limit, which the game client's "Temporary Ban" popup counts down, and zero once the limit has passed.
-    ///     The seconds are rounded up, so that a lock with a fraction of a second left still shows one.
-    /// </summary>
-    internal static uint BanSecondsRemaining(MatchLock matchLock, DateTimeOffset now)
-    {
-        TimeSpan timeRemaining = matchLock.TimestampExpires - now;
-
-        return timeRemaining > TimeSpan.Zero ? (uint) Math.Ceiling(timeRemaining.TotalSeconds) : 0;
-    }
-
-    /// <summary>
-    ///     Queries the match server for the time remaining on the player's slot, and reads the reply with the game phase which the match server last reported.
+    ///     Queries the match server for the state of the player's slot, and reads the reply with the game phase which the match server last reported.
     ///     An unanswered query is logged as lifting the lock only when <paramref name="unconfirmedSlotLifts"/> holds, because a waiting return, and an invite to the player, keep the lock through it.
     /// </summary>
     private async Task<MatchLockVerdict> VerifySlot(MatchLock matchLock, MatchServer? registeredServer, MatchServerChatSession? serverSession, bool unconfirmedSlotLifts)
@@ -546,16 +598,25 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         IPEndPoint? gameEndPoint = ResolveGameEndPoint(matchLock, registeredServer, serverSession);
 
         // Without A Chat Session, The Match Server Has No Reported Phase Which Is Known To Be Current
-        // The Phase Is Read Before The Query, Because A Status Reported During The Query's Retries Could Pair A Zero Given During A Pick Phase With A Later Phase And Lift The Lock During That Pick Phase
+        // The Phase Is Read Before The Query, Because A Status Reported During The Query's Retries Could Pair A Zero Given While The Match Waits For Its Players With A Later Phase And Lift The Lock Then
         GamePhase? lastReportedGamePhase = serverSession is null ? null : (GamePhase) serverSession.Metadata.GamePhase;
 
-        uint? slotTimeRemaining = gameEndPoint is null ? null : await reconnectQuery.QuerySlotTimeRemaining(gameEndPoint, matchLock.MatchID, matchLock.AccountID);
+        MatchSlotState? slotState = gameEndPoint is null ? null : await reconnectQuery.QuerySlotState(gameEndPoint, matchLock.MatchID, matchLock.AccountID);
 
         string gamePhaseName = lastReportedGamePhase?.ToString() ?? "Unknown";
 
-        MatchLockVerdict verdict = EvaluateSlot(lastReportedGamePhase, slotTimeRemaining);
+        MatchLockVerdict verdict = EvaluateSlot(lastReportedGamePhase, slotState);
 
-        if (slotTimeRemaining is null)
+        // A Match Server Which Has Taken The Port Of One Which Died Answers Without Any Time For The Locked Match, As A Match Server Does Whose Match Still Waits For Its Players
+        if (serverSession is null && registeredServer is not null && slotState is { Connected: false, TimeRemaining: 0 } && await AnotherServerHoldsThePort(registeredServer))
+        {
+            logger.LogInformation(@"Lifting The Match Lock Of Account ""{AccountName}"" On Match ID ""{MatchID}"", Because Another Match Server Has Taken The Port Of Match Server ID ""{MatchServerID}""",
+                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID);
+
+            return MatchLockVerdict.LiftServerGone;
+        }
+
+        if (slotState is null)
         {
             if (UnreachableServerIDs.TryAdd(matchLock.ServerID, default))
             {
@@ -590,7 +651,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         else if (verdict is MatchLockVerdict.SendBack)
         {
             logger.LogDebug(@"Keeping The Match Lock Of Account ""{AccountName}"" On Match ID ""{MatchID}"", Because Match Server ID ""{MatchServerID}"" Reports {SlotTimeRemaining} Milliseconds Remaining On The Slot In Game Phase ""{GamePhase}""",
-                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID, slotTimeRemaining, gamePhaseName);
+                matchLock.TaggedAccountName, matchLock.MatchID, matchLock.ServerID, slotState.Value.TimeRemaining, gamePhaseName);
         }
 
         else
@@ -600,6 +661,17 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
         }
 
         return verdict;
+    }
+
+    /// <summary>
+    ///     Returns whether another match server runs at the address and port of the registered one, which proves that the registered one has ended, because only one process can hold a port.
+    ///     A later registration does not prove it before its match server has reported a status, because a forked match server registers before it opens its port, and ends when it finds the port taken.
+    /// </summary>
+    private async Task<bool> AnotherServerHoldsThePort(MatchServer registeredServer)
+    {
+        MatchServer? latestServer = await distributedCacheStore.GetMatchServerByIPAddressAndPort(registeredServer.IPAddress, registeredServer.Port);
+
+        return latestServer is not null && latestServer.ID != registeredServer.ID && latestServer.Status is not ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN;
     }
 
     /// <summary>
@@ -672,17 +744,17 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     }
 
     /// <summary>
-    ///     Answers a refused queue or group join with the game client's "Temporary Ban" popup, counting down to the match lock's safety limit, and removes the player from its group, before the player is told why.
-    ///     The game client's matchmaking screen covers the chat in which the notice appears, and the "Temporary Ban" popup is the only refusal of the game client whose text fits a match lock.
+    ///     Answers a refused queue or group join with the game client's "Match Lock" popup, and removes the player from its group, before the player is told why.
+    ///     The game client's matchmaking screen covers the chat in which the notice appears.
     ///     The game client leaves its group on that reply without telling the chat server, so the player is removed without a group update, which would make the game client leave its group again.
     ///     A slot account which is sent back at once needs none of this, because the game client leaves a solo group by itself when it acts on a send to a match, with the reason "foundmatch" ("CChatManager::MatchmakingConnect"), which <see cref="HandleReturnAcknowledgement"/> mirrors.
     /// </summary>
-    private static void RefuseMatchmaking(ClientChatSession session, MatchLock matchLock)
+    private static void RefuseMatchmaking(ClientChatSession session)
     {
         // The Player Is Removed Before The Popup Is Sent, Because Another Refused Member's Removal Updates Every Member Still In The Group, And Such An Update After The Popup Would Put The Game Client Back Into The Group
         MatchmakingService.GetMatchmakingGroup(session.Account.ID)?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
-        session.SendMatchmakingBan(BanSecondsRemaining(matchLock, DateTimeOffset.UtcNow));
+        session.SendMatchLockRefusal();
     }
 
     /// <summary>
@@ -690,6 +762,7 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
     ///     The game client deletes such a group by itself when it acts on the send, but it ignores the send while it is still connecting, authenticating, or loading, so nothing is removed here, and <see cref="HandleReturnAcknowledgement"/> removes the group only once the game client acknowledges the send.
     ///     A solo group which NEXUS kept after the game client deleted it would be removed when the game client next creates a group, with an update which the game client shows as "Group Disbanded".
     ///     The frame is sent even when the group lookup fails, because the player has already been told that they are being sent back.
+    ///     A party which the account has joined since it was matched, and which is in the queue by now, leaves the queue first.
     /// </summary>
     private void SendToMatch(ClientChatSession session, MatchLock matchLock, MatchLockReturn matchLockReturn, bool reminder)
     {
@@ -719,6 +792,8 @@ public class MatchLockService(IDatabase distributedCacheStore, MatchServerReconn
 
         else
         {
+            group.StopQueueingWithoutMember(session.Account.ID);
+
             group.SendMemberToMatch(session.Account.ID, soleMember =>
             {
                 // The Group Is Recorded Before The Frame Is Sent, So That The Game Client's Acknowledgement Can Never Be Handled Before The Record

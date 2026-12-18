@@ -1,7 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_CONNECT)]
-public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext) : IAsynchronousCommandProcessor<MatchServerManagerChatSession>
+public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerManagerChatSession>
 {
     public async Task Process(MatchServerManagerChatSession session, ChatBuffer buffer)
     {
@@ -17,16 +17,15 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Chat Protocol Version Mismatch (Expected: ""{ExpectedVersion}"", Received: ""{ReceivedVersion}"")",
                 requestData.ServerManagerID, ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION, requestData.ChatProtocolVersion);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Chat Protocol Version Mismatch: Expected ""{ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION}"", Received ""{requestData.ChatProtocolVersion}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_BAD_VERSION)
+                .Terminate();
 
             return;
         }
+
+        // The Gate Keeps The Stale Host Reaper From Checking The Pool For This Match Server Manager Between The Check Of Its Registration And The Entry Of This Session In The Pool, So That Either The Reaper Finds This Session Or This Handshake Finds No Registration
+        using StaleHostReaper.GatePass gatePass = await StaleHostReaper.EnterMatchServerManagerGate(requestData.ServerManagerID);
 
         MatchServerManager? manager = await distributedCacheStore.GetMatchServerManagerBySessionCookie(requestData.SessionCookie);
 
@@ -35,13 +34,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         {
             Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Cookie ""{MatchServerManagerCookie}"" Is Invalid", requestData.ServerManagerID, requestData.SessionCookie);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("The Session Cookie Provided For Chat Server Manager Authentication Is Invalid");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate();
 
             return;
         }
@@ -51,13 +46,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         {
             Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Does Not Match The Server Manager ID With Session Cookie ""{MatchServerManagerCookie}""", requestData.ServerManagerID, requestData.SessionCookie);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Match Server Manager ID Mismatch: Received ""{manager.ID}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate();
 
             return;
         }
@@ -69,13 +60,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         {
             Log.Warning(@"Could Not Find Host Account ID ""{HostAccountID}"" For Match Server Manager ID ""{MatchServerManagerID}"")", manager.HostAccountID, requestData.ServerManagerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("Match Server Manager Host Account Not Found");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate();
 
             return;
         }
@@ -88,13 +75,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         {
             Log.Warning(@"Host Account ID ""{HostAccountID}"" For Match Server Manager ID ""{MatchServerManagerID}"" Does Not Have Match Hosting Permissions", manager.HostAccountID, requestData.ServerManagerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("The Match Server Manager Host Account Does Not Have Match Hosting Permissions");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate();
 
             return;
         }
@@ -105,13 +88,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
             Log.Warning(@"Match Server Manager Host Account ID ""{ReceivedHostAccountID}"" Does Not Match The Host Account ID ""{ExpectedHostAccountID}"" For Match Server Manager ID ""{MatchServerManagerID}""",
                 manager.HostAccountID, hostAccount.ID, requestData.ServerManagerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Match Server Manager Host Account ID Mismatch: Received ""{manager.HostAccountID}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate();
 
             return;
         }
@@ -122,6 +101,8 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         // Register Match Server Manager
         Context.MatchServerManagerChatSessions[requestData.ServerManagerID] = session;
 
+        gatePass.Dispose();
+
         // Supersede Any Existing Session For This Match Server Manager
         // The Host Is Reconnecting With Its Reused Session Cookie, So The Stale Socket Is Torn Down But The Shared Host State (The Distributed Cache Entry) Is Preserved For This New Session
         if (existingSession is not null)
@@ -130,6 +111,9 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
 
             existingSession.Supersede();
         }
+
+        // The Accepted Handshake Shows That The Manager Is Running, So A Later Absence Is Given A Full Grace Period Before Its Registration Is Reaped
+        staleHostReaper.ForgetMissingMatchServerManager(requestData.ServerManagerID);
 
         Log.Information(@"Match Server Manager Connection Accepted - Manager ID: ""{MatchServerManagerID}"", Host Account: ""{HostAccountName}"", Address: ""{MatchServerManagerAddress}""",
             requestData.ServerManagerID, manager.HostAccountName, manager.IPAddress);

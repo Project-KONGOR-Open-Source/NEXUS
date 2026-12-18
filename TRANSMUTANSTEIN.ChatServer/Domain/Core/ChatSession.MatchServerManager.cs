@@ -31,6 +31,21 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     }
 
     /// <summary>
+    ///     Refuses the server manager's connection with the reason which the server manager reports.
+    /// </summary>
+    public MatchServerManagerChatSession Reject(ChatProtocol.ChatRejectReason reason)
+    {
+        ChatBuffer reject = new ();
+
+        reject.WriteCommand(ChatProtocol.ChatServerToServerManager.NET_CHAT_SM_REJECT);
+        reject.WriteInt8(Convert.ToByte(reason)); // Rejection Reason
+
+        Send(reject);
+
+        return this;
+    }
+
+    /// <summary>
     ///     Sends server manager configuration options.
     /// </summary>
     /// <param name="remoteCommands">Additional remote commands to execute.</param>
@@ -155,7 +170,7 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     public async Task BroadcastToMatchServers(IDatabase distributedCacheStore, string command)
     {
         foreach (MatchServerChatSession matchServerSession in await GetMatchServerSessions(distributedCacheStore))
-            matchServerSession.SendRemoteCommand(command);
+            await matchServerSession.SendRemoteCommand(distributedCacheStore, command);
     }
 
     // TODO: Implement On-Demand Replay And Log Uploads Via "NET_CHAT_SM_UPLOAD_REQUEST"
@@ -166,24 +181,23 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
 
     /// <summary>
     ///     Tracks whether the cleanup has already run for this session.
-    ///     Required because the graceful (<see cref="Terminate"/>), dropped (<see cref="OnDisconnected"/>), and superseded (<see cref="Supersede"/>) paths can all be reached for the same session, and only one of them should take effect.
+    ///     Required because the dropped (<see cref="OnDisconnected"/>) and superseded (<see cref="Supersede"/>) paths can both be reached for the same session, and only one of them should take effect.
     /// </summary>
     private int CleanupCompleted;
 
     /// <summary>
     ///     Removes this session from the in-memory pool, but only if the pool entry still maps to this exact session.
-    ///     Returns whether this session was the current pool holder, so the caller tears down the shared host state (the distributed cache entry) only when this session genuinely owned it.
-    ///     A session that has been superseded by a reconnecting one returns <see langword="false"/> and leaves the shared host state for its replacement.
+    ///     A session that has been superseded by a reconnecting one leaves the pool entry and the shared host state for its replacement.
     /// </summary>
-    private bool RemoveFromPoolIfCurrentHolder()
+    private void RemoveFromPoolIfCurrentHolder()
     {
         // Use Interlocked To Guarantee The Body Runs At Most Once, Even Under Concurrent Disconnect Paths
         if (Interlocked.Exchange(ref CleanupCompleted, 1) is 1)
-            return false;
+            return;
 
         // If The Metadata Is NULL, The Handshake Never Completed And The Session Was Never Added To The Pool, So There Is Nothing To Clean Up
         if (Metadata is null)
-            return false;
+            return;
 
         // Remove The Pool Entry Only If It Still Maps To This Exact Session
         if (Context.MatchServerManagerChatSessions.TryRemove(new KeyValuePair<int, MatchServerManagerChatSession>(Metadata.ServerManagerID, this)))
@@ -192,13 +206,11 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
 
             Terminal.Broadcast($"Match Server Manager {Metadata.ServerManagerID} Terminated", Terminal.ManagersPerRegion());
 
-            return true;
+            return;
         }
 
         // The Pool Entry No Longer Maps To This Session, So It Was Superseded By A Reconnecting Session Which Now Owns The Shared Host State
         Log.Debug(@"Match Server Manager ID ""{MatchServerManagerID}"" Was Already Superseded And Will Not Tear Down Shared Host State", Metadata.ServerManagerID);
-
-        return false;
     }
 
     /// <summary>
@@ -215,27 +227,17 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
     }
 
     /// <summary>
-    ///     Performs an immediate, authoritative teardown of this session, reached on a graceful shutdown or a rejected handshake.
-    ///     The distributed cache entry is removed right away, whereas the dropped-connection path (<see cref="OnDisconnected"/>) leaves it for the <see cref="StaleHostReaper"/> to reconcile after its grace period.
+    ///     Closes this session after a rejected handshake, flushing the queued reject frame to the manager before the socket is closed.
+    ///     The distributed cache entry is left in place, as on a dropped connection (<see cref="OnDisconnected"/>).
     /// </summary>
-    public async Task Terminate(IDatabase distributedCacheStore)
+    public async Task Terminate()
     {
-        if (RemoveFromPoolIfCurrentHolder())
-        {
-            // Await The Distributed Cache Removal Here So That Callers Which Immediately Register A Replacement Manager Do Not Race The Removal
-            await Remove(distributedCacheStore);
-
-            Log.Information(@"Match Server Manager ID ""{MatchServerManagerID}"" Has Disconnected Gracefully", Metadata.ServerManagerID);
-        }
-
-        // Tear Down The Connection, Flushing Any Queued Frames Before The Socket Is Closed
         await CloseGracefully();
     }
 
     /// <summary>
     ///     Invoked by the TCP transport after the underlying socket has been closed (graceful disconnect, network drop, crash, or keep-alive timeout).
     ///     On a dropped connection, it removes the in-memory session, but deliberately leaves the distributed cache entry in place for the <see cref="StaleHostReaper"/> to reconcile.
-    ///     When the disconnect is graceful, <see cref="Terminate"/> has already torn the session down, so there is nothing left for this method to do.
     /// </summary>
     protected override void OnDisconnected()
     {
@@ -246,16 +248,9 @@ public class MatchServerManagerChatSession(ConnectionContext connection, IServic
             A Dropped Connection Is Frequently A Brief Reconnect (The Host Reuses Its Session Cookie), And The Cache Entry Is What Validates That Reused Cookie On The Reconnecting Handshake
             Tearing The Cache Entry Down Here Would Reject The Reconnect
             If The Manager Does Not Reconnect, <see cref="StaleHostReaper"/> Reaps The Cache Entry After Its Grace Period
-            A Graceful Shutdown Still Tears Down Immediately Via "Terminate"
+            The Manager's Disconnect Message Ends The Session This Way Too, Because The Manager Sends It Before Every Reconnection
          */
 
         base.OnDisconnected();
-    }
-
-    private async Task Remove(IDatabase distributedCacheStore)
-    {
-        // Remove Match Server Manager From The Distributed Cache
-        // Match Server Children Are Also Implicitly Removed From The Distributed Cache
-        await distributedCacheStore.RemoveMatchServerManagerByID(Metadata.ServerManagerID);
     }
 }

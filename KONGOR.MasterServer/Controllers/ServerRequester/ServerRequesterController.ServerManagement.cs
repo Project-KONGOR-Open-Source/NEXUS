@@ -4,11 +4,10 @@ public partial class ServerRequesterController
 {
     /// <summary>
     ///     Answers the match server's periodic duplicate session check ("CGameServer::GetAccountAuth"), which posts the account IDs of its players as "aids[]" in the request body.
-    ///     For each account which the asking match server has served, the reply holds, in "aids2cookie", the session cookie which the account's client on that match server holds, and, in "aids2gcookie", the account's game cookie.
-    ///     The match server terminates a player whose game cookie differs as a duplicate connection, so that a player who has joined another game is removed from the match which they left.
-    ///     The match server also kicks a connection whose session cookie differs as a duplicate login, and every kick is a strike toward the engine's kick ban, which, once reached, refuses the player's every reconnect until the match ends.
-    ///     So NEXUS never causes a duplicate-login kick: the session cookie answered follows the client on the match server, and never a later login elsewhere.
-    ///     Reconnecting to a match in progress keeps the game cookie, so that a reconnecting player is never removed.
+    ///     For each account which the asking match server has served, and whose game cookie was since issued for another match server, the reply holds that game cookie in "aids2gcookie", and the session cookie stored with it in "aids2cookie".
+    ///     The match server removes a player whose game cookie differs from its own, and charges them with a leave, so that a player who has joined another game is removed from the match which they left.
+    ///     Every other account is left out of both lists, which the match server leaves alone: the master server cannot know which game cookie the match server holds, so a game cookie issued again for the asking match server, after its record was lost, after a reconnection which dropped before the match server took it, or after the player returned from another match server, could otherwise read as another match.
+    ///     Leaving those accounts out also means that NEXUS never causes the match server's duplicate-login kick of a player still in its match, which would count toward the engine's kick ban.
     /// </summary>
     private async Task<IActionResult> HandleAccountIDsToCookie()
     {
@@ -44,6 +43,10 @@ public partial class ServerRequesterController
 
             // The Match Server Removes A Listed Player Whose Cookie Is Empty, While It Leaves Alone An Account Which Is Not Listed, So An Account Without A Readable Game Cookie Is Left Out Of Both Lists
             if (gameCookie is null)
+                continue;
+
+            // Only A Game Cookie Issued For Another Registered Match Server Shows That The Player Has Joined Another Game
+            if (gameCookie.ServerID is null || gameCookie.ServerID == matchServer.ID)
                 continue;
 
             // The Match Server Pairs Both Lists By Position Rather Than By Account ID, So Both Hold The Same Accounts In The Same Order

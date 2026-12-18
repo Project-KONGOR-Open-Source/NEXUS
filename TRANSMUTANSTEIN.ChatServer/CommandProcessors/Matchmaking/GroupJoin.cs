@@ -10,9 +10,15 @@ public class GroupJoin(MerrickContext merrick, MatchLockService matchLockService
         if (await matchLockService.Enforce(session, matchmaking: true))
             return;
 
-        await MatchmakingGroup
-            .GetByMemberAccountName(requestData.InviteIssuerName)
-            .Join(session, merrick);
+        // A Player Can Accept An Invite Long After It Was Sent, When Its Issuer Is In No Group Any More
+        if (MatchmakingService.GetMatchmakingGroup(requestData.InviteIssuerName) is not { } group)
+        {
+            MatchmakingGroup.RefuseJoin(session, ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_DISBANDED);
+
+            return;
+        }
+
+        await group.Join(session, merrick);
     }
 }
 

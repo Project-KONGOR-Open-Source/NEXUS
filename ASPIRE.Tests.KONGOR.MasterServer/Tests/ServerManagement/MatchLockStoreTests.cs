@@ -204,7 +204,7 @@ public sealed class MatchLockStoreTests(KONGORIntegrationWebApplicationFactory w
             Description = "Match Lock Test Server"
         };
 
-        await DistributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
         await DistributedCache.SetMatchLock(BuildLock(userID: 7, matchID: 100, serverID: matchServer.ID, timestampStarted: DateTimeOffset.UtcNow));
 
         await DistributedCache.RemoveMatchServerByID(matchServer.ID);

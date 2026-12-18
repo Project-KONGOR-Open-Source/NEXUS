@@ -1,7 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_CONNECT)]
-public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, IOptions<MatchServerSettings> matchServerSettings) : IAsynchronousCommandProcessor<MatchServerChatSession>
+public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, IOptions<MatchServerSettings> matchServerSettings, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerChatSession>
 {
     public async Task Process(MatchServerChatSession session, ChatBuffer buffer)
     {
@@ -17,16 +17,15 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
             Log.Warning(@"Match Server ID ""{MatchServerID}"" Chat Protocol Version Mismatch (Expected: ""{ExpectedVersion}"", Received: ""{ReceivedVersion}"")",
                 requestData.ServerID, ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION, requestData.ChatProtocolVersion);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Chat Protocol Version Mismatch: Expected ""{ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION}"", Received ""{requestData.ChatProtocolVersion}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_BAD_VERSION)
+                .Terminate(distributedCacheStore);
 
             return;
         }
+
+        // The Gate Keeps The Stale Host Reaper From Checking The Pool For This Match Server Between The Check Of Its Registration And The Entry Of This Session In The Pool, So That Either The Reaper Finds This Session Or This Handshake Finds No Registration
+        using StaleHostReaper.GatePass gatePass = await StaleHostReaper.EnterMatchServerGate(requestData.ServerID);
 
         MatchServer? server = await distributedCacheStore.GetMatchServerBySessionCookie(requestData.SessionCookie);
 
@@ -35,13 +34,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         {
             Log.Warning(@"Match Server ID ""{MatchServerID}"" Cookie ""{MatchServerCookie}"" Is Invalid", requestData.ServerID, requestData.SessionCookie);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("The Session Cookie Provided For Chat Server Authentication Is Invalid");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate(distributedCacheStore);
 
             return;
         }
@@ -51,13 +46,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         {
             Log.Warning(@"Match Server ID ""{MatchServerID}"" Does Not Match The Server ID With Session Cookie ""{MatchServerCookie}""",requestData.ServerID, requestData.SessionCookie);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Match Server ID Mismatch: Received ""{server.ID}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate(distributedCacheStore);
 
             return;
         }
@@ -69,13 +60,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         {
             Log.Warning(@"Could Not Find Host Account ID ""{HostAccountID}"" For Match Server ID ""{MatchServerID}"")", server.HostAccountID, requestData.ServerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("Match Server Host Account Not Found");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate(distributedCacheStore);
 
             return;
         }
@@ -88,13 +75,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         {
             Log.Warning(@"Host Account ID ""{HostAccountID}"" For Match Server ID ""{MatchServerID}"" Does Not Have Match Hosting Permissions", server.HostAccountID, requestData.ServerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString("The Match Server Host Account Does Not Have Match Hosting Permissions");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate(distributedCacheStore);
 
             return;
         }
@@ -105,22 +88,17 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
             Log.Warning(@"Match Server Host Account ID ""{ReceivedHostAccountID}"" Does Not Match The Host Account ID ""{ExpectedHostAccountID}"" For Match Server ID ""{MatchServerID}""",
                 server.HostAccountID, hostAccount.ID, requestData.ServerID);
 
-            ChatBuffer rejectResponse = new ();
-
-            rejectResponse.WriteCommand(ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REJECT);
-            rejectResponse.WriteString($@"Match Server Host Account ID Mismatch: Received ""{server.HostAccountID}""");
-
-            session.Send(rejectResponse);
-            await session.Terminate(distributedCacheStore);
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
+                .Terminate(distributedCacheStore);
 
             return;
         }
 
         // Register This Session As The Current Holder Before Superseding Any Previous One, So The Pool Never Briefly Exposes A Disposed Session To Concurrent Readers Such As Matchmaking Server Selection
-        Context.MatchServerChatSessions.TryGetValue(requestData.ServerID, out MatchServerChatSession? existingSession);
+        (MatchServerChatSession? existingSession, Task matchInformationKept) = session.RegisterInPool();
 
-        // Register Match Server
-        Context.MatchServerChatSessions[requestData.ServerID] = session;
+        gatePass.Dispose();
 
         // Supersede Any Existing Session For This Match Server
         // The Host Is Reconnecting With Its Reused Session Cookie, So The Stale Socket Is Torn Down But The Distributed Cache Entry Is Preserved For This New Session
@@ -130,6 +108,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
 
             existingSession.Supersede();
         }
+
+        // The Accepted Handshake Shows That The Match Server Is Running, So A Later Absence Is Given A Full Grace Period Before Its Registration Is Reaped
+        staleHostReaper.ForgetMissingMatchServer(requestData.ServerID);
 
         // Hydrate The Session Metadata With The Server's Advertised Location From The Distributed Cache, So That Operational Telemetry Can Aggregate Servers Per Region Before The First Status Update Arrives
         session.Metadata.Location = server.Location;
@@ -172,6 +153,9 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         // Confirmation Echo Is Always Last So That It Only Appears After All Commands Have Been Processed
         remoteCommands.Add("echo Project KONGOR Remote Configuration Was Injected Successfully");
 
+        // The Match Server's Newest Match May Still Be In Progress, So Its Match Information No Longer Expires By The Time The Connection Is Accepted
+        await matchInformationKept;
+
         // Accept Connection And Send Configuration
         session
             .SetOnline()
@@ -180,7 +164,8 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         server.Name = uniqueServerName;
 
         // Update The Match Server Name In The Distributed Cache
-        await distributedCacheStore.SetMatchServer(server.HostAccountName, server);
+        if (await distributedCacheStore.UpdateMatchServerRegistration(server) is false)
+            Log.Information(@"The Name Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried Its Session Cookie", requestData.ServerID);
     }
 
     /// <summary>

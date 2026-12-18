@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for refusing matchmaking to a locked player: joining a group, queueing, and reaching full loading each send the account which holds the slot back to its match in progress, or show another account, and a slot account which waits for its other game, the game client's "Temporary Ban" popup before the notice, creating a group refuses nothing, and a party with a locked member is unreadied and told which members hold a match lock.
+///     Tests for refusing matchmaking to a locked player: joining a group, starting a search, queueing, and reaching full loading each send the account which holds the slot back to its match in progress, or show another account, and a slot account which waits for its other game, the game client's "Match Lock" popup before the notice, creating a group refuses nothing, and a party with a locked member is unreadied and told which members hold a match lock.
 ///     Every test logs in with a fresh session cookie, and disposes its locked match and the groups which it created, because every chat server host shares the unprefixed distributed cache and the matchmaking group registry while each host's database restarts its identifiers, so a lock or a group left behind would bind a later test.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -111,7 +111,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Joining_A_Group_On_Another_Account_Shows_The_Temporary_Ban_Before_The_Notice()
+    public async Task Joining_A_Group_On_Another_Account_Shows_The_Match_Lock_Popup_Before_The_Notice()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
@@ -136,7 +136,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoin(leaderAccountName));
 
-            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? failure) = await ReadThroughMatchmakingFailure(stream);
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
 
             // The Frames On Both Sides Of The Failure Reply Are Read, Because The Notice Must Come After The Reply, While A Group Update About The Player's Removal Would Come Before It
             // The Game Client Has Left Its Group On The Failure Reply, So A Group Update About Its Removal Would Make It Leave Again
@@ -144,7 +144,8 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             using (Assert.Multiple())
             {
-                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(MatchLockNotices(later)).IsEquivalentTo([MatchLockService.OtherAccountMessage(lockedMatch.Lock.TaggedAccountName)]);
                 await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(group.Members.Count).IsEqualTo(1);
@@ -164,7 +165,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task Inviting_A_Locked_Player_Is_Not_Delivered_And_Tells_The_Inviter(bool inviteeStillInTheMatch)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(inviteeStillInTheMatch ? FakeMatchServerGameSocket.ConnectedSlotTimeRemaining : SlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: inviteeStillInTheMatch);
 
         (_, int inviterAccountID, string inviterAccountName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
         (int inviteeUserID, int inviteeAccountID, string inviteeAccountName, string inviteeCookie) = await ChatTestData.SeedPlayer(host);
@@ -218,41 +219,57 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
         }
     }
 
+    /// <summary>
+    ///     A match server whose machine was cut off keeps its registration without a chat session for a long time, during which its players must still be able to join a party.
+    /// </summary>
     [Test]
-    public async Task Inviting_A_Locked_Player_Whose_Match_Server_Does_Not_Answer_Delivers_The_Invite_And_Keeps_The_Lock()
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Inviting_A_Locked_Player_Whose_Match_Server_Does_Not_Answer_Delivers_The_Invite_And_Keeps_The_Lock_Until_The_Invitee_Accepts(bool withChatSession)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
 
-        // The Match Server's Game Socket Does Not Answer The Reconnect Query, As When A Few Datagrams Are Lost, While The Match Server Still Reports Its Status
+        // The Match Server's Game Socket Does Not Answer The Reconnect Query, As When A Few Datagrams Are Lost While The Match Server Still Reports Its Status, Or When The Match Server Is Gone
         gameSocket.Answers = false;
 
         (_, int inviterAccountID, string inviterAccountName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
         (int inviteeUserID, int inviteeAccountID, string inviteeAccountName, string inviteeCookie) = await ChatTestData.SeedPlayer(host);
 
-        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, inviteeUserID, inviteeAccountID, inviteeAccountName, gameSocket);
+        await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, inviteeUserID, inviteeAccountID, inviteeAccountName, gameSocket, withChatSession: withChatSession);
 
         using TcpClient inviterClient = await host.ConnectAndAuthenticateClientAsync(inviterAccountID, inviterAccountName, inviterCookie, RemoteIP);
         using TcpClient inviteeClient = await host.ConnectAndAuthenticateClientAsync(inviteeAccountID, inviteeAccountName, inviteeCookie, RemoteIP);
 
         NetworkStream inviterStream = inviterClient.GetStream();
+        NetworkStream inviteeStream = inviteeClient.GetStream();
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 
         try
         {
-            await CreateGroup(inviterStream, inviterAccountID);
+            MatchmakingGroup group = await CreateGroup(inviterStream, inviterAccountID);
 
             // An Invite Is Not The Invitee's Own Attempt To Play, So An Unconfirmed Slot Neither Holds The Invite Back Nor Lifts The Invitee's Lock, And The Invitee's Own Group Join Decides
             await ChatTestProtocol.WriteFrame(inviterStream, ChatTestProtocol.BuildGroupInvite(inviteeAccountName));
 
-            ChatBuffer? invite = await ChatTestProtocol.ReadUntilCommand(inviteeClient.GetStream(), ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE, FrameTimeout);
+            ChatBuffer? invite = await ChatTestProtocol.ReadUntilCommand(inviteeStream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE, FrameTimeout);
 
             (string SenderName, string Message)? notice = await ChatTestProtocol.ReadNotice(inviterStream, QuietPeriod);
+
+            MatchLock? matchLockAfterTheInvite = await distributedCacheStore.GetMatchLock(inviteeUserID);
+
+            await ChatTestProtocol.WriteFrame(inviteeStream, ChatTestProtocol.BuildGroupJoin(inviterAccountName));
+
+            bool joined = await ChatTestProtocol.WaitUntil(() => group.Members.Any(member => member.Account.ID == inviteeAccountID), FrameTimeout);
 
             using (Assert.Multiple())
             {
                 await Assert.That(invite).IsNotNull();
                 await Assert.That(notice).IsNull();
-                await Assert.That(await host.Services.GetRequiredService<IDatabase>().GetMatchLock(inviteeUserID)).IsNotNull();
+                await Assert.That(matchLockAfterTheInvite).IsNotNull();
+                await Assert.That(joined).IsTrue();
+                await Assert.That(await distributedCacheStore.GetMatchLock(inviteeUserID)).IsNull();
                 await Assert.That(Context.ClientChatSessions[inviteeAccountName].PendingMatchLockReturn).IsNull();
             }
         }
@@ -644,7 +661,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task A_Send_Back_After_Waiting_For_The_Other_Machine_Leaves_No_Group_And_The_Next_Group_Is_Created_Without_A_Left_Update()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -663,19 +680,20 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (_, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? failure) = await ReadThroughMatchmakingFailure(stream);
+            (_, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
 
             // The Game Client Leaves Its Group On The Failure Reply, And Creates A Solo Group Again Once It Has Left Its Last One
             await CreateGroup(stream, accountID);
 
             // The Game Is Closed On The Other Machine, Which Leaves The Slot Disconnected
-            gameSocket.SlotTimeRemaining = SlotTimeRemaining;
+            gameSocket.SlotConnected = false;
 
             List<(ushort Command, ChatBuffer Frame)> frames = await ReadThroughSendBack(stream);
 
             using (Assert.Multiple())
             {
-                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(SendsBack(frames, lockedMatch)).IsTrue();
                 await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
             }
@@ -726,7 +744,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Queueing_On_Another_Account_Shows_The_Temporary_Ban_Before_The_Notice()
+    public async Task Queueing_On_Another_Account_Shows_The_Match_Lock_Popup_Before_The_Notice()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
@@ -748,7 +766,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? failure) = await ReadThroughMatchmakingFailure(stream);
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
 
             // The Frames On Both Sides Of The Failure Reply Are Read, Because The Notice Must Come After The Reply, While A Group Update About The Player's Removal Would Come Before It
             // The Game Client Has Left Its Group On The Failure Reply, So A Group Update About Its Removal Would Make It Leave Again
@@ -756,9 +774,8 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             using (Assert.Multiple())
             {
-                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
-                await Assert.That(failure?.Seconds ?? 0).IsLessThanOrEqualTo((uint) MatchLock.Lifetime.TotalSeconds);
-                await Assert.That(failure?.Seconds ?? 0).IsGreaterThan((uint) (MatchLock.Lifetime - TimeSpan.FromMinutes(1)).TotalSeconds);
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(MatchLockNotices(later)).IsEquivalentTo([MatchLockService.OtherAccountMessage(lockedMatch.Lock.TaggedAccountName)]);
                 await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(group.QueueStartTime).IsNull();
@@ -773,7 +790,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Queueing_Again_On_Another_Account_Within_The_Notice_Repeat_Interval_Still_Shows_The_Temporary_Ban()
+    public async Task Queueing_Again_On_Another_Account_Within_The_Notice_Repeat_Interval_Still_Shows_The_Match_Lock_Popup()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
@@ -794,7 +811,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? firstFailure = await ChatTestProtocol.ReadMatchmakingFailure(stream, FrameTimeout);
+            (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? firstFailure = await ChatTestProtocol.ReadMatchmakingFailure(stream, FrameTimeout);
             (string SenderName, string Message)? firstNotice = await ChatTestProtocol.ReadNotice(stream, FrameTimeout);
 
             // The Game Client Creates A Solo Group Again Once It Has Left Its Last One, From Which Its Player Queues Again Well Within The Notice Repeat Interval
@@ -804,16 +821,18 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? secondFailure) = await ReadThroughMatchmakingFailure(stream);
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? secondFailure) = await ReadThroughMatchmakingFailure(stream);
 
             // The Notice Repeat Interval Holds Back Only The Notice, Because Without The Failure Reply The Matchmaking Screen Would Stay Locked
             List<(ushort Command, ChatBuffer Frame)> later = await ChatTestProtocol.ReadCommandsUntil(stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
 
             using (Assert.Multiple())
             {
-                await Assert.That(firstFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(firstFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(firstFailure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(firstNotice?.Message).IsEqualTo(MatchLockService.OtherAccountMessage(lockedMatch.Lock.TaggedAccountName));
-                await Assert.That(secondFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(secondFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(secondFailure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(MatchLockNotices(later).Count).IsEqualTo(0);
                 await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(secondGroup.QueueStartTime).IsNull();
@@ -828,7 +847,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Queueing_Again_While_The_Return_Continues_Shows_The_Temporary_Ban_And_Leaves_The_Group()
+    public async Task Queueing_Again_While_The_Return_Continues_Shows_The_Match_Lock_Popup_And_Leaves_The_Group()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
         await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
@@ -861,11 +880,12 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
             // The Player Queues Again Before Reporting Joining The Locked Match Server, So The Return Continues Without Pulling The Player Back At Once, And Only The Failure Reply Releases The Matchmaking Screen
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? failure) = await ReadThroughMatchmakingFailure(stream);
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
 
             using (Assert.Multiple())
             {
-                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(earlier.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(group.QueueStartTime).IsNull();
                 await Assert.That(MatchmakingService.GetMatchmakingGroup(accountID)).IsNull();
@@ -880,10 +900,10 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     [Test]
-    public async Task Queueing_While_Connected_Elsewhere_Shows_The_Temporary_Ban_Before_The_Notice()
+    public async Task Queueing_While_Connected_Elsewhere_Shows_The_Match_Lock_Popup_Before_The_Notice()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
 
@@ -902,7 +922,7 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupJoinQueue());
 
-            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? failure) = await ReadThroughMatchmakingFailure(stream);
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
 
             // The Frames On Both Sides Of The Failure Reply Are Read, Because The Notice Must Come After The Reply, While A Group Update About The Player's Removal Would Come Before It
             // The Game Client Has Left Its Group On The Failure Reply, So A Group Update About Its Removal Would Make It Leave Again
@@ -910,7 +930,8 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             using (Assert.Multiple())
             {
-                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(failure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(MatchLockNotices(later)).IsEquivalentTo([MatchLockService.ConnectedElsewhereMessage]);
                 await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(group.QueueStartTime).IsNull();
@@ -921,6 +942,135 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
         finally
         {
             DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    public async Task Starting_A_Search_While_Locked_Loads_Nothing_And_Sends_The_Player_Back()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+
+        NetworkStream stream = client.GetStream();
+
+        try
+        {
+            MatchmakingGroup group = await CreateGroup(stream, accountID);
+
+            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, accountID, accountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            // The Game Client Ignores A Send-Back While It Loads, So The Order To Load Must Not Precede It
+            List<(ushort Command, ChatBuffer Frame)> frames = await ReadThroughSendBack(stream);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(MatchLockNotices(frames)).IsEquivalentTo([MatchLockService.SlotAccountMessage]);
+                await Assert.That(SendsBack(frames, lockedMatch)).IsTrue();
+                await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
+                await Assert.That(group.Leader.IsReady).IsFalse();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    public async Task Starting_A_Search_On_Another_Account_Loads_Nothing_And_Shows_The_Match_Lock_Popup()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (int userID, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+
+        NetworkStream stream = client.GetStream();
+
+        try
+        {
+            await CreateGroup(stream, accountID);
+
+            // Another Account Of The Same User Holds The Slot, So This Account Has No Match To Return To
+            await using LockedMatch lockedMatch = await ChatTestData.SeedLockedMatch(host, userID, Random.Shared.Next(1_000_000, int.MaxValue), SlotAccountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            (List<(ushort Command, ChatBuffer Frame)> earlier, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? failure) = await ReadThroughMatchmakingFailure(stream);
+
+            List<(ushort Command, ChatBuffer Frame)> later = await ChatTestProtocol.ReadCommandsUntil(stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(failure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(MatchLockNotices(later)).IsEquivalentTo([MatchLockService.OtherAccountMessage(SlotAccountName)]);
+                await Assert.That(earlier.Concat(later).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
+                await Assert.That(MatchmakingService.GetMatchmakingGroup(accountID)).IsNull();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(accountID);
+        }
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Starting_A_Search_With_A_Locked_Player_In_The_Party_Loads_Nothing_And_Sends_The_Player_Back(bool leaderLocked)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+        await using FakeMatchServerGameSocket gameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining);
+
+        (int leaderUserID, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
+        (int memberUserID, int memberAccountID, string memberAccountName, string memberCookie) = await ChatTestData.SeedPlayer(host);
+
+        using TcpClient leaderClient = await host.ConnectAndAuthenticateClientAsync(leaderAccountID, leaderAccountName, leaderCookie, RemoteIP);
+        using TcpClient memberClient = await host.ConnectAndAuthenticateClientAsync(memberAccountID, memberAccountName, memberCookie, RemoteIP);
+
+        NetworkStream leaderStream = leaderClient.GetStream();
+        NetworkStream memberStream = memberClient.GetStream();
+
+        try
+        {
+            MatchmakingGroup group = await CreateGroup(leaderStream, leaderAccountID);
+
+            await JoinGroup(memberStream, leaderAccountName, leaderStream);
+
+            await using LockedMatch lockedMatch = leaderLocked
+                ? await ChatTestData.SeedLockedMatch(host, leaderUserID, leaderAccountID, leaderAccountName, gameSocket)
+                : await ChatTestData.SeedLockedMatch(host, memberUserID, memberAccountID, memberAccountName, gameSocket);
+
+            await ChatTestProtocol.WriteFrame(leaderStream, ChatTestProtocol.BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+            List<(ushort Command, ChatBuffer Frame)> lockedFrames = await ReadThroughSendBack(leaderLocked ? leaderStream : memberStream);
+            List<(ushort Command, ChatBuffer Frame)> otherFrames = await ChatTestProtocol.ReadCommandsUntil(leaderLocked ? memberStream : leaderStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
+
+            string groupMemberLockedMessage = MatchLockService.GroupMemberLockedMessage(leaderLocked ? leaderAccountName : memberAccountName);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(lockedFrames.Concat(otherFrames).Any(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_START_LOADING)).IsFalse();
+                await Assert.That(SendsBack(lockedFrames, lockedMatch)).IsTrue();
+                await Assert.That(MatchLockNotices(lockedFrames)).IsEquivalentTo([MatchLockService.SlotAccountMessage, groupMemberLockedMessage]);
+                await Assert.That(MatchLockNotices(otherFrames)).IsEquivalentTo([groupMemberLockedMessage]);
+                await Assert.That(group.Members.Count).IsEqualTo(2);
+                await Assert.That(group.Leader.IsReady).IsFalse();
+            }
+        }
+
+        finally
+        {
+            DisbandGroups(leaderAccountID, memberAccountID);
         }
     }
 
@@ -1318,8 +1468,8 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     public async Task Queueing_A_Party_With_Two_Members_Connected_Elsewhere_Removes_Both_And_Sends_Neither_A_Group_Update_About_Its_Own_Removal()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-        await using FakeMatchServerGameSocket firstGameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
-        await using FakeMatchServerGameSocket secondGameSocket = FakeMatchServerGameSocket.Start(FakeMatchServerGameSocket.ConnectedSlotTimeRemaining);
+        await using FakeMatchServerGameSocket firstGameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
+        await using FakeMatchServerGameSocket secondGameSocket = FakeMatchServerGameSocket.Start(SlotTimeRemaining, slotConnected: true);
 
         (_, int leaderAccountID, string leaderAccountName, string leaderCookie) = await ChatTestData.SeedPlayer(host);
         (int firstMemberUserID, int firstMemberAccountID, string firstMemberAccountName, string firstMemberCookie) = await ChatTestData.SeedPlayer(host);
@@ -1349,10 +1499,10 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
             await ChatTestProtocol.WriteFrame(leaderStream, ChatTestProtocol.BuildGroupJoinQueue());
 
             // A Member May Read The Other Member's Removal Before Its Own Failure Reply, While It Is Still In The Party, But Never Its Own Removal, And Nothing About The Party After The Reply
-            (List<(ushort Command, ChatBuffer Frame)> firstMemberEarlierFrames, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? firstFailure) = await ReadThroughMatchmakingFailure(firstMemberStream);
+            (List<(ushort Command, ChatBuffer Frame)> firstMemberEarlierFrames, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? firstFailure) = await ReadThroughMatchmakingFailure(firstMemberStream);
             List<(ushort Command, ChatBuffer Frame)> firstMemberFrames = await ChatTestProtocol.ReadCommandsUntil(firstMemberStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
 
-            (List<(ushort Command, ChatBuffer Frame)> secondMemberEarlierFrames, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? secondFailure) = await ReadThroughMatchmakingFailure(secondMemberStream);
+            (List<(ushort Command, ChatBuffer Frame)> secondMemberEarlierFrames, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? secondFailure) = await ReadThroughMatchmakingFailure(secondMemberStream);
             List<(ushort Command, ChatBuffer Frame)> secondMemberFrames = await ChatTestProtocol.ReadCommandsUntil(secondMemberStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
 
             List<(ushort Command, ChatBuffer Frame)> leaderFrames = await ChatTestProtocol.ReadCommandsUntil(leaderStream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, QuietPeriod);
@@ -1361,11 +1511,13 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
 
             using (Assert.Multiple())
             {
-                await Assert.That(firstFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(firstFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(firstFailure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(GroupUpdateAccountIDs(firstMemberEarlierFrames, ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP).Contains(firstMemberAccountID)).IsFalse();
                 await Assert.That(firstMemberFrames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(MatchLockNotices(firstMemberFrames)).IsEquivalentTo([MatchLockService.ConnectedElsewhereMessage, .. groupMemberLockedMessages]);
-                await Assert.That(secondFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED);
+                await Assert.That(secondFailure?.Reason).IsEqualTo(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK);
+                await Assert.That(secondFailure?.BytesAfterReason).IsEqualTo(0);
                 await Assert.That(GroupUpdateAccountIDs(secondMemberEarlierFrames, ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP).Contains(secondMemberAccountID)).IsFalse();
                 await Assert.That(secondMemberFrames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT or ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)).IsFalse();
                 await Assert.That(MatchLockNotices(secondMemberFrames)).IsEquivalentTo([MatchLockService.ConnectedElsewhereMessage, .. groupMemberLockedMessages]);
@@ -1564,10 +1716,10 @@ public sealed class MatchLockMatchmakingTriggerTests(ServiceContainerContext con
     }
 
     /// <summary>
-    ///     Reads every frame up to and including the first matchmaking failure reply, and returns them with the reply's reason and seconds, or <see langword="null"/> when no reply arrived in time.
+    ///     Reads every frame up to and including the first matchmaking failure reply, and returns them with the reply's reason and the number of bytes which follow it, or <see langword="null"/> when no reply arrived in time.
     ///     The frames before the reply are kept, because the player leaves its group before the reply is sent, so that a group update about its removal would arrive before the reply.
     /// </summary>
-    private static async Task<(List<(ushort Command, ChatBuffer Frame)> Frames, (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)? Failure)> ReadThroughMatchmakingFailure(NetworkStream stream)
+    private static async Task<(List<(ushort Command, ChatBuffer Frame)> Frames, (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)? Failure)> ReadThroughMatchmakingFailure(NetworkStream stream)
     {
         List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN, FrameTimeout);
 

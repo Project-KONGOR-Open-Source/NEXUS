@@ -118,80 +118,11 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
             return this;
         }
 
-        await RefreshMatchServerSessionCookie(distributedCacheStore, server);
-
         Metadata.MatchServerConnectedTo = server;
 
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_JOINING_GAME, server);
 
         return this;
-    }
-
-    /// <summary>
-    ///     Records this session's session cookie as the one which the client holds on the match server, so that the match server's duplicate session check is answered with it, and never kicks the client as a duplicate login.
-    ///     The records which the match server's client connections left for the session's own account and for every other account of the same user are each refreshed independently, and every failure is logged rather than thrown, so that it never stops the other refreshes or disturbs joining the match.
-    ///     The other accounts are left alone when a client connection of the session's own account was served with this session cookie, because the session is then a client of its own on a match server rather than a client in the match which logged in again in place.
-    ///     Every refresh which changes a record is logged, naming the account whose record changed, the match server, and this session's account, but never the session cookie, which authenticates its account.
-    /// </summary>
-    private async Task RefreshMatchServerSessionCookie(IDatabase distributedCacheStore, MatchServer server)
-    {
-        List<int> accountIDs;
-
-        try
-        {
-            // A Client Which Logs In Again During Its Match Pushes The Session Cookie Of Whichever Account It Logged In With To Its Match Server ("CHostClient::UpdateCookie"), So The Match Server May Hold It For Another Account Of The Same User
-            // Every Other Account Is Refreshed, Rather Than Only The First Which Was Served, Because A Record Which An Earlier Match On The Same Match Server Left Cannot Be Told Apart From The Record Of The Account In The Match
-            accountIDs = SRPAuthenticationHandlers.LoginAffectsOtherAccounts(Account.Type) && await WasServedWithThisLogin(distributedCacheStore, server) is false
-                ? [Account.ID, .. Account.User.Accounts.Select(account => account.ID).Where(accountID => accountID != Account.ID)]
-                : [Account.ID];
-        }
-
-        catch (Exception exception)
-        {
-            Log.Error(exception, @"Failed To List The Accounts Whose Session Cookies Account ""{AccountName}"" Refreshes On Match Server ID ""{MatchServerID}""", Account.Name, server.ID);
-
-            return;
-        }
-
-        foreach (int accountID in accountIDs)
-        {
-            try
-            {
-                // Only A Change Is Logged, Because Every Chat Connection Of A Client In Its Match Reports Joining That Match Server Again, While Only A New Login Changes The Record
-                if (await distributedCacheStore.RefreshClientSessionCookie(accountID, server.ID, Metadata.SessionCookie))
-                {
-                    Log.Information(@"Refreshed The Session Cookie Which The Client Of Account ID ""{RefreshedAccountID}"" Holds On Match Server ID ""{MatchServerID}"" To That Of Account ""{AccountName}""",
-                        accountID, server.ID, Account.Name);
-                }
-            }
-
-            catch (Exception exception)
-            {
-                Log.Error(exception, @"Failed To Refresh The Session Cookie Of Account ID ""{RefreshedAccountID}"" For Account ""{AccountName}"" On Match Server ID ""{MatchServerID}""", accountID, Account.Name, server.ID);
-            }
-        }
-    }
-
-    /// <summary>
-    ///     Decides whether a client connection of the session's own account was served with this session cookie, which only a client connecting on its own is, because a client which logs in again during its match is never served again.
-    ///     Such a client is not the one in the match, so refreshing the other accounts of its user, such as when it spectates the match of one of them, would get the account in the match kicked as a duplicate login.
-    ///     A failure to read it is logged, and counts as never served, so that the other accounts are refreshed, as a client which logs in again in place needs.
-    /// </summary>
-    private async Task<bool> WasServedWithThisLogin(IDatabase distributedCacheStore, MatchServer server)
-    {
-        try
-        {
-            GameCookie? ownRecord = await distributedCacheStore.GetStoredGameCookie(Account.ID);
-
-            return string.Equals(ownRecord?.ServedSessionCookie, Metadata.SessionCookie, StringComparison.Ordinal);
-        }
-
-        catch (Exception exception)
-        {
-            Log.Error(exception, @"Failed To Read Whether A Client Connection Of Account ""{AccountName}"" Was Served With Its Current Login, So It Refreshes The Session Cookies Of Its User's Other Accounts On Match Server ID ""{MatchServerID}""", Account.Name, server.ID);
-
-            return false;
-        }
     }
 
     public async Task<ClientChatSession> JoinMatch(IDatabase distributedCacheStore, int matchID, bool joinMatchChannel = true)
@@ -232,7 +163,7 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
         // The Match Server Should Already Be Set From PrepareToJoinMatch
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME, Metadata.MatchServerConnectedTo);
 
-        string matchDescription = matchID >= 0 ? $"Match {matchID}" : "A Match";
+        string matchDescription = matchID >= 0 ? $"Match {matchID:D10}" : "A Match";
 
         // Broadcast A Join Message To The Terminal, With The Player's Name, The Match They Joined, And The Region They Are In
         Terminal.Broadcast(@$"Player ""{Account.Name}"" Joined {matchDescription} In Region ""{GameRegions.NormaliseServerLocation(Metadata.MatchServerConnectedTo?.Location ?? string.Empty)}""", Terminal.UsersInMatchesPerRegion());
@@ -407,6 +338,25 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
+    ///     Tells the game client that the match server of its match could not be joined, which takes it off the "match found" screen and asks its player to queue again ("CChatManager::HandleServerNotIdle").
+    ///     The game client leaves its group on this without telling the chat server, and ignores it while it is connected to a match server.
+    /// </summary>
+    public ClientChatSession SendMatchServerNotIdle(MatchType arrangedMatchType, int matchupID, string serverAddress, ushort serverPort)
+    {
+        ChatBuffer notIdle = new ();
+
+        notIdle.WriteCommand(ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE);
+        notIdle.WriteInt8((byte) arrangedMatchType);       // The Arranged Match Type, As In "AUTO_MATCH_CONNECT"
+        notIdle.WriteInt32(matchupID);                     // The Matchup ID, Which The Game Client Only Logs
+        notIdle.WriteString(serverAddress);                // The Match Server's IP Address, Without Which The Game Client Ignores The Message
+        notIdle.WriteInt16(unchecked((short) serverPort)); // The Match Server's Port, Without Which The Game Client Ignores The Message
+
+        Send(notIdle);
+
+        return this;
+    }
+
+    /// <summary>
     ///     Sends a notice, which the game client shows as a server message from the given sender.
     /// </summary>
     public ClientChatSession SendNotice(string senderName, string message)
@@ -423,16 +373,15 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
-    ///     Tells the game client that it cannot join matchmaking because it is temporarily banned, which the game client shows as its "Temporary Ban" popup, counting down the given seconds.
-    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), and its countdown is for display only, clearing on the next group update.
+    ///     Tells the game client that it cannot join matchmaking because its user is locked to a match in progress, which the game client shows as its "Match Lock" popup.
+    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), and reads nothing after this reason, because the lock ends with its match rather than at a time which the popup could count down to.
     /// </summary>
-    public ClientChatSession SendMatchmakingBan(uint secondsRemaining)
+    public ClientChatSession SendMatchLockRefusal()
     {
         ChatBuffer failure = new ();
 
         failure.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
-        failure.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED)); // Failure Reason
-        failure.WriteInt32(unchecked((int) secondsRemaining));                                 // Seconds Remaining, Which The Game Client Reads As Unsigned
+        failure.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK)); // Failure Reason
 
         Send(failure);
 
@@ -458,6 +407,12 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     ///     Required because both <see cref="Terminate"/> and <see cref="OnDisconnected"/> route through the same cleanup, and only one of them should take effect.
     /// </summary>
     private int CleanupCompleted;
+
+    /// <summary>
+    ///     Whether the per-account cleanup of this session has begun, after which nothing may be added which that cleanup removes, such as a place in a matchmaking group.
+    ///     It is read with a full memory fence, so that whoever adds such a thing first and reads this second is either found by the cleanup or finds that it has begun.
+    /// </summary>
+    internal bool CleanupHasBegun => Interlocked.CompareExchange(ref CleanupCompleted, 0, 0) is 1;
 
     /// <summary>
     ///     Performs the idempotent per-account in-memory cleanup associated with this chat session ending.

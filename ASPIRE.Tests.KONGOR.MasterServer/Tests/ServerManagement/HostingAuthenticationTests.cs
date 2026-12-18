@@ -6,11 +6,13 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.ServerManagement;
 ///     Also tests how the match server's "new_session" endpoint treats the server instance of the login, including the copy-on-write master (HON's "cowmaster") which Linux match server managers fork their match servers from, and which authenticates with an empty server instance.
 ///     The copy-on-write master is a non-joinable match server: it is registered apart from the match servers, whether or not its manager is registered, its heartbeat is accepted, and it outlives the removal of its manager.
 ///     Also tests how the match server endpoints answer a session which is not registered: with the "auth_failure" reply, which makes the match server authenticate again, where acting upon it is safe, with a plain rejection where acting upon it would crash the match server, and as usual where a player reconnecting to a match in progress depends on the reply.
+///     Also tests that the shutdown which a match server announces as it exits removes its registration, even when it was written again under the same session cookie after it was read, but not a registration which has replaced it, while an unknown session or a copy-on-write master's session removes no match server, and a copy-on-write master's session removes only the copy-on-write master's own registration, unless another has replaced it, and that a match server which registers again under the same server ID while its registration is removed keeps its match locks and its place in its manager's list.
+///     Also tests that a heartbeat writes back neither a registration which a new login has replaced, nor one which a shutdown has removed, since the heartbeat read it.
 ///     Also tests how the client connection request treats a player locked to a match in progress: another registered match server is refused, and the refusal is published, while the locked match server, an unrecognised session, and a copy-on-write master are always served, so that reconnecting to the match never breaks.
 ///     Also tests that the server list refuses a locked account, with an empty list and the refusal published.
 ///     Also tests the game cookie which the client connection request issues per account and match server: reconnecting keeps it, whether through the same match server, after that match server renews its session, or through an unrecognised session, while connecting to another match server replaces it, and a refused client connection leaves it unchanged.
 ///     Also tests that the client connection request refuses the session cookie of a login which a later login has retired, as it refuses any unknown session cookie.
-///     Also tests the match server's duplicate session check ("aids2cookie"), which reads the account IDs from the request body, as the match server posts them, and answers, for each account which the asking match server has served, with the session cookie which the account's client on that match server holds and the account's game cookie, so that the match server removes a player who has joined another game, while a player who has logged in elsewhere, a reconnecting player, or one refused elsewhere, is never removed.
+///     Also tests the match server's duplicate session check ("aids2cookie"), which reads the account IDs from the request body, as the match server posts them, and answers, for each account which the asking match server has served and whose game cookie was since issued for another match server, with that game cookie and the session cookie stored with it, so that the match server removes a player who has joined another game, while a player who has logged in elsewhere, a reconnecting player, one refused elsewhere, or one whose game cookie was issued again for the asking match server, is never removed.
 ///     The tests which cause or observe a refusal run apart from each other, because the refusal channel is shared by every test's master server, unlike the keys of the distributed cache.
 /// </summary>
 public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebApplicationFactory webApplicationFactory)
@@ -458,7 +460,7 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
 
         MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
 
-        await distributedCache.RemoveMatchServerManagerByID(matchServerManager.ID);
+        await distributedCache.RemoveMatchServerManagerRegistration(matchServerManager);
 
         HttpResponseMessage heartbeatResponse = await SendHeartbeat(session);
 
@@ -535,6 +537,338 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         {
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
             await Assert.That(await response.Content.ReadAsStringAsync()).IsEmpty();
+        }
+    }
+
+    [Test]
+    [Arguments("1", "MATCH-SERVERS")]
+    [Arguments("", "COPY-ON-WRITE-MASTERS")]
+    public async Task A_Heartbeat_Overtaken_By_A_New_Login_Keeps_The_New_Registration(string serverInstance, string registrationsKey)
+    {
+        await InitialiseIn("Development");
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"];
+        string newSession = string.Empty;
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead(registrationsKey,
+            async _ => newSession = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"]);
+
+        HttpResponseMessage response = await SendHeartbeat(session, factory: factory);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo(AuthenticationFailureResponse);
+            await Assert.That(await GetRegisteredSessions()).IsEquivalentTo([newSession]);
+        }
+    }
+
+    [Test]
+    [Arguments("1", "MATCH-SERVERS")]
+    [Arguments("", "COPY-ON-WRITE-MASTERS")]
+    public async Task A_Heartbeat_Overtaken_By_A_Shutdown_Does_Not_Register_The_Host_Again(string serverInstance, string registrationsKey)
+    {
+        await InitialiseIn("Development");
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:{serverInstance}")))["session"];
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead(registrationsKey,
+            async _ => await SendServerRequest("shutdown", new () { { "session", session } }));
+
+        HttpResponseMessage response = await SendHeartbeat(session, factory: factory);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo(AuthenticationFailureResponse);
+            await Assert.That(await GetRegisteredSessions()).IsEmpty();
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Server_Login_Overtaken_By_A_New_Login_Of_Its_Manager_Joins_The_New_Registration()
+    {
+        await InitialiseIn("Development");
+
+        await AuthenticateManager(DedicatedHostAccountName);
+
+        string newSession = string.Empty;
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = CreateFactoryWithWriteAfterRead("MATCH-SERVER-MANAGERS",
+            async _ => newSession = (string) (await DeserialisePHPResponse(await AuthenticateManager(DedicatedHostAccountName)))["session"]);
+
+        object matchServerID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:1", factory: factory)))["server_id"];
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchServerManager.Cookie).IsEqualTo(newSession);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(Convert.ToInt32(matchServerID));
+        }
+    }
+
+    [Test]
+    public async Task Shutdown_Of_A_Registered_Match_Server_Removes_Its_Registration()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        HttpResponseMessage response = await SendServerRequest("shutdown", new () { { "session", session } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(await distributedCache.GetMatchServerBySessionCookie(session)).IsNull();
+            await Assert.That(matchServerManager.MatchServerIDs).IsEmpty();
+        }
+    }
+
+    [Test]
+    public async Task A_Host_Which_Logs_In_With_Its_Account_Name_In_Another_Letter_Case_Is_Registered_Once_Under_Its_Account_Name()
+    {
+        await InitialiseIn("Development");
+
+        // Account Names Compare Without Regard To Letter Case, So The Login Need Not Match The Account's Stored Name
+        string login = DedicatedHostAccountName.ToLowerInvariant();
+
+        await AuthenticateManager(login);
+
+        string session = (string) (await DeserialisePHPResponse(await AuthenticateServer($"{login}:1")))["session"];
+
+        HttpResponseMessage firstHeartbeatResponse = await SendHeartbeat(session);
+        HttpResponseMessage secondHeartbeatResponse = await SendHeartbeat(session);
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        List<MatchServer> matchServers = await distributedCache.GetMatchServers();
+        List<MatchServerManager> matchServerManagers = await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(firstHeartbeatResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(secondHeartbeatResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServers.Count(matchServer => matchServer.Cookie.Equals(session))).IsEqualTo(1);
+            await Assert.That(await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Count().IsEqualTo(1);
+            await Assert.That(matchServerManagers).Count().IsEqualTo(1);
+            await Assert.That(matchServerManagers.SingleOrDefault()?.MatchServerIDs.Count).IsEqualTo(1);
+        }
+    }
+
+    [Test]
+    public async Task A_Host_Which_Logs_In_Again_With_Its_Account_Name_In_Another_Letter_Case_Keeps_Its_IDs_And_Its_Match_Servers()
+    {
+        await InitialiseIn("Development");
+
+        string login = DedicatedHostAccountName.ToLowerInvariant();
+
+        object matchServerManagerID = (await DeserialisePHPResponse(await AuthenticateManager(DedicatedHostAccountName)))["server_id"];
+        object copyOnWriteMasterID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:")))["server_id"];
+        object matchServerID = (await DeserialisePHPResponse(await AuthenticateServer($"{DedicatedHostAccountName}:1")))["server_id"];
+
+        object matchServerManagerIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateManager(login)))["server_id"];
+        object copyOnWriteMasterIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateServer($"{login}:")))["server_id"];
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        // The Match Server Has Not Logged In Again Yet, So It Is Only In The Manager's List When The Manager Re-Adopts It
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        object matchServerIDInAnotherLetterCase = (await DeserialisePHPResponse(await AuthenticateServer($"{login}:1")))["server_id"];
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(matchServerManagerIDInAnotherLetterCase).IsEqualTo(matchServerManagerID);
+            await Assert.That(copyOnWriteMasterIDInAnotherLetterCase).IsEqualTo(copyOnWriteMasterID);
+            await Assert.That(matchServerIDInAnotherLetterCase).IsEqualTo(matchServerID);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(Convert.ToInt32(matchServerID));
+        }
+    }
+
+    [Test]
+    public async Task Two_Match_Servers_Which_Share_A_Login_In_Different_Letter_Cases_Are_Warned_About()
+    {
+        await InitialiseIn("Development");
+
+        RecordingLogger<ServerRequesterController> logger = new ();
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILogger<ServerRequesterController>>(logger)));
+
+        await AuthenticateServer($"{DedicatedHostAccountName}:1", port: "11235", factory: factory);
+        await AuthenticateServer($"{DedicatedHostAccountName.ToLowerInvariant()}:1", port: "11236", factory: factory);
+
+        await Assert.That(logger.Entries.Count(entry => entry.Level is LogLevel.Warning && entry.Message.Contains("Replaced A Session Registered At"))).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Removing_A_Registration_Which_Is_Written_Again_Under_The_Same_Session_Cookie_After_It_Was_Read_Still_Removes_It()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        // A Status Update Keeps The Session Cookie But Changes The Stored Registration, As The Match Server's Last Status Update Does When It Lands Just Before Its Shutdown
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async cache =>
+            {
+                MatchServer updatedMatchServer = (await cache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+                updatedMatchServer.Status = ChatProtocol.ServerStatus.SERVER_STATUS_IDLE;
+
+                await cache.SetMatchServer(updatedMatchServer);
+            });
+
+        RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            await Assert.That(await distributedCache.GetMatchServerBySessionCookie(session)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Removing_A_Registration_Keeps_The_Server_ID_In_The_Manager_s_List_For_A_Replacement_Which_Registers_Under_It_Meanwhile()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        // The Replacement Registers Under The Same Server ID After The Registration Is Removed, But Before The Manager's List Is Updated, So Its Own Authentication Finds The Server ID Still Listed
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
+            async _ => await AuthenticateServer($"{DedicatedHostAccountName}:1"));
+
+        RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);
+
+        MatchServer replacement = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            await Assert.That(replacement.Cookie).IsNotEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(replacement.ID);
+        }
+    }
+
+    [Test]
+    public async Task Removing_A_Registration_Keeps_The_Match_Locks_Of_A_Match_Server_Which_Registers_Under_Its_Server_ID_Meanwhile()
+    {
+        await InitialiseIn("Development");
+
+        await AuthenticateMatchServer();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchLock matchLock = await LockAccount(NonHostAccountName, matchServer.ID);
+
+        // The Match Server Registers Again After Its Registration Is Removed, But Before Its Match Locks Are Lifted, As A Match Server Does Which Authenticates Again While Its Match Goes On
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(distributedCache,
+            (method, arguments) => method.Name is nameof(IDatabase.SetMembersAsync),
+            async _ => await AuthenticateServer($"{DedicatedHostAccountName}:1"));
+
+        RegistrationRemoval removal = await interleavedDistributedCache.RemoveMatchServerRegistration(matchServer);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(removal).IsEqualTo(RegistrationRemoval.Removed);
+            await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNotNull();
+            await Assert.That((await distributedCache.GetMatchLock(matchLock.UserID))?.MatchID).IsEqualTo(matchLock.MatchID);
+        }
+    }
+
+    [Test]
+    public async Task Shutdown_With_An_Unknown_Session_Or_A_Copy_On_Write_Master_Session_Removes_No_Match_Server_And_A_Copy_On_Write_Master_Session_Removes_Only_Its_Own_Registration()
+    {
+        await InitialiseIn("Development");
+
+        string session = await AuthenticateMatchServer();
+
+        string copyOnWriteMasterSession = await AuthenticateCopyOnWriteMaster();
+
+        HttpResponseMessage unknownSessionResponse = await SendServerRequest("shutdown", new () { { "session", Guid.CreateVersion7().ToString() } });
+
+        HttpResponseMessage copyOnWriteMasterResponse = await SendServerRequest("shutdown", new () { { "session", copyOnWriteMasterSession } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(unknownSessionResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(copyOnWriteMasterResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServer.Cookie).IsEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(matchServer.ID);
+            await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(copyOnWriteMasterSession)).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Shutdown_With_The_Session_Of_A_Copy_On_Write_Master_Which_Has_Registered_Again_Keeps_Its_New_Registration()
+    {
+        await InitialiseIn("Development");
+
+        string replacedSession = await AuthenticateCopyOnWriteMaster();
+
+        // The Replacement Registers Under The Same Host Account, With A New Session Cookie
+        string session = await AuthenticateCopyOnWriteMaster();
+
+        HttpResponseMessage response = await SendServerRequest("shutdown", new () { { "session", replacedSession } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(await distributedCache.GetCopyOnWriteMasterBySessionCookie(session)).IsNotNull();
+        }
+    }
+
+    [Test]
+    public async Task Shutdown_With_The_Session_Of_A_Match_Server_Which_Has_Registered_Again_Keeps_Its_New_Registration()
+    {
+        await InitialiseIn("Development");
+
+        string replacedSession = await AuthenticateMatchServer();
+
+        // The Replacement Registers Under The Same Server ID, With A New Session Cookie
+        string session = await AuthenticateMatchServer();
+
+        HttpResponseMessage response = await SendServerRequest("shutdown", new () { { "session", replacedSession } });
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = (await distributedCache.GetMatchServersByAccountName(DedicatedHostAccountName)).Single();
+
+        MatchServerManager matchServerManager = (await distributedCache.GetMatchServerManagersByAccountName(DedicatedHostAccountName)).Single();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(matchServer.Cookie).IsEqualTo(session);
+            await Assert.That(matchServerManager.MatchServerIDs).Contains(matchServer.ID);
         }
     }
 
@@ -843,9 +1177,9 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         return await httpClient.PostAsync("server_requester.php?f=replay_auth", new FormUrlEncodedContent(formData));
     }
 
-    private async Task<HttpResponseMessage> AuthenticateServer(string login, string password = HostPassword, string port = "11235", string? userAgent = null)
+    private async Task<HttpResponseMessage> AuthenticateServer(string login, string password = HostPassword, string port = "11235", string? userAgent = null, WebApplicationFactory<KONGORAssemblyMarker>? factory = null)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = (factory ?? webApplicationFactory).CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", userAgent ?? $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 
@@ -861,6 +1195,27 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         };
 
         return await httpClient.PostAsync("server_requester.php?f=new_session", new FormUrlEncodedContent(formData));
+    }
+
+    /// <summary>
+    ///     Creates a master server on the same distributed cache, where the write runs right after the master server first reads the registrations under the key.
+    /// </summary>
+    private WebApplicationFactory<KONGORAssemblyMarker> CreateFactoryWithWriteAfterRead(string registrationsKey, Func<IDatabase, Task> write)
+    {
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(webApplicationFactory.Services.GetRequiredService<IDatabase>(),
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, registrationsKey), write);
+
+        return webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services => services.AddSingleton(interleavedDistributedCache)));
+    }
+
+    /// <summary>
+    ///     Reads the session cookies of the registered match servers and copy-on-write masters.
+    /// </summary>
+    private async Task<List<string>> GetRegisteredSessions()
+    {
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        return [.. (await distributedCache.GetMatchServers()).Select(matchServer => matchServer.Cookie), .. (await distributedCache.GetCopyOnWriteMasters()).Select(copyOnWriteMaster => copyOnWriteMaster.Cookie)];
     }
 
     /// <summary>
@@ -976,9 +1331,9 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
     /// <summary>
     ///     Sends the periodic heartbeat which a match server, or a copy-on-write master, sends, by default while it is idle with no world loaded.
     /// </summary>
-    private async Task<HttpResponseMessage> SendHeartbeat(string session, string connectionState = "1")
+    private async Task<HttpResponseMessage> SendHeartbeat(string session, string connectionState = "1", WebApplicationFactory<KONGORAssemblyMarker>? factory = null)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = (factory ?? webApplicationFactory).CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 

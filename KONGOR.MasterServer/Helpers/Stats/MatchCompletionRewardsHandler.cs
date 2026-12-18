@@ -17,6 +17,7 @@ public static class MatchCompletionRewardsHandler
     /// <summary>
     ///     Applies match rewards, the post-signup bonus (if applicable), the aggregate and per-hero counters, the award counts, and the skill rating change for the given participant.
     ///     All of these accumulate into the single <see cref="AccountStatistics"/> row resolved for the match's game mode, so they are never split across game modes.
+    ///     A leave which the match server has already reported, through <see cref="ApplyReportedLeave"/>, has already counted the match and the leave, so neither is counted again, while the leave of a participant marked as a leaver which no report has recorded yet is recorded here.
     ///     The caller is responsible for calling <see cref="MerrickContext.SaveChangesAsync"/> after all participants have been processed.
     /// </summary>
     public static async Task Apply(MerrickContext databaseContext, ILogger logger, Account account, MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics matchParticipantStatistics)
@@ -63,13 +64,27 @@ public static class MatchCompletionRewardsHandler
             return;
         }
 
-        statistics.MatchesPlayed++;
+        // A Leave Which The Match Server Reported At The Removal Has Already Counted The Match And The Leave, While The Statistics Still Count Everything Else
+        bool leaveRecorded = await databaseContext.MatchLeaves
+            .AnyAsync(leave => leave.AccountID == account.ID && leave.MatchID == matchParticipantStatistics.MatchID);
 
-        if (matchParticipantStatistics.Win          is 1) statistics.MatchesWon++;
-        if (matchParticipantStatistics.Loss         is 1) statistics.MatchesLost++;
-        if (matchParticipantStatistics.Disconnected is 1) statistics.MatchesDisconnected++;
-        if (matchParticipantStatistics.Conceded     is 1) statistics.MatchesConceded++;
-        if (matchParticipantStatistics.Kicked       is 1) statistics.MatchesKicked++;
+        if (leaveRecorded is false)
+        {
+            statistics.MatchesPlayed++;
+
+            // A Leaver Whose Leave No Report Has Recorded Yet Has It Recorded Here, So That A Later Report Of The Same Leave Counts Nothing
+            if (matchParticipantStatistics.Disconnected is 1)
+            {
+                statistics.MatchesDisconnected++;
+
+                databaseContext.MatchLeaves.Add(new MatchLeave { AccountID = account.ID, MatchID = matchParticipantStatistics.MatchID, StatisticsType = statisticsType });
+            }
+        }
+
+        if (matchParticipantStatistics.Win      is 1) statistics.MatchesWon++;
+        if (matchParticipantStatistics.Loss     is 1) statistics.MatchesLost++;
+        if (matchParticipantStatistics.Conceded is 1) statistics.MatchesConceded++;
+        if (matchParticipantStatistics.Kicked   is 1) statistics.MatchesKicked++;
 
         statistics.HeroKills   += matchParticipantStatistics.HeroKills;
         statistics.HeroAssists += matchParticipantStatistics.HeroAssists;
@@ -89,6 +104,36 @@ public static class MatchCompletionRewardsHandler
 
         if (statistics.CurrentMedal() > statistics.HighestMedal)
             statistics.HighestMedal = statistics.CurrentMedal();
+    }
+
+    /// <summary>
+    ///     Records the leave which the match server reported when it removed the account from the match, and counts it in the account's statistics for the given kind of match.
+    ///     The match is counted among the account's matches, unless statistics stored for the account in the match have already counted it, and the report never counts a win, a loss, or a rating change, which only the statistics of the match can count.
+    ///     A leave is recorded and counted once, so a leave which an earlier report or the statistics of the match have already recorded changes nothing.
+    ///     The caller is responsible for calling <see cref="MerrickContext.SaveChangesAsync"/> when the leave is recorded.
+    /// </summary>
+    public static async Task<ReportedLeaveOutcome> ApplyReportedLeave(MerrickContext databaseContext, int accountID, int matchID, AccountStatisticsType statisticsType)
+    {
+        if (await databaseContext.MatchLeaves.AnyAsync(leave => leave.AccountID == accountID && leave.MatchID == matchID))
+            return ReportedLeaveOutcome.AlreadyRecorded;
+
+        AccountStatistics? statistics = await databaseContext.AccountStatistics
+            .SingleOrDefaultAsync(record => record.AccountID == accountID && record.Type == statisticsType);
+
+        if (statistics is null)
+            return ReportedLeaveOutcome.AccountStatisticsMissing;
+
+        bool matchCounted = await databaseContext.MatchParticipantStatistics
+            .AnyAsync(participant => participant.AccountID == accountID && participant.MatchID == matchID);
+
+        if (matchCounted is false)
+            statistics.MatchesPlayed++;
+
+        statistics.MatchesDisconnected++;
+
+        databaseContext.MatchLeaves.Add(new MatchLeave { AccountID = accountID, MatchID = matchID, StatisticsType = statisticsType });
+
+        return ReportedLeaveOutcome.Recorded;
     }
 
     /// <summary>
@@ -293,9 +338,9 @@ public static class MatchCompletionRewardsHandler
     /// <summary>
     ///     Resolves the single <see cref="AccountStatisticsType"/> that every statistic for this match should accumulate into.
     ///     The cached <see cref="MatchInformation"/> is the authoritative signal when present.
-    ///     During a resubmission (after the distributed cache entry has been purged) it is unavailable, so the type is derived from the submitted match details instead.
+    ///     During a resubmission after the distributed cache entry has been purged, it is unavailable, so the type is derived from the submitted match details instead.
     /// </summary>
-    private static AccountStatisticsType ResolveStatisticsType(MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics matchParticipantStatistics)
+    private static AccountStatisticsType ResolveStatisticsType(MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics? matchParticipantStatistics)
     {
         if (matchInformation is not null)
             return ResolveAccountStatisticsType(matchInformation);
@@ -304,11 +349,24 @@ public static class MatchCompletionRewardsHandler
     }
 
     /// <summary>
+    ///     Resolves the <see cref="AccountStatisticsType"/> of a match whose statistics have been stored, as <see cref="Apply"/> resolved it, from the stored <see cref="MatchInformation"/> snapshot when there is one, and from the stored match details otherwise.
+    ///     The participant statistics of the account are <see langword="null"/> when the stored statistics do not include the account.
+    /// </summary>
+    public static AccountStatisticsType ResolveStoredStatisticsType(MatchStatistics matchStatistics, MatchParticipantStatistics? matchParticipantStatistics)
+    {
+        MatchInformation? matchInformation = matchStatistics.MatchInformationSnapshot is not null
+            ? JsonSerializer.Deserialize<MatchInformation>(matchStatistics.MatchInformationSnapshot) : null;
+
+        return ResolveStatisticsType(matchInformation, matchStatistics, matchParticipantStatistics);
+    }
+
+    /// <summary>
     ///     Derives the <see cref="AccountStatisticsType"/> from the submitted match details when no <see cref="MatchInformation"/> snapshot is available.
     ///     Mirrors the original API's classification (the public/ranked flags plus the map name) and never throws, defaulting to <see cref="AccountStatisticsType.Public"/>.
-    ///     The cooperative and reborn distinctions live only in the <see cref="MatchInformation.MatchType"/> enumeration, so a resubmission of one of those collapses to its closest flag-based equivalent.
+    ///     The cooperative and reborn distinctions live only in the <see cref="MatchInformation.MatchType"/> enumeration, so a resubmission of one of those without its match information collapses to its closest flag-based equivalent.
+    ///     Without the participant's statistics, the match counts as unranked.
     /// </summary>
-    private static AccountStatisticsType ResolveStatisticsTypeFromSubmission(string map, MatchParticipantStatistics matchParticipantStatistics)
+    private static AccountStatisticsType ResolveStatisticsTypeFromSubmission(string map, MatchParticipantStatistics? matchParticipantStatistics)
     {
         if (map.Equals("midwars", StringComparison.OrdinalIgnoreCase))
             return AccountStatisticsType.MidWars;
@@ -316,7 +374,7 @@ public static class MatchCompletionRewardsHandler
         if (map.Equals("riftwars", StringComparison.OrdinalIgnoreCase))
             return AccountStatisticsType.RiftWars;
 
-        if (matchParticipantStatistics.RankedMatch is 1)
+        if (matchParticipantStatistics?.RankedMatch is 1)
         {
             // Ranked Matches On "caldavar" Are Normal Matchmaking, While "caldavar_old" Is Casual Matchmaking
             if (map.Equals("caldavar", StringComparison.OrdinalIgnoreCase))

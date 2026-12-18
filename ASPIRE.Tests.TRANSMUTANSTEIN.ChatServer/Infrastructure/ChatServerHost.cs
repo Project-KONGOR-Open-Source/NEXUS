@@ -118,6 +118,15 @@ internal sealed class ChatServerHost : IAsyncDisposable
         return client;
     }
 
+    public async Task<TcpClient> ConnectMatchServerManagerAsync()
+    {
+        TcpClient client = new ();
+
+        await client.ConnectAsync(IPAddress.Loopback, MatchServerManagerPort);
+
+        return client;
+    }
+
     /// <summary>
     ///     Connects a game client, performs a valid handshake, and waits until the session is registered and online, returning the connected client ready to exchange chat traffic.
     ///     Used by tests that need two or more authenticated clients connected at once to exercise peer delivery, channel fan-out, and presence broadcasts.

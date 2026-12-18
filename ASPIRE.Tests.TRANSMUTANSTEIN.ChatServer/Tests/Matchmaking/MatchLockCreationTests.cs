@@ -284,6 +284,85 @@ public sealed class MatchLockCreationTests(ServiceContainerContext containerCont
         }
     }
 
+    [Test]
+    [NotInParallel(nameof(ChatServerHost))]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_Failure_To_Store_The_Match_Information_Neither_Keeps_The_Players_From_The_Match_Nor_Skips_Their_Locks(bool whileReadingTheRegistration)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
+
+        using ConnectedParty legionParty = await ConnectedParty.Seed(host, memberCount: 1);
+        using ConnectedParty hellbourneParty = await ConnectedParty.Seed(host, memberCount: 1);
+
+        ConnectedPlayer[] players = [legionParty.Players[0], hellbourneParty.Players[0]];
+
+        (int hostAccountID, string hostAccountName) = await ChatTestData.SeedAccount(host.Services, AccountType.ServerHost);
+
+        int serverID = ChatTestData.NextSeededServerID();
+        string serverCookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, serverCookie, ServerPort, ServerAddress);
+
+        using TcpClient matchServer = await host.ConnectAndAuthenticateMatchServerAsync(serverID, serverCookie);
+
+        MatchmakingMatch match = MatchmakingMatch.FromTeams(MatchmakingTeam.FromGroups([legionParty.Group], teamSize: 1), MatchmakingTeam.FromGroups([hellbourneParty.Group], teamSize: 1));
+
+        match.GameType = ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL;
+        match.AssignedServerID = serverID;
+        match.ServerAddress = ServerAddress;
+        match.ServerPort = ServerPort;
+
+        match.CommitRoster();
+
+        int[] userIDs = [.. players.Select(player => player.Session.Account.User.ID)];
+
+        int matchID = Random.Shared.Next(1_000_000, int.MaxValue);
+
+        bool failed = false;
+
+        IDatabase failingDistributedCache = InterleavedDistributedCache.Wrap(distributedCacheStore,
+            (method, arguments) => whileReadingTheRegistration ? InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS") : method.Name is nameof(IDatabase.StringSetAsync),
+            _ =>
+            {
+                failed = true;
+
+                throw new RedisConnectionException(ConnectionFailureType.SocketFailure, CommandFlags.None, "The Distributed Cache Cannot Be Reached");
+            });
+
+        MatchAnnounce matchAnnounce = new (failingDistributedCache, host.Services.GetRequiredService<MatchLockService>());
+
+        ChatBuffer announcement = ChatTestProtocol.BuildAnnounceMatch(match.CorrelationID, matchID);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            await matchAnnounce.Process(Context.MatchServerChatSessions[serverID], new ChatBuffer(announcement.Data[..(int) announcement.Size]));
+
+            await Assert.That(failed).IsTrue();
+
+            foreach (ConnectedPlayer player in players)
+                await Assert.That((await ChatTestProtocol.ReadAutoMatchConnect(player.Stream, TimeSpan.FromSeconds(10)))?.MatchID).IsEqualTo(matchID);
+
+            foreach (int userID in userIDs)
+                await Assert.That((await distributedCacheStore.GetMatchLock(userID))?.MatchID).IsEqualTo(matchID);
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+
+            await distributedCacheStore.RemoveMatchInformation(matchID);
+
+            await RemoveLocks(distributedCacheStore, userIDs, matchID);
+
+            await distributedCacheStore.RemoveMatchServerByID(serverID);
+        }
+    }
+
     /// <summary>
     ///     Builds a one-versus-one match of two solo players in the given game type, whose users have unique random IDs.
     /// </summary>

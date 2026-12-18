@@ -8,6 +8,8 @@ global using ASPIRE.Tests.Infrastructure.Container;
 global using ASPIRE.Tests.Infrastructure.DependencyInversion;
 global using ASPIRE.Tests.Infrastructure.Factory;
 global using ASPIRE.Tests.Infrastructure.Hooks;
+global using ASPIRE.Tests.Utilities.Concurrency;
+global using ASPIRE.Tests.Utilities.Logging;
 
 global using ASPIRE.Tests.KONGOR.MasterServer.Helpers;
 global using ASPIRE.Tests.KONGOR.MasterServer.Infrastructure;
@@ -22,6 +24,7 @@ global using KONGOR.MasterServer.Configuration.Store;
 global using KONGOR.MasterServer.Constants;
 global using KONGOR.MasterServer.Controllers.Announcements;
 global using KONGOR.MasterServer.Controllers.MessageOfTheDay;
+global using KONGOR.MasterServer.Controllers.ServerRequester;
 global using KONGOR.MasterServer.Controllers.StatisticsRequester;
 global using KONGOR.MasterServer.Extensions.Cache;
 global using KONGOR.MasterServer.Handlers.CDN;

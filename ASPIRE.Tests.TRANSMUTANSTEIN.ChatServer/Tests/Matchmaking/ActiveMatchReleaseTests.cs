@@ -16,7 +16,7 @@ public sealed class ActiveMatchReleaseTests(ServiceContainerContext containerCon
 
         (int serverID, TcpClient matchServer) = await SeedConnectedMatchServer(host);
 
-        MatchmakingMatch match = BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
 
         try
         {
@@ -42,7 +42,7 @@ public sealed class ActiveMatchReleaseTests(ServiceContainerContext containerCon
 
         (int serverID, TcpClient matchServer) = await SeedConnectedMatchServer(host);
 
-        MatchmakingMatch match = BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
 
         try
         {
@@ -69,7 +69,7 @@ public sealed class ActiveMatchReleaseTests(ServiceContainerContext containerCon
 
         (int serverID, TcpClient matchServer) = await SeedConnectedMatchServer(host);
 
-        MatchmakingMatch match = BuildMatchOnServer(serverID, state);
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(serverID, state);
 
         try
         {
@@ -100,22 +100,6 @@ public sealed class ActiveMatchReleaseTests(ServiceContainerContext containerCon
         await ChatTestData.SeedMatchServer(host.Services, serverID, hostAccountID, hostAccountName, cookie);
 
         return (serverID, await host.ConnectAndAuthenticateMatchServerAsync(serverID, cookie));
-    }
-
-    /// <summary>
-    ///     Builds a one-versus-one match of two solo players, assigned to the given match server and in the given state.
-    /// </summary>
-    private static MatchmakingMatch BuildMatchOnServer(int serverID, MatchmakingMatchState state)
-    {
-        MatchmakingTeam legionTeam = MatchmakingTeam.FromGroups([MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR)], teamSize: 1);
-        MatchmakingTeam hellbourneTeam = MatchmakingTeam.FromGroups([MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR)], teamSize: 1);
-
-        MatchmakingMatch match = MatchmakingMatch.FromTeams(legionTeam, hellbourneTeam);
-
-        match.AssignedServerID = serverID;
-        match.State = state;
-
-        return match;
     }
 
     /// <summary>

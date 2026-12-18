@@ -46,19 +46,14 @@ public class MatchmakingGroupMember(ClientChatSession session)
     public int GameTypeMatchCount { get; set; } = 0;
 
     /// <summary>
-    ///     The player's Casual TMR for casual game modes.
+    ///     The player's current medal of the normal season, whatever game type is queued for.
     /// </summary>
-    public double CasualTMR { get; set; } = 1500.0;
+    public Rank NormalMedal { get; set; } = Rank.NO_MEDAL;
 
     /// <summary>
-    ///     Whether the player's rating for the queued game type is still in its placement phase, in which case no medal is shown.
+    ///     The player's current medal of the casual season, whatever game type is queued for.
     /// </summary>
-    public bool IsInPlacementPhase { get; set; }
-
-    /// <summary>
-    ///     Whether the player's casual rating is still in its placement phase, in which case no casual medal is shown.
-    /// </summary>
-    public bool IsInCasualPlacementPhase { get; set; }
+    public Rank CasualMedal { get; set; } = Rank.NO_MEDAL;
 
     /// <summary>
     ///     The pre-calculated TMR gain value for winning the current match.

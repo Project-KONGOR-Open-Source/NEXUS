@@ -13,6 +13,9 @@ public class JoiningMatch(IDatabase distributedCacheStore, MatchLockService matc
 
         await session
             .PrepareToJoinMatch(distributedCacheStore, requestData.ServerAddress);
+
+        // The Group Comes Last, So That Nothing About It Can Keep The Player's Own Game From Being Recorded
+        MatchmakingService.GetMatchmakingGroup(session.Account.ID)?.StopLoadingWhileMemberIsInGame();
     }
 }
 

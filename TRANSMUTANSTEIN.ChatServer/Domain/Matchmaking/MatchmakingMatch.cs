@@ -124,6 +124,11 @@ public class MatchmakingMatch
     public int? AssignedServerID { get; set; }
 
     /// <summary>
+    ///     The chat session of the assigned match server which was given the match, if any, and the only one on which the match server can announce it.
+    /// </summary>
+    public MatchServerChatSession? ServerSession { get; set; }
+
+    /// <summary>
     ///     The address of the assigned game server, if any.
     /// </summary>
     public string? ServerAddress { get; set; }
@@ -144,7 +149,101 @@ public class MatchmakingMatch
     public MatchmakingMatchState State { get; set; } = MatchmakingMatchState.Created;
 
     /// <summary>
-    ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it.
+    ///     Keeps the giving of the match to its match server, its announcement, and its release apart, so that the players hear of them in that order, and so that a match is either announced or released.
+    ///     It is taken before any lock of a group, and is never held over anything which waits.
+    /// </summary>
+    internal Lock StateLock { get; } = new ();
+
+    /// <summary>
+    ///     Whether the match was given to its match server, and was neither announced nor released since.
+    /// </summary>
+    private bool AwaitsAnnouncement => State is MatchmakingMatchState.ServerAllocating or MatchmakingMatchState.WaitingForPlayers;
+
+    /// <summary>
+    ///     Records that the match server has announced the match, and returns whether it did so before the match was released.
+    /// </summary>
+    internal bool TryAnnounce()
+    {
+        lock (StateLock)
+        {
+            if (State is MatchmakingMatchState.Abandoned)
+                return false;
+
+            State = MatchmakingMatchState.ServerAllocated;
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    ///     Records that the match server will never announce the match, and returns whether its players were still waiting for that.
+    /// </summary>
+    internal bool TryAbandonUnannounced()
+    {
+        lock (StateLock)
+        {
+            if (AwaitsAnnouncement is false)
+                return false;
+
+            State = MatchmakingMatchState.Abandoned;
+
+            return true;
+        }
+    }
+
+    /// <summary>
+    ///     The account IDs of the players who left the group which was given the match by their own request before its announcement, and have entered no other group since.
+    ///     It only changes under <see cref="StateLock"/>, and never once the match was announced.
+    /// </summary>
+    private HashSet<int> PlayersWhoGaveUp { get; } = [];
+
+    /// <summary>
+    ///     The account IDs of the committed players who entered another group between the giving of the match to its match server and its announcement.
+    ///     It only changes under <see cref="StateLock"/>, and never once the match was announced.
+    /// </summary>
+    private HashSet<int> PlayersWhoEnteredAnotherGroup { get; } = [];
+
+    /// <summary>
+    ///     Records that the player gave the match up by leaving the group which was given it, unless the match was announced or released first, after which a leave changes nothing.
+    ///     A player who has entered another group since gives nothing up any more, because it is that group which their game client asks to leave.
+    /// </summary>
+    internal void GiveUp(int accountID)
+    {
+        lock (StateLock)
+        {
+            if (AwaitsAnnouncement && PlayersWhoEnteredAnotherGroup.Contains(accountID) is false)
+                PlayersWhoGaveUp.Add(accountID);
+        }
+    }
+
+    /// <summary>
+    ///     Records that the player entered another group than the one which was given the match, unless the match was announced or released first.
+    ///     Such a player has not stopped playing, because the game client also leaves a group on its way to another one, so they are sent to the match whatever becomes of the other group.
+    /// </summary>
+    internal void EnterAnotherGroup(int accountID)
+    {
+        lock (StateLock)
+        {
+            if (AwaitsAnnouncement && CommittedRoster.Any(member => member.Account.ID == accountID))
+            {
+                PlayersWhoEnteredAnotherGroup.Add(accountID);
+                PlayersWhoGaveUp.Remove(accountID);
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Returns whether the player gave the match up before it was announced, so that they are not sent to it, which nothing changes any more after that.
+    /// </summary>
+    internal bool HasGivenUp(int accountID) => PlayersWhoGaveUp.Contains(accountID);
+
+    /// <summary>
+    ///     Returns whether the player entered another group before the match was announced, whatever has become of that group since.
+    /// </summary>
+    internal bool HasEnteredAnotherGroup(int accountID) => PlayersWhoEnteredAnotherGroup.Contains(accountID);
+
+    /// <summary>
+    ///     The players committed to the match server when the match was created, which no later change to the groups alters, so that a player who leaves their group or the chat server before the match is announced is still locked to it, and is sent to it unless they gave it up.
     ///     Empty until <see cref="CommitRoster"/> is called.
     /// </summary>
     public IReadOnlyList<MatchmakingGroupMember> CommittedRoster { get; private set; } = [];
@@ -377,9 +476,7 @@ public class MatchmakingMatch
             IsRanked = false
         };
 
-        group.MatchedUp = true;
-        group.AssignedMatchGUID = match.GUID;
-        group.AssignedTeamGUID = legionTeam.GUID;
+        group.AssignToMatch(match.GUID, legionTeam.GUID);
 
         return match;
     }
@@ -410,18 +507,9 @@ public class MatchmakingMatch
         hellbourneTeam.MatchedUp = true;
 
         // Mark All Groups As Matched
-        foreach (MatchmakingGroup group in match.GetAllGroups())
-        {
-            group.MatchedUp = true;
-            group.AssignedMatchGUID = match.GUID;
-        }
-
-        // Assign Team GUIDs To Groups
-        foreach (MatchmakingGroup group in legionTeam.Groups)
-            group.AssignedTeamGUID = legionTeam.GUID;
-
-        foreach (MatchmakingGroup group in hellbourneTeam.Groups)
-            group.AssignedTeamGUID = hellbourneTeam.GUID;
+        foreach (MatchmakingTeam team in match.GetAllTeams())
+            foreach (MatchmakingGroup group in team.Groups)
+                group.AssignToMatch(match.GUID, team.GUID);
 
         return match;
     }

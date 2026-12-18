@@ -286,6 +286,6 @@ public sealed partial class HostingAuthenticationTests
 
         matchServer.Status = status;
 
-        await distributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await distributedCache.SetMatchServer(matchServer);
     }
 }

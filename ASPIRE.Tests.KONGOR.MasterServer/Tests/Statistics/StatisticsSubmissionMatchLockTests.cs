@@ -19,7 +19,7 @@ public sealed class StatisticsSubmissionMatchLockTests(KONGORIntegrationWebAppli
     {
         MatchServer matchServer = BuildMatchServer();
 
-        await DistributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
 
         await DistributedCache.SetMatchLock(BuildLock(userID: 7, matchID: 100, serverID: matchServer.ID));
         await DistributedCache.SetMatchLock(BuildLock(userID: 8, matchID: 101, serverID: matchServer.ID));
@@ -40,7 +40,7 @@ public sealed class StatisticsSubmissionMatchLockTests(KONGORIntegrationWebAppli
     {
         MatchServer matchServer = BuildMatchServer();
 
-        await DistributedCache.SetMatchServer(matchServer.HostAccountName, matchServer);
+        await DistributedCache.SetMatchServer(matchServer);
 
         await MakeLockReleaseFail(matchServer.ID);
 

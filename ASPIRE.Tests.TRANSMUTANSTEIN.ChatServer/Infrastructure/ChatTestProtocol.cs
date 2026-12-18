@@ -43,9 +43,9 @@ internal static class ChatTestProtocol
         => BitConverter.ToUInt16(await ReadFramePayload(stream, cancellationToken), 0);
 
     /// <summary>
-    ///     Reads frames until a remote command frame carrying the expected command text is seen, returning whether it arrived before the connection closed or the timeout elapsed.
+    ///     Reads frames until a remote command frame carrying the expected command text is seen, returning the session cookie with which it is signed, or <see langword="null"/> if the connection closed or the timeout elapsed first.
     /// </summary>
-    public static async Task<bool> ReadUntilRemoteCommand(NetworkStream stream, string expectedCommand, TimeSpan timeout)
+    public static async Task<string?> ReadUntilRemoteCommand(NetworkStream stream, string expectedCommand, TimeSpan timeout)
     {
         using CancellationTokenSource cancellation = new (timeout);
 
@@ -60,18 +60,17 @@ internal static class ChatTestProtocol
                 if (command != ChatProtocol.ChatServerToGameServer.NET_CHAT_GS_REMOTE_COMMAND)
                     continue;
 
-                frame.ReadString();                        // Session Cookie
-
+                string sessionCookie = frame.ReadString(); // Session Cookie
                 string remoteCommand = frame.ReadString(); // Command Text
 
                 if (remoteCommand.Equals(expectedCommand, StringComparison.Ordinal))
-                    return true;
+                    return sessionCookie;
             }
         }
 
-        catch (OperationCanceledException) { return false; }
+        catch (OperationCanceledException) { return null; }
 
-        catch (Exception exception) when (exception is IOException or SocketException or InvalidOperationException) { return false; }
+        catch (Exception exception) when (exception is IOException or SocketException or InvalidOperationException) { return null; }
     }
 
     /// <summary>
@@ -177,9 +176,9 @@ internal static class ChatTestProtocol
         => await ReadUntilCommand(stream, ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT, timeout) is { } frame ? ParseAutoMatchConnect(frame) : null;
 
     /// <summary>
-    ///     Reads frames until a matchmaking failure reply arrives, returning its reason and seconds, or <see langword="null"/> if the connection closed or the timeout elapsed first.
+    ///     Reads frames until a matchmaking failure reply arrives, returning its reason and the number of bytes which follow it, or <see langword="null"/> if the connection closed or the timeout elapsed first.
     /// </summary>
-    public static async Task<(ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds)?> ReadMatchmakingFailure(NetworkStream stream, TimeSpan timeout)
+    public static async Task<(ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason)?> ReadMatchmakingFailure(NetworkStream stream, TimeSpan timeout)
         => await ReadUntilCommand(stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN, timeout) is { } frame ? ParseMatchmakingFailure(frame) : null;
 
     /// <summary>
@@ -196,14 +195,91 @@ internal static class ChatTestProtocol
         => (frame.ReadInt8(), frame.ReadInt32(), frame.ReadString(), frame.ReadInt16(), frame.ReadInt32());
 
     /// <summary>
-    ///     Reads the reason of a matchmaking failure reply which is positioned immediately after its command bytes, and the seconds which follow it.
-    ///     The seconds are read only for <see cref="ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED"/>, as the game client reads them, and are zero otherwise.
+    ///     Reads the reason of a matchmaking failure reply which is positioned immediately after its command bytes, and counts the bytes which follow it, which the game client reads only for some reasons.
     /// </summary>
-    public static (ChatProtocol.TMMFailedToJoinReason Reason, uint Seconds) ParseMatchmakingFailure(ChatBuffer frame)
+    public static (ChatProtocol.TMMFailedToJoinReason Reason, long BytesAfterReason) ParseMatchmakingFailure(ChatBuffer frame)
     {
         ChatProtocol.TMMFailedToJoinReason reason = (ChatProtocol.TMMFailedToJoinReason) frame.ReadInt8();
 
-        return (reason, reason is ChatProtocol.TMMFailedToJoinReason.TMMFTJR_BANNED ? unchecked((uint) frame.ReadInt32()) : 0);
+        return (reason, frame.Size - frame.Offset);
+    }
+
+    /// <summary>
+    ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes.
+    /// </summary>
+    public static List<bool> ParseGroupUpdateReadiness(ChatBuffer frame)
+        => [.. ParseGroupUpdateMembers(frame).Select(member => member.IsReady)];
+
+    /// <summary>
+    ///     Reads each member's medals and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    ///     A partial group update carries no medals, so they are <see langword="null"/> then.
+    /// </summary>
+    public static List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
+    {
+        ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
+
+        frame.ReadInt32();  // Account ID
+
+        byte memberCount = frame.ReadInt8();
+
+        frame.ReadInt16();  // Average Group Rating
+        frame.ReadInt32();  // Leader Account ID
+        frame.ReadInt8();   // Arranged Match Type
+        frame.ReadInt8();   // Game Type
+        frame.ReadString(); // Map Name
+        frame.ReadString(); // Game Modes
+        frame.ReadString(); // Game Regions
+        frame.ReadBool();   // Ranked
+        frame.ReadInt8();   // Match Fidelity
+        frame.ReadInt8();   // Bot Difficulty
+        frame.ReadBool();   // Randomise Bots
+        frame.ReadString(); // Country Restrictions
+        frame.ReadString(); // Player Invitation Responses
+        frame.ReadInt8();   // Team Size
+        frame.ReadInt8();   // Group Type
+
+        bool fullGroupUpdate = updateType is not ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE;
+
+        List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> members = [];
+
+        for (int index = 0; index < memberCount; index++)
+        {
+            Rank? normalMedal = null;
+            Rank? casualMedal = null;
+
+            if (fullGroupUpdate)
+            {
+                frame.ReadInt32();  // Account ID
+                frame.ReadString(); // Account Name
+                frame.ReadInt8();   // Group Slot
+
+                normalMedal = (Rank) frame.ReadInt32();
+                casualMedal = (Rank) frame.ReadInt32();
+
+                frame.ReadInt32();  // Normal Ranking
+                frame.ReadInt32();  // Casual Ranking
+                frame.ReadBool();   // Eligible For Campaign
+                frame.ReadInt16();  // Rating
+            }
+
+            frame.ReadInt8(); // Loading Percent
+
+            members.Add((normalMedal, casualMedal, frame.ReadBool()));
+
+            frame.ReadBool(); // In-Game Status
+
+            if (fullGroupUpdate)
+            {
+                frame.ReadBool();   // Eligible For Matchmaking
+                frame.ReadString(); // Chat Name Colour
+                frame.ReadString(); // Account Icon
+                frame.ReadString(); // Country
+                frame.ReadBool();   // Game Mode Access Bool
+                frame.ReadString(); // Game Mode Access String
+            }
+        }
+
+        return members;
     }
 
     /// <summary>
@@ -320,14 +396,70 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
-    public static ChatBuffer BuildServerHandshake(int serverID, string cookie)
+    public static ChatBuffer BuildServerHandshake(int serverID, string cookie, int chatProtocolVersion = (int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION)
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_CONNECT);
         buffer.WriteInt32(serverID);
         buffer.WriteString(cookie);
-        buffer.WriteInt32((int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION);
+        buffer.WriteInt32(chatProtocolVersion);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildServerDisconnect()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_DISCONNECT);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildServerManagerHandshake(int serverManagerID, string cookie, int chatProtocolVersion = (int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_CONNECT);
+        buffer.WriteInt32(serverManagerID);
+        buffer.WriteString(cookie);
+        buffer.WriteInt32(chatProtocolVersion);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildServerManagerDisconnect()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_DISCONNECT);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildServerManagerStatus(int serverManagerID, bool drainingMatchServers)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_STATUS);
+        buffer.WriteInt32(serverManagerID);
+        buffer.WriteString("TEST-HOST");           // Server Login
+        buffer.WriteString("EU");                  // Location
+        buffer.WriteString("TEST-MANAGER");        // Name
+        buffer.WriteString(Distributions.Version); // Version
+        buffer.WriteString("127.0.0.1");           // Address
+        buffer.WriteInt16(1135);                   // Port
+        buffer.WriteBool(drainingMatchServers);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildPing()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Bidirectional.NET_CHAT_PING);
 
         return buffer;
     }
@@ -341,6 +473,22 @@ internal static class ChatTestProtocol
         buffer.WriteInt32(0);       // Challenge
         buffer.WriteInt32(0);       // Group Count
         buffer.WriteInt32(matchID);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildMatchServerNotIdle(MatchType arrangedMatchType, int correlationID, params int[] groupIDs)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_NOT_IDLE);
+        buffer.WriteInt8((byte) arrangedMatchType);
+        buffer.WriteInt32(correlationID);
+        buffer.WriteInt32(0);               // Challenge
+        buffer.WriteInt32(groupIDs.Length);
+
+        foreach (int groupID in groupIDs)
+            buffer.WriteInt32(groupID);
 
         return buffer;
     }
@@ -375,6 +523,17 @@ internal static class ChatTestProtocol
         buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_MATCH_ABORTED);
         buffer.WriteInt32(matchupID);
         buffer.WriteInt8((byte) ChatProtocol.MatchAbortedReason.MATCH_ABORT_PLAYER_LEFT);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildReportLeaver(int accountID, int matchID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_REPORT_LEAVER);
+        buffer.WriteInt32(accountID);
+        buffer.WriteInt32(matchID);
 
         return buffer;
     }
@@ -494,21 +653,30 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
-    public static ChatBuffer BuildGroupCreate(ChatProtocol.TMMType groupType)
+    public static ChatBuffer BuildGroupCreate(ChatProtocol.TMMType groupType, ChatProtocol.TMMGameType gameType = ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL, string mapName = "caldavar")
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_CREATE);
-        buffer.WriteString(ClientVersion);                                               // Client Version
-        buffer.WriteInt8((byte) groupType);                                              // Group Type
-        buffer.WriteInt8((byte) ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL); // Game Type
-        buffer.WriteString("caldavar");                                                  // Map Name
-        buffer.WriteString("ap");                                                        // Game Modes
-        buffer.WriteString("USE");                                                       // Game Regions
-        buffer.WriteBool(true);                                                          // Ranked
-        buffer.WriteInt8(0);                                                             // Match Fidelity
-        buffer.WriteInt8(1);                                                             // Bot Difficulty
-        buffer.WriteBool(false);                                                         // Randomise Bots
+        buffer.WriteString(ClientVersion);    // Client Version
+        buffer.WriteInt8((byte) groupType);   // Group Type
+        buffer.WriteInt8((byte) gameType);    // Game Type
+        buffer.WriteString(mapName);          // Map Name
+        buffer.WriteString("ap");             // Game Modes
+        buffer.WriteString("USE");            // Game Regions
+        buffer.WriteBool(true);               // Ranked
+        buffer.WriteInt8(0);                  // Match Fidelity
+        buffer.WriteInt8(1);                  // Bot Difficulty
+        buffer.WriteBool(false);              // Randomise Bots
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildSeasonStatisticsRequest()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_CAMPAIGN_STATS);
 
         return buffer;
     }
@@ -520,6 +688,15 @@ internal static class ChatTestProtocol
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN);
         buffer.WriteString(ClientVersion);    // Client Version
         buffer.WriteString(inviteIssuerName); // Invite Issuer Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupLeave()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_LEAVE);
 
         return buffer;
     }
@@ -539,6 +716,26 @@ internal static class ChatTestProtocol
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupLeaveQueue()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_LEAVE_QUEUE);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupPlayerReadyStatus(ChatProtocol.TMMGameType gameType)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_PLAYER_READY_STATUS);
+        buffer.WriteInt8(1);               // Ready Status
+        buffer.WriteInt8((byte) gameType); // Game Type
 
         return buffer;
     }

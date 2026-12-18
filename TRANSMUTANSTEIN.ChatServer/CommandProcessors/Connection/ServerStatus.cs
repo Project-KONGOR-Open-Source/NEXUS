@@ -32,7 +32,12 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         matchServer.Status = requestData.Status;
 
         // Update Distributed Cache
-        await distributedCacheStore.SetMatchServer(matchServer.HostAccountName, matchServer);
+        if (await distributedCacheStore.UpdateMatchServerRegistration(matchServer) is false)
+        {
+            Log.Information(@"The Status Update Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried The Session Cookie With Which It Was Read", requestData.ServerID);
+
+            return;
+        }
 
         Log.Information(@"Updated Status For Match Server ID ""{MatchServerID}"" To ""{Status}""", requestData.ServerID, requestData.Status);
 
@@ -60,9 +65,8 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         /*
             Availability For Match Allocation Is Driven By The Recorded Status
             Matchmaking Only Selects Match Servers Reported As IDLE (See "FindAvailableServerWithSession")
-            So An ACTIVE Or CRASHED Server Is Naturally Excluded, While Its Match Data Remains Available Via The Hydrated Session Metadata
-            A CRASHED Server Is Retained Because It May Respawn And Report IDLE Again
-            A Server That Genuinely Goes Away Is Removed By The Disconnect Cleanup And The "StaleHostReaper"
+            So An ACTIVE Server Is Naturally Excluded, While Its Match Data Remains Available Via The Hydrated Session Metadata
+            A Server That Goes Away Is Removed By Its "shutdown" Request To The Master Server When It Exits In An Orderly Way, And Otherwise By The "StaleHostReaper" Once It Has Had No Chat Session For Its Grace Period, Which Is Longer While It May Be Hosting
         */
     }
 }

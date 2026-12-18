@@ -1,15 +1,15 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Matchmaking;
 
 [ChatCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_PLAYER_READY_STATUS)]
-public class GroupPlayerReadyStatus : ISynchronousCommandProcessor<ClientChatSession>
+public class GroupPlayerReadyStatus(MatchLockService matchLockService) : IAsynchronousCommandProcessor<ClientChatSession>
 {
-    public void Process(ClientChatSession session, ChatBuffer buffer)
+    public async Task Process(ClientChatSession session, ChatBuffer buffer)
     {
         GroupPlayerReadyStatusRequestData requestData = new (buffer);
 
-        MatchmakingGroup
+        await MatchmakingGroup
             .GetByMemberAccountID(session.Account.ID)
-            .SendPlayerReadinessStatusUpdate(session, requestData.GameType);
+            .SendPlayerReadinessStatusUpdate(session, requestData.GameType, matchLockService);
     }
 }
 
