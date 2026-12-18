@@ -206,18 +206,33 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
             (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
             async cache => await cache.SetMatchServerManager(relaunchedMatchServerManager));
 
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(relaunchedMatchServer.ID, MatchmakingMatchState.ServerAllocated);
+
         StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
 
-        await staleHostReaper.Sweep(Now);
-
-        relaunching = true;
-
-        await staleHostReaper.Sweep(Now + GracePeriod);
-
-        using (Assert.Multiple())
+        try
         {
-            await Assert.That((await distributedCache.GetMatchServerByID(relaunchedMatchServer.ID))?.Cookie).IsEqualTo(relaunchedMatchServer.Cookie);
-            await Assert.That((await distributedCache.GetMatchServerManagerByID(relaunchedMatchServerManager.ID))?.Cookie).IsEqualTo(relaunchedMatchServerManager.Cookie);
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            await staleHostReaper.Sweep(Now);
+
+            relaunching = true;
+
+            // The Match Server Has Announced A Match, So It May Be Hosting, And It Is Judged Only Once The Grace Period Of Such A Match Server Has Passed, By Which Time That Of The Match Server Manager Has Passed Too
+            await staleHostReaper.Sweep(Now + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That((await distributedCache.GetMatchServerByID(relaunchedMatchServer.ID))?.Cookie).IsEqualTo(relaunchedMatchServer.Cookie);
+                await Assert.That((await distributedCache.GetMatchServerManagerByID(relaunchedMatchServerManager.ID))?.Cookie).IsEqualTo(relaunchedMatchServerManager.Cookie);
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+                await Assert.That(match.GetAllGroups().All(group => group.AssignedMatchGUID == match.GUID)).IsTrue();
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
         }
     }
 
