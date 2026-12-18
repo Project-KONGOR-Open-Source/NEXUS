@@ -716,7 +716,7 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Loads each member's rating and match counts from the database for the currently-selected game type, and their medals and leaderboard positions of the normal and the casual season, which do not depend on it.
+    ///     Loads each member's rating and match count from the database for the currently-selected game type, and their medals and leaderboard positions of the normal and the casual season, which do not depend on it.
     ///     A member without a statistics row for a given type falls back to the default values of a fresh account.
     /// </summary>
     public async Task LoadMemberStatistics(MerrickContext merrick)
@@ -751,7 +751,6 @@ public class MatchmakingGroup
             member.CasualMedal = casualSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
             member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(normalSeasonStatistics, CancellationToken.None);
             member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(casualSeasonStatistics, CancellationToken.None);
-            member.TotalMatchCount = memberStatistics.Sum(accountStatistics => accountStatistics.MatchesPlayed);
         }
     }
 

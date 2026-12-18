@@ -651,7 +651,7 @@ public class CampaignStatisticsResponse(Account account, AccountStatistics stati
 
     /// <summary>
     ///     The highest leaderboard ranking achieved in the current season (Immortal rank only).
-    ///     Only populated for players with Immortal rank (medal 21+).
+    ///     Always <see langword="null"/>, because nothing records a player's best leaderboard position.
     /// </summary>
     [PHPProperty("highest_ranking")]
     public int? HighestRanking => null;
@@ -664,7 +664,7 @@ public class CampaignStatisticsResponse(Account account, AccountStatistics stati
 
     /// <summary>
     ///     The current leaderboard ranking position (Immortal rank only).
-    ///     Only populated for players with Immortal rank (medal 21+).
+    ///     Only populated for players with Immortal rank (medal 20).
     /// </summary>
     [PHPProperty("current_ranking")]
     public int? CurrentRanking => leaderboardPosition;

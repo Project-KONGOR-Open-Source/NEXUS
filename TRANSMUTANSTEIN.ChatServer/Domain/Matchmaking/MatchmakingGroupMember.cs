@@ -36,11 +36,6 @@ public class MatchmakingGroupMember(ClientChatSession session)
     public double TMR { get; set; } = 1500.0;
 
     /// <summary>
-    ///     The total number of matches played by this player.
-    /// </summary>
-    public int TotalMatchCount { get; set; } = 0;
-
-    /// <summary>
     ///     The number of matches played in the current game type.
     /// </summary>
     public int GameTypeMatchCount { get; set; } = 0;

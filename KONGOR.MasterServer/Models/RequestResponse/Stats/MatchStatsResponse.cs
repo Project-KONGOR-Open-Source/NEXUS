@@ -1719,11 +1719,12 @@ public class SeasonProgress(MatchInformation matchInformation, MatchParticipantS
     ///     The player's medal rank before the match.
     ///     <code>
     ///         00      -> Unranked
-    ///         01-05   -> Bronze   (V, IV, III, II, I)
-    ///         06-10   -> Silver   (V, IV, III, II, I)
-    ///         11-15   -> Gold     (V, IV, III, II, I)
-    ///         16-20   -> Diamond  (V, IV, III, II, I)
-    ///         21      -> Immortal
+    ///         01-05   -> Bronze    (V, IV, III, II, I)
+    ///         06-10   -> Silver    (V, IV, III, II, I)
+    ///         11-14   -> Gold      (IV, III, II, I)
+    ///         15-17   -> Diamond   (III, II, I)
+    ///         18-19   -> Legendary (II, I)
+    ///         20      -> Immortal
     ///     </code>
     /// </summary>
     [PHPProperty("medal_before")]
@@ -1872,9 +1873,9 @@ public class CampaignReward
     ///     <code>
     ///         Level 1 -> Medal 01 (Bronze V)
     ///         Level 2 -> Medal 06 (Silver V)
-    ///         Level 3 -> Medal 11 (Gold V)
-    ///         Level 4 -> Medal 15 (Diamond V)
-    ///         Level 5 -> Medal 18 (Diamond II)
+    ///         Level 3 -> Medal 11 (Gold IV)
+    ///         Level 4 -> Medal 15 (Diamond III)
+    ///         Level 5 -> Medal 18 (Legendary II)
     ///         Level 6 -> Medal 20 (Immortal)
     ///     </code>
     ///     Set to "0" if the rank requirement is already met or if maximum level has been reached.

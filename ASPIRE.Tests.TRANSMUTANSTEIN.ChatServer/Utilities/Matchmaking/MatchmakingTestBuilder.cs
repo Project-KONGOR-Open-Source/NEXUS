@@ -129,7 +129,6 @@ internal static class MatchmakingTestBuilder
         LoadingPercent           = 100,
         GameModeAccess           = string.Empty,
         TMR                      = tmr,
-        TotalMatchCount          = totalMatchCount,
         GameTypeMatchCount       = totalMatchCount
     };
 
