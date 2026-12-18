@@ -336,7 +336,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-            CampaignStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+            CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -345,7 +347,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -394,7 +398,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -403,7 +409,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-                CampaignStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+                CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -763,11 +771,15 @@ public partial class ClientRequesterController
 
             AccountStatistics matchmakingStatistics = accountStatistics.Single(statistics => statistics.Type == AccountStatisticsType.Matchmaking);
 
+            // Only The Normal And The Casual Season Have A Leaderboard
+            int? leaderboardPosition = statisticsType is AccountStatisticsType.Matchmaking or AccountStatisticsType.MatchmakingCasual
+                ? await MerrickContext.GetLeaderboardPositionAsync(currentMatchTypeStatistics, HttpContext.RequestAborted) : null;
+
             // Use PrimaryMatchPlayerStatistics With Additional Information For The Primary (Requesting) Player And MatchPlayerStatistics With The Standard Amount Of Information For Secondary Players
             matchPlayerStatistics[playerStatistics.AccountID] = playerStatistics.AccountID == account.ID
-                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier }
-                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier };
 
             List<string> inventory = playerStatistics.Inventory ?? [];

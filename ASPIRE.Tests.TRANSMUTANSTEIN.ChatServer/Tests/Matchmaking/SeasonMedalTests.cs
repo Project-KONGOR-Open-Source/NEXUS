@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Matchmaking;
 
 /// <summary>
-///     Tests for the season medals which the chat server sends with a player's season statistics and with every full update of a matchmaking group.
+///     Tests for the season medals and the leaderboard positions which the chat server sends with a player's season statistics and with every full update of a matchmaking group.
 ///     A medal belongs to the normal or the casual season and needs its placement matches, so the rating of another game type, which has no placement matches, never gives one.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -23,7 +23,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         await SetStatistics(host, accountID, AccountStatisticsType.Matchmaking, 1500, CompletedPlacementMatches);
         await SetStatistics(host, accountID, AccountStatisticsType.MatchmakingCasual, 1500, "11");
 
-        (Rank normalMedal, Rank casualMedal) = await RequestSeasonStatistics(host, accountID, accountName, cookie);
+        (Rank normalMedal, Rank casualMedal, _, _) = await RequestSeasonStatistics(host, accountID, accountName, cookie);
 
         using (Assert.Multiple())
         {
@@ -60,7 +60,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
 
         await RemoveStatistics(host, accountID);
 
-        (Rank normalMedal, Rank casualMedal) = await RequestSeasonStatistics(host, accountID, accountName, cookie);
+        (Rank normalMedal, Rank casualMedal, _, _) = await RequestSeasonStatistics(host, accountID, accountName, cookie);
 
         using (Assert.Multiple())
         {
@@ -142,7 +142,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         {
             List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE, FrameTimeout);
 
-            List<(Rank? NormalMedal, Rank? CasualMedal, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
+            List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
 
             using (Assert.Multiple())
             {
@@ -155,7 +155,55 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         }
     }
 
-    private static async Task SetStatistics(ChatServerHost host, int accountID, AccountStatisticsType type, double skillRating, string? placementMatchesData)
+    [Test]
+    public async Task The_Season_Statistics_Carry_The_Leaderboard_Position_Not_The_Matches_Played()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+        (int higherAccountID, _) = await ChatTestData.SeedAccount(host.Services, AccountType.Normal);
+
+        await SetStatistics(host, higherAccountID, AccountStatisticsType.Matchmaking, 2000, CompletedPlacementMatches);
+        await SetStatistics(host, accountID, AccountStatisticsType.Matchmaking, 1960, CompletedPlacementMatches, matchesPlayed: 40);
+        await SetStatistics(host, accountID, AccountStatisticsType.MatchmakingCasual, 2000, "11", matchesPlayed: 2);
+
+        (_, _, int normalLeaderboardPosition, int casualLeaderboardPosition) = await RequestSeasonStatistics(host, accountID, accountName, cookie);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(normalLeaderboardPosition).IsEqualTo(2);
+
+            // A Player Without A Position Gets The Original Chat Server's Default
+            await Assert.That(casualLeaderboardPosition).IsEqualTo(-1);
+        }
+    }
+
+    [Test]
+    public async Task A_Group_Update_Carries_The_Leaderboard_Position_Of_Each_Member()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+
+        await SetStatistics(host, party.Players[0].AccountID, AccountStatisticsType.Matchmaking, 2000, CompletedPlacementMatches);
+        await SetStatistics(host, party.Players[1].AccountID, AccountStatisticsType.Matchmaking, 1960, CompletedPlacementMatches);
+        await SetStatistics(host, party.Players[1].AccountID, AccountStatisticsType.MatchmakingCasual, 1990, CompletedPlacementMatches);
+
+        await party.StartSearch();
+        await party.FinishLoading(FrameTimeout);
+
+        foreach (ConnectedPlayer player in party.Players)
+        {
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE, FrameTimeout);
+
+            List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
+
+            // The First Member's Casual Placement Matches Are Not Complete, So They Have No Casual Position
+            await Assert.That(members.Select(member => (member.NormalLeaderboardPosition, member.CasualLeaderboardPosition))).IsEquivalentTo(new (int?, int?)[] { (1, -1), (2, 1) });
+        }
+    }
+
+    private static async Task SetStatistics(ChatServerHost host, int accountID, AccountStatisticsType type, double skillRating, string? placementMatchesData, int matchesPlayed = 0)
     {
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
 
@@ -165,6 +213,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
 
         statistics.SkillRating = skillRating;
         statistics.PlacementMatchesData = placementMatchesData;
+        statistics.MatchesPlayed = matchesPlayed;
 
         await databaseContext.SaveChangesAsync();
     }
@@ -179,9 +228,9 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
     }
 
     /// <summary>
-    ///     Connects the player, requests their season statistics, and returns the medals which the answer carries.
+    ///     Connects the player, requests their season statistics, and returns the medals and the leaderboard positions which the answer carries.
     /// </summary>
-    private static async Task<(Rank NormalMedal, Rank CasualMedal)> RequestSeasonStatistics(ChatServerHost host, int accountID, string accountName, string cookie)
+    private static async Task<(Rank NormalMedal, Rank CasualMedal, int NormalLeaderboardPosition, int CasualLeaderboardPosition)> RequestSeasonStatistics(ChatServerHost host, int accountID, string accountName, string cookie)
     {
         using TcpClient client = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
 
@@ -190,7 +239,10 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         ChatBuffer response = await ChatTestProtocol.ReadUntilCommand(client.GetStream(), ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_CAMPAIGN_STATS, FrameTimeout)
             ?? throw new InvalidOperationException("The Season Statistics Did Not Arrive Within The Timeout");
 
-        return (ReadSeasonMedal(response), ReadSeasonMedal(response));
+        (Rank normalMedal, int normalLeaderboardPosition) = ReadSeasonStatistics(response);
+        (Rank casualMedal, int casualLeaderboardPosition) = ReadSeasonStatistics(response);
+
+        return (normalMedal, casualMedal, normalLeaderboardPosition, casualLeaderboardPosition);
     }
 
     /// <summary>
@@ -207,7 +259,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
             ChatBuffer update = await ChatTestProtocol.ReadUntilCommand(client.GetStream(), ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, FrameTimeout)
                 ?? throw new InvalidOperationException("The Group Was Not Created Within The Timeout");
 
-            (Rank? normalMedal, Rank? casualMedal, _) = ChatTestProtocol.ParseGroupUpdateMembers(update).Single();
+            (Rank? normalMedal, Rank? casualMedal, _, _, _) = ChatTestProtocol.ParseGroupUpdateMembers(update).Single();
 
             return (normalMedal, casualMedal);
         }
@@ -219,9 +271,9 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
     }
 
     /// <summary>
-    ///     Reads the medal of one season, and moves on to the next one, in the order in which the game client reads them ("CChatManager::HandleRankedPlayInfo").
+    ///     Reads the medal and the leaderboard position of one season, and moves on to the next one, in the order in which the game client reads them ("CChatManager::HandleRankedPlayInfo").
     /// </summary>
-    private static Rank ReadSeasonMedal(ChatBuffer response)
+    private static (Rank Medal, int LeaderboardPosition) ReadSeasonStatistics(ChatBuffer response)
     {
         response.ReadFloat32(); // Rating
 
@@ -230,10 +282,12 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         response.ReadInt32();  // Wins
         response.ReadInt32();  // Losses
         response.ReadInt32();  // Win Streak
-        response.ReadInt32();  // Ranking
+
+        int leaderboardPosition = response.ReadInt32();
+
         response.ReadInt32();  // Placement Matches Played
         response.ReadString(); // Placement Status
 
-        return medal;
+        return (medal, leaderboardPosition);
     }
 }

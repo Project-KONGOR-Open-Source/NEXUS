@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.Statistics;
 
 /// <summary>
-///     Integration tests for the seasonal rank reported by the statistics of the client-requester endpoint, which the client turns into the rank name and the rank icon of the player profile.
+///     Integration tests for the seasonal rank reported by the statistics of the client-requester endpoint, which the client turns into the rank name and the rank icon of the player profile, and for the leaderboard position which the client shows beside the rank name of an Immortal player.
 /// </summary>
 public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplicationFactory webApplicationFactory)
 {
@@ -77,6 +77,66 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
             await Assert.That(Convert.ToString(body["current_level"])).IsEqualTo(((int) RankExtensions.GetRank(RankedSkillRating)).ToString());
             await Assert.That(Convert.ToString(body["highest_level_current"])).IsEqualTo(((int) Rank.IMMORTAL).ToString());
         }
+    }
+
+    [Test]
+    [Arguments("campaign", AccountStatisticsType.Matchmaking)]
+    [Arguments("campaign_casual", AccountStatisticsType.MatchmakingCasual)]
+    public async Task Show_Stats_Reports_The_Leaderboard_Position_As_The_Current_Ranking_And_No_Highest_Ranking(string table, AccountStatisticsType type)
+    {
+        (Account account, string cookie) = await SeedRankedAccount("season.ranking@kongor.com", "SeasonRanking");
+        (Account higherAccount, string _) = await SeedRankedAccount("season.higher@kongor.com", "SeasonHigher");
+
+        await SetSeasonStatistics(higherAccount, type, 2000);
+        await SetSeasonStatistics(account, type, 1960);
+
+        HttpResponseMessage response = await webApplicationFactory.CreateClient().PostAsync(ClientRequesterRoute, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["f"]        = "show_stats",
+            ["nickname"] = account.Name,
+            ["cookie"]   = cookie,
+            ["table"]    = table
+        }));
+
+        await Assert.That(response.IsSuccessStatusCode).IsTrue();
+
+        IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(Convert.ToInt32(body["current_ranking"])).IsEqualTo(2);
+
+            // Nothing Records The Best Position Of A Season
+            await Assert.That(body["highest_ranking"]).IsNull();
+        }
+    }
+
+    [Test]
+    public async Task Get_Match_Stats_Reports_The_Leaderboard_Position_Of_An_Immortal_Player()
+    {
+        (Account account, string cookie) = await SeedRankedAccount("season.match@kongor.com", "SeasonMatch");
+        (Account higherAccount, string _) = await SeedRankedAccount("season.top@kongor.com", "SeasonTop");
+
+        await SetSeasonStatistics(higherAccount, AccountStatisticsType.Matchmaking, 2000);
+        await SetSeasonStatistics(account, AccountStatisticsType.Matchmaking, 1960);
+
+        await SeedRankedMatch(account, matchID: 1);
+
+        HttpResponseMessage response = await webApplicationFactory.CreateClient().PostAsync($"{ClientRequesterRoute}?f=get_match_stats", new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["cookie"]   = cookie,
+            ["match_id"] = "1"
+        }));
+
+        await Assert.That(response.IsSuccessStatusCode).IsTrue();
+
+        IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
+
+        IDictionary<object, object> playerRow = (IDictionary<object, object>) EnumeratePHPArrayValues(body["match_player_stats"]).Select(matchPlayers => EnumeratePHPArrayValues(matchPlayers).Single()).Single();
+
+        IDictionary<object, object> campaignInformation = (IDictionary<object, object>) playerRow["campaign_info"];
+
+        await Assert.That(Convert.ToString(campaignInformation["ranking"])).IsEqualTo("2");
     }
 
     [Test]
@@ -198,4 +258,50 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
 
         return (account, cookie);
     }
+
+    /// <summary>
+    ///     Gives the account's statistics row of the given type the given rating, with its placement matches completed.
+    /// </summary>
+    private async Task SetSeasonStatistics(Account account, AccountStatisticsType type, double skillRating)
+    {
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(candidate => candidate.AccountID == account.ID && candidate.Type == type);
+
+        statistics.SkillRating = skillRating;
+        statistics.PlacementMatchesData = "110101";
+
+        await databaseContext.SaveChangesAsync();
+    }
+
+    /// <summary>
+    ///     Seeds a ranked match which the account played, with the match information snapshot which the match statistics are built from.
+    /// </summary>
+    private async Task SeedRankedMatch(Account account, int matchID)
+    {
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        MatchStatistics matchStatistics = MatchDataHelper.BuildMatchStatistics(matchID);
+
+        matchStatistics.MatchInformationSnapshot = System.Text.Json.JsonSerializer.Serialize(MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING));
+
+        await databaseContext.MatchStatistics.AddAsync(matchStatistics);
+        await databaseContext.MatchParticipantStatistics.AddAsync(MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, matchID: matchID, publicMatch: 0, rankedMatch: 1));
+
+        await databaseContext.SaveChangesAsync();
+    }
+
+    /// <summary>
+    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
+    /// </summary>
+    private static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
+    {
+        IDictionary<object, object> dictionary => [.. dictionary.Values],
+        IEnumerable<object> values              => [.. values],
+        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
+    };
 }

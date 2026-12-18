@@ -56,6 +56,16 @@ public class MatchmakingGroupMember(ClientChatSession session)
     public Rank CasualMedal { get; set; } = Rank.NO_MEDAL;
 
     /// <summary>
+    ///     The player's position on the leaderboard of the normal season, or <see langword="null"/> when they have none.
+    /// </summary>
+    public int? NormalLeaderboardPosition { get; set; }
+
+    /// <summary>
+    ///     The player's position on the leaderboard of the casual season, or <see langword="null"/> when they have none.
+    /// </summary>
+    public int? CasualLeaderboardPosition { get; set; }
+
+    /// <summary>
     ///     The pre-calculated TMR gain value for winning the current match.
     /// </summary>
     public double MatchWinValue { get; set; }
