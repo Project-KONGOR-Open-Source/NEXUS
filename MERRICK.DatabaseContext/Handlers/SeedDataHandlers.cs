@@ -204,7 +204,7 @@ public static class SeedDataHandlers
 
         logger.LogInformation(@"Seeded {AccountCount} Accounts Across System, Sub-, Host, And Guest Account Types", seededAccountCount);
 
-        // Raise The Skill Rating Of The Non-Guest Staff Accounts Above The Default And Give Them The Highest Possible Medal So They Appear Ranked During Testing
+        // Raise The Skill Rating Of The Non-Guest Staff Accounts To Legendary II, Complete The Placement Matches Of Their Matchmaking Statistics, And Record Immortal As Their Highest Medal So They Appear Ranked During Testing
 
         List<int> staffAccountIDs = await context.Accounts
             .Where(account => account.Type == AccountType.Staff).Select(account => account.ID).ToListAsync(cancellationToken);
@@ -216,6 +216,11 @@ public static class SeedDataHandlers
         {
             statistics.SkillRating = 1850.0;
             statistics.HighestMedal = Rank.IMMORTAL;
+
+            if (statistics.PlacementMatchesData is not null)
+            {
+                statistics.PlacementMatchesData = "111111";
+            }
         }
 
         await context.SaveChangesAsync(cancellationToken);
