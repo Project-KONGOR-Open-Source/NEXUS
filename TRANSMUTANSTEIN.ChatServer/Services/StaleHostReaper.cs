@@ -212,10 +212,24 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
 
             if (removal is RegistrationRemoval.Removed)
+            {
                 logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than Its Grace Period", matchServerID);
 
+                // A Match Server Which Never Comes Back Never Abandons Its Matches, So They Are Released, And Their Match Information Expires, Even When This Chat Server Never Saw Its Chat Connection Close
+                List<MatchmakingMatch> releasedMatches = [.. MatchmakingService.ActiveMatches.Values.Where(match => match.AssignedServerID == matchServerID)];
+
+                MatchmakingService.CleanUpMatchesForServer(matchServerID);
+
+                foreach (MatchmakingMatch releasedMatch in releasedMatches)
+                    logger.LogWarning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Was Reaped Without Abandoning It", releasedMatch.GUID, matchServerID);
+
+                await distributedCacheStore.ExpireMatchInformationOfMatchServer(matchServerID);
+            }
+
             else
+            {
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
+            }
         }
 
         // Reconcile Match Server Managers
