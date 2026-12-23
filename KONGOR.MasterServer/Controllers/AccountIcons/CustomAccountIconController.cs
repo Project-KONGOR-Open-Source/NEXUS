@@ -11,7 +11,7 @@ public class CustomAccountIconController(MerrickContext databaseContext) : Contr
     /// </summary>
     private static readonly Dictionary<string, string> PicturePaths = Directory
         .EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "Resources", "AccountIcons"), "*.png")
-        .ToDictionary(path => Path.GetFileNameWithoutExtension(path));
+        .ToDictionary(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
 
     private MerrickContext MerrickContext { get; } = databaseContext;
 
