@@ -17,7 +17,7 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261223130652_AddClanLeadershipIndexes";
+    public override string LastMigrationId => "20261223143030_AddMatchStatisticsType";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -900,6 +900,9 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
                 b.Property<int>("SocialBonus")
                     .HasColumnType("int");
 
+                b.Property<int?>("StatisticsType")
+                    .HasColumnType("int");
+
                 b.Property<long?>("TauntProductID")
                     .HasColumnType("bigint");
 
@@ -957,6 +960,8 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
                     });
 
                 b.HasKey("ID");
+
+                b.HasIndex("AccountID", "StatisticsType");
 
                 b.HasIndex("MatchID", "AccountID")
                     .IsUnique();

@@ -114,7 +114,7 @@ public partial class ClientRequesterController
 
     /// <summary>
     ///     Returns a paginated overview of recent match history for the specified account.
-    ///     Supports different table types: "player" (public matches), "campaign" and "campaign_casual" (ranked/casual matchmaking).
+    ///     Supports different table types: "player" (public matches), "campaign" and "campaign_casual" (ranked/casual matchmaking), and "other" (every other kind of match).
     ///     Each entry contains the match ID, outcome, team, hero information, duration, map, and datetime.
     /// </summary>
     private async Task<IActionResult> GetMatchHistoryOverview()
@@ -135,11 +135,20 @@ public partial class ClientRequesterController
         if (table is null)
             return BadRequest(@"Missing Value For Form Parameter ""table""");
 
+        AccountStatisticsType[] statisticsTypes = table switch
+        {
+            "player"          => [AccountStatisticsType.Public],
+            "campaign"        => [AccountStatisticsType.Matchmaking],
+            "campaign_casual" => [AccountStatisticsType.MatchmakingCasual],
+            "other"           => [AccountStatisticsType.Cooperative, AccountStatisticsType.MidWars, AccountStatisticsType.RiftWars],
+            _                 => throw new ArgumentOutOfRangeException(nameof(table), table, $@"Unsupported Value For Form Parameter ""table"": ""{table}""")
+        };
+
         int limit = int.TryParse(Request.Form["num"], out int parsedLimit) ? parsedLimit : 100;
 
-        // Retrieve The Most Recent Match Entries For The Account, Joined With Match Statistics For Map And Datetime
+        // Retrieve The Most Recent Match Entries Of The Requested Kind For The Account, Joined With Match Statistics For Map And Datetime
         List<(MatchParticipantStatistics Participant, MatchStatistics Match)> matchEntries = await MerrickContext.MatchParticipantStatistics
-            .Where(participant => participant.AccountID == account.ID)
+            .Where(participant => participant.AccountID == account.ID && participant.StatisticsType != null && statisticsTypes.Contains(participant.StatisticsType.Value))
             .Join(MerrickContext.MatchStatistics, participant => participant.MatchID, match => match.MatchID, (participant, match) => new { Participant = participant, Match = match })
             .OrderByDescending(entry => entry.Match.TimestampRecorded)
             .Take(limit)

@@ -1,6 +1,7 @@
 ﻿namespace MERRICK.DatabaseContext.Entities.Statistics;
 
 [Index(nameof(MatchID), nameof(AccountID), IsUnique = true)]
+[Index(nameof(AccountID), nameof(StatisticsType))]
 public class MatchParticipantStatistics
 {
     [Key]
@@ -9,6 +10,12 @@ public class MatchParticipantStatistics
     public required int MatchID { get; set; }
 
     public required int AccountID { get; set; }
+
+    /// <summary>
+    ///     The type of the <see cref="AccountStatistics"/> which the match counted towards.
+    ///     This is <see langword="null"/> until the match is counted.
+    /// </summary>
+    public AccountStatisticsType? StatisticsType { get; set; }
 
     [MaxLength(15)]
     public required string AccountName { get; set; }

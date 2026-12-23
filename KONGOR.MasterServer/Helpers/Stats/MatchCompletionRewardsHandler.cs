@@ -53,6 +53,8 @@ public static class MatchCompletionRewardsHandler
 
         AccountStatisticsType statisticsType = ResolveStatisticsType(matchInformation, matchStatistics, matchParticipantStatistics);
 
+        matchParticipantStatistics.StatisticsType = statisticsType;
+
         AccountStatistics? statistics = await databaseContext.AccountStatistics
             .SingleOrDefaultAsync(record => record.AccountID == account.ID && record.Type == statisticsType);
 
