@@ -49,17 +49,6 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
 
         Log.Information(@"Updated Status For Match Server ID ""{MatchServerID}"" To ""{Status}""", requestData.ServerID, requestData.Status);
 
-        // A KILLED Match Server Has Been Intentionally Terminated With No Respawn
-        // So We Remove It From The Pool And Distributed Cache Immediately Rather Than Waiting For Its Connection To Drop
-        if (requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_KILLED)
-        {
-            Log.Information(@"Match Server ID ""{MatchServerID}"" Reported Status KILLED And Will Be Removed From The Pool", requestData.ServerID);
-
-            await session.Terminate(distributedCacheStore);
-
-            return;
-        }
-
         // A Match Server Reports IDLE Or SLEEPING Only Once It Has Reset, So A Match It Announced Is Over Even When Its Abandonment Never Arrived, As When Its Process Was Killed Mid-Match And Then Respawned
         if (requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_IDLE or ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING)
         {

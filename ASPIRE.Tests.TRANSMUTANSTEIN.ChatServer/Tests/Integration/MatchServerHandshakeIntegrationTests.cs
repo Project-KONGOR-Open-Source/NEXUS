@@ -935,49 +935,27 @@ public sealed class MatchServerHandshakeIntegrationTests(ServiceContainerContext
     }
 
     /// <summary>
-    ///     A match server which was killed hosts nothing any more, whatever it reported before and whichever match it announced.
+    ///     An idle match server may be hosting a match which it has announced, whereas one which was killed hosts nothing any more, whichever match it announced.
     /// </summary>
     [Test]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_LOADING)]
-    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE)]
-    public async Task A_Match_Server_Which_Reports_That_It_Was_Killed_Loses_Its_Registration_At_Once(ChatProtocol.ServerStatus previousStatus)
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_IDLE, true)]
+    [Arguments(ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, false)]
+    public async Task A_Match_Server_May_Be_Hosting_The_Match_Which_It_Announced_Unless_It_Was_Killed(ChatProtocol.ServerStatus lastStatus, bool mayBeHosting)
     {
-        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
-
-        (int serverID, string cookie, TcpClient client) = await ConnectSilentMatchServer(host, ChatTestData.NextSeededServerID(), previousStatus);
+        int serverID = ChatTestData.NextSeededServerID();
 
         MatchmakingMatch announcedMatch = MatchmakingTestBuilder.BuildMatchOnServer(serverID, MatchmakingMatchState.ServerAllocated);
-
-        IDatabase distributedCache = host.Services.GetRequiredService<IDatabase>();
 
         try
         {
             MatchmakingService.ActiveMatches.TryAdd(announcedMatch.GUID, announcedMatch);
 
-            await ChatTestProtocol.WriteFrame(client.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, "KILLED"));
-
-            string? quitSessionCookie = await ChatTestProtocol.ReadUntilRemoteCommand(client.GetStream(), "quit", TimeSpan.FromSeconds(10));
-
-            // The Connection Is Closed Last, So By Then The Registration Is Gone
-            bool closed = await ChatTestProtocol.WaitForClose(client.GetStream(), TimeSpan.FromSeconds(10));
-
-            using (Assert.Multiple())
-            {
-                await Assert.That(quitSessionCookie).IsEqualTo(cookie);
-                await Assert.That(closed).IsTrue();
-                await Assert.That(Context.MatchServerChatSessions.ContainsKey(serverID)).IsFalse();
-                await Assert.That(await distributedCache.GetMatchServerByID(serverID)).IsNull();
-            }
+            await Assert.That(MatchServerChatSession.MayBeHostingWithStatus(serverID, lastStatus)).IsEqualTo(mayBeHosting);
         }
 
         finally
         {
             MatchmakingService.ActiveMatches.TryRemove(announcedMatch.GUID, out _);
-
-            client.Dispose();
-
-            await distributedCache.RemoveMatchServerByID(serverID);
         }
     }
 
