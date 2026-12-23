@@ -137,6 +137,7 @@ public class ASPIRE
 
         // Add Master Server Project
         builder.AddProject<KONGOR>("master-server", builder.Environment.IsProduction() ? "KONGOR.MasterServer Production" : "KONGOR.MasterServer Development")
+            .WithEndpoint("http", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(database, connectionName: "MERRICK").WaitFor(database) // Connect To SQL Server Database And Wait For It To Start
             .WithReference(distributedCache, connectionName: "DISTRIBUTED-CACHE").WaitFor(distributedCache) // Connect To Distributed Cache And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
@@ -159,6 +160,7 @@ public class ASPIRE
 
         // Add Web Portal API Project
         IResourceBuilder<ProjectResource> webPortalAPI = builder.AddProject<ZORGATH>("web-portal-api", builder.Environment.IsProduction() ? "ZORGATH.WebPortal.API Production" : "ZORGATH.WebPortal.API Development")
+            .WithEndpoint("https", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(database, connectionName: "MERRICK").WaitFor(database) // Connect To SQL Server Database And Wait For It To Start
             .WithReference(distributedCache, connectionName: "DISTRIBUTED-CACHE").WaitFor(distributedCache) // Connect To Distributed Cache And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
@@ -263,6 +265,7 @@ public class ASPIRE
         // Add Web Portal UI Project
         # pragma warning disable ASPIREBROWSERLOGS001
         builder.AddProject<DAWNBRINGER>("web-portal-ui", builder.Environment.IsProduction() ? "DAWNBRINGER.WebPortal.UI Production" : "DAWNBRINGER.WebPortal.UI Development")
+            .WithEndpoint("https", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(webPortalAPI).WaitFor(webPortalAPI) // Connect To Web Portal API And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
             .WithEnvironment("INFRASTRUCTURE_GATEWAY", gateway)
