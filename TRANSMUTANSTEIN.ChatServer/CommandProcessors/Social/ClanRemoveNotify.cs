@@ -15,15 +15,19 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         if (session.Account.Clan is null)
             return;
 
-        // A Player Can Remove Themselves, But Only Leaders Can Remove Others
-        if (session.Account.ID != requestData.TargetAccountID && session.Account.ClanTier is not ClanTier.Leader)
-            return;
-
         ClientChatSession? targetSession = Context.ClientChatSessions.Values
             .SingleOrDefault(chatSession => chatSession.Account.ID == requestData.TargetAccountID);
 
         // Target Must Be Online And In The Same Clan
         if (targetSession is null || targetSession.Account.Clan?.ID != session.Account.Clan.ID)
+            return;
+
+        // A Player Can Remove Themselves, A Leader Can Remove Anyone, And An Officer Can Remove A Plain Member, As The Master Server's "set_rank" Endpoint Permits
+        bool permitted = session.Account.ID == requestData.TargetAccountID
+            || session.Account.ClanTier is ClanTier.Leader
+            || (session.Account.ClanTier is ClanTier.Officer && targetSession.Account.ClanTier is ClanTier.Member);
+
+        if (permitted is false)
             return;
 
         int clanID = session.Account.Clan.ID;

@@ -502,6 +502,41 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     [Test]
+    public async Task An_Officer_Can_Remove_A_Member_But_Neither_Another_Officer_Nor_The_Leader()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 3);
+
+        try
+        {
+            await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildClanPromoteNotify(players[1].AccountID));
+            await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildClanPromoteNotify(players[2].AccountID));
+
+            await ReadPendingFrames(players[0]);
+
+            await ChatTestProtocol.WriteFrame(players[1].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[0].AccountID));
+            await ChatTestProtocol.WriteFrame(players[1].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[2].AccountID));
+            await ChatTestProtocol.WriteFrame(players[1].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[3].AccountID));
+
+            await ReadPendingFrames(players[1]);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(players[0].Session.Account.Clan).IsNotNull();
+                await Assert.That(players[1].Session.Account.Clan).IsNotNull();
+                await Assert.That(players[2].Session.Account.Clan).IsNotNull();
+                await Assert.That(players[3].Session.Account.Clan).IsNull();
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
     public async Task The_Players_Who_Joined_After_The_Leader_Connected_Are_Told_Who_Leads_The_Clan_Once_The_Leader_Leaves()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
