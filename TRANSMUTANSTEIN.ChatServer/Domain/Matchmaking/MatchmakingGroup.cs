@@ -749,8 +749,8 @@ public class MatchmakingGroup
             member.GameTypeMatchCount = gameTypeStatistics?.MatchesPlayed ?? 0;
             member.NormalMedal = normalSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
             member.CasualMedal = casualSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
-            member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(normalSeasonStatistics, CancellationToken.None);
-            member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(casualSeasonStatistics, CancellationToken.None);
+            member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPosition(normalSeasonStatistics, CancellationToken.None);
+            member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPosition(casualSeasonStatistics, CancellationToken.None);
         }
     }
 

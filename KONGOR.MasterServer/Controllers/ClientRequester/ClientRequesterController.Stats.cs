@@ -342,7 +342,7 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
 
             CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
@@ -353,7 +353,7 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
 
             CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
@@ -404,7 +404,7 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
 
                 CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
@@ -415,7 +415,7 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
 
                 CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
@@ -777,7 +777,7 @@ public partial class ClientRequesterController
 
             AccountStatistics matchmakingStatistics = accountStatistics.Single(statistics => statistics.Type == AccountStatisticsType.Matchmaking);
 
-            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(currentMatchTypeStatistics, HttpContext.RequestAborted);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(currentMatchTypeStatistics, HttpContext.RequestAborted);
 
             // Use PrimaryMatchPlayerStatistics With Additional Information For The Primary (Requesting) Player And MatchPlayerStatistics With The Standard Amount Of Information For Secondary Players
             matchPlayerStatistics[playerStatistics.AccountID] = playerStatistics.AccountID == account.ID

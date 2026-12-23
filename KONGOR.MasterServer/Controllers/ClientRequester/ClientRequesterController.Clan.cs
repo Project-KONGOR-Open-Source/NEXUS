@@ -31,7 +31,7 @@ public partial class ClientRequesterController
         if (isValid.Equals(false) || requesterAccountName is null)
             return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
 
-        string? error = await MerrickContext.ChangeClanMembersAsync(clanID, joiningAccountIDs: [], () => ChangeClanRank(requesterAccountName, targetID, clanID, rank));
+        string? error = await MerrickContext.ChangeClanMembers(clanID, joiningAccountIDs: [], () => ChangeClanRank(requesterAccountName, targetID, clanID, rank));
 
         if (error is not null)
             return Ok(error);

@@ -19,7 +19,7 @@ public static class ClanExtensions
     /// <param name="joiningAccountIDs">
     ///     The accounts which the change adds to a clan.
     /// </param>
-    public static async Task<TResult> ChangeClanMembersAsync<TResult>(this MerrickContext context, int? clanID, IEnumerable<int> joiningAccountIDs, Func<Task<TResult>> change, CancellationToken cancellationToken = default)
+    public static async Task<TResult> ChangeClanMembers<TResult>(this MerrickContext context, int? clanID, IEnumerable<int> joiningAccountIDs, Func<Task<TResult>> change, CancellationToken cancellationToken = default)
     {
         // Always Locking Accounts In The Same Order Keeps Two Changes Which Share Some Of Them From Waiting On Each Other
         int[] orderedAccountIDs = [.. joiningAccountIDs.Distinct().Order()];

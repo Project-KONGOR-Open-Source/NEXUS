@@ -35,7 +35,7 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         if (originSession is null)
             return;
 
-        (Clan? clan, bool isAlreadyInClan) = await merrick.ChangeClanMembersAsync(invite.ClanID, [session.Account.ID], () => AddClanMember(invite.ClanID, session.Account.ID));
+        (Clan? clan, bool isAlreadyInClan) = await merrick.ChangeClanMembers(invite.ClanID, [session.Account.ID], () => AddClanMember(invite.ClanID, session.Account.ID));
 
         if (isAlreadyInClan)
         {
@@ -150,7 +150,7 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         // Remove The Pending Creation
         PendingClan.Creations.TryRemove(creation.FounderAccountID, out _);
 
-        (Clan? newClan, ChatBuffer? failure) = await merrick.ChangeClanMembersAsync(clanID: null, [creation.FounderAccountID, .. creation.TargetAccountIDs], () => AddClan(creation));
+        (Clan? newClan, ChatBuffer? failure) = await merrick.ChangeClanMembers(clanID: null, [creation.FounderAccountID, .. creation.TargetAccountIDs], () => AddClan(creation));
 
         if (newClan is null)
         {
