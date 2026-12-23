@@ -249,7 +249,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
                 continue;
 
             foreach (MatchmakingMatch releasedMatch in MatchmakingService.CleanUpMatchesForServer(matchServerID))
-                logger.LogWarning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Has Shut Down Without Abandoning It", releasedMatch.GUID, matchServerID);
+                logger.LogWarning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Has Neither A Registration Nor A Chat Session, Without Abandoning It", releasedMatch.GUID, matchServerID);
         }
 
         // Reconcile Match Server Managers
