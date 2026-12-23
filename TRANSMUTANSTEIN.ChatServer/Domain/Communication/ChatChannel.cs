@@ -457,7 +457,9 @@ public class ChatChannel
         response.WriteInt8(Convert.ToByte(Flags));                                // Channel Flags
         response.WriteString(Topic);                                              // Channel Topic
 
-        List<ChatChannelMember> administrators = [.. Members.Values.Where(member => member.IsAdministrator)];
+        // The Members Are Read Once, Because They Can Change Meanwhile, And The Game Client Disconnects If A Count Differs From The Entries Which Follow It
+        List<ChatChannelMember> members = [.. Members.Values];
+        List<ChatChannelMember> administrators = [.. members.Where(member => member.IsAdministrator)];
 
         response.WriteInt32(administrators.Count);                                // Count Of Channel Administrators
 
@@ -467,9 +469,9 @@ public class ChatChannel
             response.WriteInt8(Convert.ToByte(administrator.AdministratorLevel)); // Channel Administrator Level
         }
 
-        response.WriteInt32(Members.Count);                                       // Count Of Channel Members
+        response.WriteInt32(members.Count);                                       // Count Of Channel Members
 
-        foreach (ChatChannelMember member in Members.Values)
+        foreach (ChatChannelMember member in members)
         {
             Log.Debug(@"Channel ""{ChannelName}"" Member Info: Name=""{AccountName}"", ID={AccountID}, ChatSymbol=""{ChatSymbol}"", NameColour=""{NameColour}"", Icon=""{Icon}"", AscensionLevel={AscensionLevel}",
                 Name, member.Account.NameWithClanTag, member.Account.ID, member.Account.ChatSymbolNoPrefixCode, member.Account.NameColourNoPrefixCode, member.Account.IconNoPrefixCode, member.Account.AscensionLevel);
@@ -1089,13 +1091,16 @@ public class ChatChannel
         if (requester.AdministratorLevel < ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_LEADER)
             return;
 
+        // The Names Are Read Once, So That Their Count Is That Of The Entries, Even If Another Administrator Changes The List Meanwhile
+        List<string> authenticatedNames = [.. AuthenticatedAccountNames];
+
         ChatBuffer response = new ();
 
         response.WriteCommand(ChatProtocol.Command.CHAT_CMD_CHANNEL_LIST_AUTH);
         response.WriteInt32(ID);
-        response.WriteInt32(AuthenticatedAccountNames.Count);
+        response.WriteInt32(authenticatedNames.Count);
 
-        foreach (string authenticatedName in AuthenticatedAccountNames)
+        foreach (string authenticatedName in authenticatedNames)
         {
             // Try To Resolve The Display Name From Online Sessions, Otherwise Use The Stored Name
             ClientChatSession? authenticatedSession = Context.ClientChatSessions.Values

@@ -205,6 +205,45 @@ internal static class ChatTestProtocol
     }
 
     /// <summary>
+    ///     Reads the members' account IDs from the state of a channel, which its joining member gets, and which is positioned immediately after its command bytes.
+    /// </summary>
+    public static List<int> ParseChannelStateMembers(ChatBuffer frame)
+    {
+        frame.ReadString(); // Channel Name
+        frame.ReadInt32();  // Channel ID
+        frame.ReadInt8();   // Channel Flags
+        frame.ReadString(); // Channel Topic
+
+        int administratorCount = frame.ReadInt32();
+
+        for (int index = 0; index < administratorCount; index++)
+        {
+            frame.ReadInt32(); // Administrator Account ID
+            frame.ReadInt8();  // Channel Administrator Level
+        }
+
+        int memberCount = frame.ReadInt32();
+
+        List<int> accountIDs = [];
+
+        for (int index = 0; index < memberCount; index++)
+        {
+            frame.ReadString(); // Member Account Name
+
+            accountIDs.Add(frame.ReadInt32());
+
+            frame.ReadInt8();   // Connection Status
+            frame.ReadInt8();   // Channel Administrator Level
+            frame.ReadString(); // Chat Symbol
+            frame.ReadString(); // Name Colour
+            frame.ReadString(); // Account Icon
+            frame.ReadInt32();  // Ascension Level
+        }
+
+        return accountIDs;
+    }
+
+    /// <summary>
     ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes.
     /// </summary>
     public static List<bool> ParseGroupUpdateReadiness(ChatBuffer frame)

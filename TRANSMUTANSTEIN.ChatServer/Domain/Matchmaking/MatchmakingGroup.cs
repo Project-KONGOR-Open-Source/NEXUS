@@ -873,13 +873,16 @@ public class MatchmakingGroup
     /// </summary>
     public void MulticastUpdate(int emitterAccountID, ChatProtocol.TMMUpdateType updateType, bool notifyEmitter = true, Func<MatchmakingGroupMember, bool>? isRecipient = null)
     {
+        // The List Is Read Once, Because Not Every Caller Holds The Membership Lock, And The Game Client Disconnects If The Group's Size Differs From The Entries Which Follow It
+        List<MatchmakingGroupMember> members = Members;
+
         ChatBuffer update = new ();
 
         update.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE);
 
         update.WriteInt8(Convert.ToByte(updateType));                                  // Group Update Type
         update.WriteInt32(emitterAccountID);                                           // Account ID
-        update.WriteInt8(Convert.ToByte(Members.Count));                               // Group Size
+        update.WriteInt8(Convert.ToByte(members.Count));                               // Group Size
         update.WriteInt16(Convert.ToInt16(Math.Clamp(AverageTMR, 0, short.MaxValue))); // Average Group Rating (Calculated)
         update.WriteInt32(Leader.Account.ID);                                          // Leader Account ID
         update.WriteInt8(Convert.ToByte(Information.ArrangedMatchType));               // Arranged Match Type (From Information)
@@ -906,7 +909,7 @@ public class MatchmakingGroup
             _                                                       => false
         };
 
-        foreach (MatchmakingGroupMember member in Members)
+        foreach (MatchmakingGroupMember member in members)
         {
             if (fullGroupUpdate)
             {
@@ -945,7 +948,7 @@ public class MatchmakingGroup
         {
             long sharedBufferLength = update.Size;
 
-            foreach (MatchmakingGroupMember recipient in Members)
+            foreach (MatchmakingGroupMember recipient in members)
             {
                 if (notifyEmitter is false && recipient.Account.ID == emitterAccountID)
                     continue;
@@ -955,7 +958,7 @@ public class MatchmakingGroup
 
                 update.Resize(sharedBufferLength);
 
-                foreach (MatchmakingGroupMember member in Members)
+                foreach (MatchmakingGroupMember member in members)
                 {
                     bool isFriend = recipient.Session.IsFriendOrClanMember(member.Account.ID);
 
@@ -968,7 +971,7 @@ public class MatchmakingGroup
 
         else
         {
-            foreach (MatchmakingGroupMember member in Members)
+            foreach (MatchmakingGroupMember member in members)
             {
                 if (notifyEmitter is false && member.Account.ID == emitterAccountID)
                     continue;

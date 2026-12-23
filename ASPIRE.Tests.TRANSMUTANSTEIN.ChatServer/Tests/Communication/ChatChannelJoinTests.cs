@@ -70,6 +70,50 @@ public sealed class ChatChannelJoinTests
     }
 
     [Test]
+    public async Task A_Channels_State_Lists_As_Many_Members_As_It_Counts_While_Another_Member_Comes_And_Goes()
+    {
+        await using RunningClientSession client = RunningClientSession.Start(CreateAccount("CountedJoiner"));
+        await using RunningClientSession restlessClient = RunningClientSession.Start(CreateAccount("RestlessMember"));
+
+        ChatChannel channel = ChatChannel.GetOrCreate(client.Session, "Restless Channel Test");
+
+        ChatChannelMember restlessMember = new (restlessClient.Session, channel);
+
+        using CancellationTokenSource enough = new ();
+
+        Task comingAndGoing = Task.Run(() =>
+        {
+            while (enough.IsCancellationRequested is false)
+            {
+                channel.Members.TryAdd(restlessClient.Session.Account.Name, restlessMember);
+                channel.Members.TryRemove(restlessClient.Session.Account.Name, out _);
+            }
+        });
+
+        try
+        {
+            for (int join = 0; join < 1000; join++)
+            {
+                channel.Join(client.Session);
+
+                ChatBuffer state = await client.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL);
+
+                // The Game Client Takes Anything Behind The Last Member For The Next Command, And Disconnects If There Is No Such Command
+                await Assert.That(ChatTestProtocol.ParseChannelStateMembers(state)).Contains(client.Session.Account.ID);
+                await Assert.That(state.Size - state.Offset).IsEqualTo(0);
+
+                channel.Leave(client.Session);
+            }
+        }
+
+        finally
+        {
+            await enough.CancelAsync();
+            await comingAndGoing;
+        }
+    }
+
+    [Test]
     public async Task A_Clan_Channel_Is_Never_Full()
     {
         ClientChatSession creatorSession = CreateSession("UncappedClanCreator");

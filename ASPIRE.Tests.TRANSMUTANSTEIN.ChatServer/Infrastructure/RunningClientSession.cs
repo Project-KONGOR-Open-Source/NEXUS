@@ -74,6 +74,20 @@ internal sealed class RunningClientSession : IAsyncDisposable
     public async Task<ushort> ReadCommand()
         => BitConverter.ToUInt16(await ReadFrame(), 0);
 
+    /// <summary>
+    ///     Reads frames until one with the expected command arrives, and returns it positioned immediately after its command bytes.
+    /// </summary>
+    public async Task<ChatBuffer> ReadUntilCommand(ushort expectedCommand)
+    {
+        while (true)
+        {
+            ChatBuffer frame = new (await ReadFrame());
+
+            if (BitConverter.ToUInt16(frame.ReadCommandBytes(), 0) == expectedCommand)
+                return frame;
+        }
+    }
+
     private async Task<byte[]> ReadFrame()
     {
         using CancellationTokenSource timeout = new (TimeSpan.FromSeconds(5));

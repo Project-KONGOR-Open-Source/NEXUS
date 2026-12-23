@@ -13,6 +13,51 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
     private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
 
     [Test]
+    public async Task An_Update_Lists_As_Many_Members_As_It_Counts_While_A_Member_Leaves()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+
+        ConnectedPlayer leader = party.Players[0];
+
+        // A Join And A Removal Replace The List Of Members, Which Not Every Sender Of An Update Waits For
+        List<MatchmakingGroupMember> everyMember = party.Group.Members;
+        List<MatchmakingGroupMember> leaderAlone = [party.Group.Leader];
+
+        using CancellationTokenSource enough = new ();
+
+        Task comingAndGoing = Task.Run(() =>
+        {
+            while (enough.IsCancellationRequested is false)
+            {
+                party.Group.Members = leaderAlone;
+                party.Group.Members = everyMember;
+            }
+        });
+
+        for (int update = 0; update < 1000; update++)
+            party.Group.MulticastUpdate(leader.AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
+
+        await enough.CancelAsync();
+        await comingAndGoing;
+
+        for (int update = 0; update < 1000; update++)
+        {
+            ChatBuffer? frame = await ChatTestProtocol.ReadUntilCommand(leader.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, FrameTimeout);
+
+            await Assert.That(frame).IsNotNull();
+
+            if (frame is null)
+                return;
+
+            // The Game Client Takes Anything Behind The Last Member For The Next Command, And Disconnects If There Is No Such Command
+            await Assert.That(ChatTestProtocol.ParseGroupUpdateMembers(frame)).IsNotEmpty();
+            await Assert.That(frame.Size - frame.Offset).IsEqualTo(0);
+        }
+    }
+
+    [Test]
     [Arguments(1, 0)]
     [Arguments(2, 0)]
     [Arguments(2, 1)]

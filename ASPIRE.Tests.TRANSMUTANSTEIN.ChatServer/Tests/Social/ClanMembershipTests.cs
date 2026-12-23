@@ -661,36 +661,7 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         }
 
         if (frame.Command is ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL)
-        {
-            frame.Frame.ReadString(); // Channel Name
-            frame.Frame.ReadInt32();  // Channel ID
-            frame.Frame.ReadInt8();   // Channel Flags
-            frame.Frame.ReadString(); // Channel Topic
-
-            int administratorCount = frame.Frame.ReadInt32();
-
-            for (int index = 0; index < administratorCount; index++)
-            {
-                frame.Frame.ReadInt32(); // Administrator Account ID
-                frame.Frame.ReadInt8();  // Channel Administrator Level
-            }
-
-            int memberCount = frame.Frame.ReadInt32();
-
-            for (int index = 0; index < memberCount; index++)
-            {
-                frame.Frame.ReadString(); // Member Account Name
-
-                accountIDs.Add(frame.Frame.ReadInt32());
-
-                frame.Frame.ReadInt8();   // Connection Status
-                frame.Frame.ReadInt8();   // Channel Administrator Level
-                frame.Frame.ReadString(); // Chat Symbol
-                frame.Frame.ReadString(); // Name Colour
-                frame.Frame.ReadString(); // Account Icon
-                frame.Frame.ReadInt32();  // Ascension Level
-            }
-        }
+            accountIDs.AddRange(ChatTestProtocol.ParseChannelStateMembers(frame.Frame));
 
         return accountIDs;
     }
