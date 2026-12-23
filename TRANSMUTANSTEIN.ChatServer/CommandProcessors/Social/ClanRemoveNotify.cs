@@ -31,9 +31,6 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         // A Departing Leader Triggers The Transfer Of Clan Ownership, Which The Master Server's "set_rank" Endpoint Has Already Persisted
         bool leaderLeft = targetSession.Account.ClanTier is ClanTier.Leader;
 
-        // Snapshot The Clan Members Before The Target's Membership Is Cleared, Since Self-Removal Clears The Initiator's Own Clan Reference
-        List<Account> clanMembers = [.. session.Account.Clan.Members];
-
         // Remove The Target From The Clan Chat Channel
         string clanChannelName = session.Account.Clan.GetChatChannelName();
 
@@ -48,13 +45,8 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         rankChange.WriteInt8(Convert.ToByte(ClanTier.None)); // Clan Tier (None = Removed)
         rankChange.WriteInt32(session.Account.ID);           // Initiator Account ID
 
-        foreach (Account clanMember in clanMembers)
-        {
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
-
-            memberSession?.Send(rankChange);
-        }
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(clanID))
+            memberSession.Send(rankChange);
 
         // Mirror The Clan Membership Reset That The Master Server's "set_rank" Endpoint Has Already Persisted To The Database
         targetSession.Account.Clan = null;
@@ -105,16 +97,8 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         leadershipChange.WriteInt8(Convert.ToByte(ClanTier.Leader)); // Clan Tier
         leadershipChange.WriteInt32(requestData.TargetAccountID);    // Initiator Account ID (The Departing Leader)
 
-        foreach (Account clanMember in clanMembers)
-        {
-            if (clanMember.ID == requestData.TargetAccountID)
-                continue;
-
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
-
-            memberSession?.Send(leadershipChange);
-        }
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(clanID))
+            memberSession.Send(leadershipChange);
     }
 }
 

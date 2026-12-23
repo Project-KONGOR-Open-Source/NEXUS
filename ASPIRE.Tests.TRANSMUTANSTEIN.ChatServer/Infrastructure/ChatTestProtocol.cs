@@ -807,6 +807,46 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildClanWhisper(string message)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_WHISPER);
+        buffer.WriteString(message);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanPromoteNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_PROMOTE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanDemoteNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_DEMOTE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanRemoveNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_REMOVE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildGroupJoinQueue()
     {
         ChatBuffer buffer = new ();

@@ -40,16 +40,10 @@ public class ClanWhisper(FloodPreventionService floodPreventionService) : ISynch
         clanWhisper.WriteInt32(session.Account.ID); // Sender's Account ID
         clanWhisper.WriteString(truncatedMessage);  // Message Content
 
-        foreach (Account clanMember in session.Account.Clan.Members)
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(session.Account.Clan.ID))
         {
             // Skip Self
-            if (clanMember.ID == session.Account.ID)
-                continue;
-
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
-
-            if (memberSession is null)
+            if (memberSession.Account.ID == session.Account.ID)
                 continue;
 
             // DND Recipients Are Skipped Without Notifying The Sender

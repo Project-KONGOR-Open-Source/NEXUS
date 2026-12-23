@@ -76,13 +76,8 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         broadcast.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
         broadcast.WriteInt32(session.Account.ID);
 
-        foreach (Account clanMember in clan.Members.Where(member => member.ID != session.Account.ID))
-        {
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
-
-            memberSession?.Send(broadcast);
-        }
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(clan.ID).Where(memberSession => memberSession.Account.ID != session.Account.ID))
+            memberSession.Send(broadcast);
     }
 
     /// <summary>
@@ -98,7 +93,6 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
             return (null, true);
 
         Clan? clan = await merrick.Clans
-            .Include(clan => clan.Members)
             .SingleOrDefaultAsync(clan => clan.ID == clanID);
 
         if (clan is null)

@@ -2,6 +2,7 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Social;
 
 /// <summary>
 ///     Tests for creating a clan and for joining one, neither of which may take an account out of the clan which it is already in, because that clan could lose its leader.
+///     They also cover who hears from a clan, which is whoever is in it at that moment, no matter who was in it when the sender connected.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
 public sealed class ClanMembershipTests(ServiceContainerContext containerContext)
@@ -341,6 +342,256 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         }
     }
 
+    [Test]
+    public async Task A_Player_Who_Is_In_Too_Many_Channels_For_The_Clans_Channel_Still_Joins_The_Clan()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        ConnectedPlayer inviter = await ConnectClanLeader(host);
+        ConnectedPlayer invitee = (await ConnectPlayers(host, count: 1)).Single();
+
+        try
+        {
+            for (int index = 0; index < ChatProtocol.MAX_CHANNELS_PER_CLIENT; index++)
+                await ChatTestProtocol.WriteFrame(invitee.Stream, ChatTestProtocol.BuildJoinChannel($"Occupied Channel {index}"));
+
+            await ReadPendingFrames(invitee);
+
+            await Assert.That(invitee.Session.CurrentChannels.Count).IsEqualTo((int) ChatProtocol.MAX_CHANNELS_PER_CLIENT);
+
+            await JoinClan(inviter, invitee);
+
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(invitee.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout);
+
+            await Assert.That(frames.Select(frame => frame.Command)).Contains(ChatProtocol.Command.CHAT_CMD_MAX_CHANNELS);
+
+            await AssertTellsPlayerTheirClan(frames.Last().Frame, invitee, inviter.Session.Account.Clan);
+
+            ChatBuffer? notification = await ChatTestProtocol.ReadUntilCommand(inviter.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout);
+
+            await Assert.That(notification?.ReadInt32()).IsEqualTo(invitee.AccountID);
+
+            // Both Players Are Still Connected
+            await ReadPendingFrames(invitee);
+            await ReadPendingFrames(inviter);
+        }
+
+        finally
+        {
+            Disconnect([inviter, invitee]);
+        }
+    }
+
+    [Test]
+    public async Task A_Message_To_The_Clan_Reaches_A_Player_Who_Joined_After_The_Sender_Connected()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 1);
+
+        try
+        {
+            await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildClanWhisper("Welcome"));
+
+            ChatBuffer? message = await ChatTestProtocol.ReadUntilCommand(players[1].Stream, ChatProtocol.Command.CHAT_CMD_CLAN_WHISPER, FrameTimeout);
+
+            await Assert.That(message).IsNotNull();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(message?.ReadInt32()).IsEqualTo(players[0].AccountID);
+                await Assert.That(message?.ReadString()).IsEqualTo("Welcome");
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task A_Removed_Player_Hears_Nothing_More_From_The_Clan()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+
+        try
+        {
+            await RemoveFromClan(players[0], players[1]);
+
+            await ChatTestProtocol.WriteFrame(players[2].Stream, ChatTestProtocol.BuildClanWhisper("Among Us"));
+
+            await ReadPendingFrames(players[2]);
+
+            Disconnect([players[2]]);
+
+            // The Session Ends Once Its Last Change Of Status Has Been Sent
+            await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(players[2].AccountName) is false, FrameTimeout)).IsTrue();
+
+            List<ushort> commandsToMember = [.. (await ReadPendingFrames(players[0])).Select(frame => frame.Command)];
+            List<ushort> commandsToRemovedPlayer = [.. (await ReadPendingFrames(players[1])).Select(frame => frame.Command)];
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(commandsToMember).Contains(ChatProtocol.Command.CHAT_CMD_CLAN_WHISPER);
+                await Assert.That(commandsToMember).Contains(ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS);
+                await Assert.That(commandsToRemovedPlayer).DoesNotContain(ChatProtocol.Command.CHAT_CMD_CLAN_WHISPER);
+                await Assert.That(commandsToRemovedPlayer).DoesNotContain(ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS);
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    [Arguments(ClanTier.Officer)]
+    [Arguments(ClanTier.Member)]
+    [Arguments(ClanTier.None)]
+    public async Task A_Change_Of_Rank_Reaches_The_Players_Who_Joined_After_The_Leader_Connected(ClanTier tier)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+
+        try
+        {
+            ChatBuffer request = tier switch
+            {
+                ClanTier.Officer => ChatTestProtocol.BuildClanPromoteNotify(players[1].AccountID),
+                ClanTier.Member  => ChatTestProtocol.BuildClanDemoteNotify(players[1].AccountID),
+                _                => ChatTestProtocol.BuildClanRemoveNotify(players[1].AccountID)
+            };
+
+            await ChatTestProtocol.WriteFrame(players[0].Stream, request);
+
+            // The Player Whose Rank Changes Is Told As Well, Also When They Are Removed
+            foreach (ConnectedPlayer player in players)
+                await AssertIsToldOfRank(player, players[1], tier, changer: players[0]);
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task A_Departure_Reaches_A_Player_Who_Joined_After_The_One_Who_Leaves()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+
+        try
+        {
+            await ChatTestProtocol.WriteFrame(players[1].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[1].AccountID));
+
+            foreach (ConnectedPlayer player in players)
+                await AssertIsToldOfRank(player, players[1], ClanTier.None, changer: players[1]);
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task The_Players_Who_Joined_After_The_Leader_Connected_Are_Told_Who_Leads_The_Clan_Once_The_Leader_Leaves()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+
+        try
+        {
+            // The Master Server Saves The New Leader Before The Game Client Tells The Chat Server
+            await SaveLeadership(host, players[0].AccountID, players[1].AccountID);
+
+            await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[0].AccountID));
+
+            foreach (ConnectedPlayer player in players)
+                await AssertIsToldOfRank(player, players[0], ClanTier.None, changer: players[0]);
+
+            foreach (ConnectedPlayer player in players.Skip(1))
+                await AssertIsToldOfRank(player, players[1], ClanTier.Leader, changer: players[0]);
+
+            // The Player Who Left Is Not Told Who Leads The Clan Now
+            await Assert.That((await ReadPendingFrames(players[0])).Select(frame => frame.Command)).DoesNotContain(ChatProtocol.Command.CHAT_CMD_CLAN_RANK_CHANGE);
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    [Arguments(0, 1)]
+    [Arguments(1, 0)]
+    public async Task A_Change_Of_Status_Passes_Between_A_New_Member_And_An_Old_One(int senderIndex, int recipientIndex)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 1);
+
+        try
+        {
+            Disconnect([players[senderIndex]]);
+
+            ChatBuffer? update = await ChatTestProtocol.ReadUntilCommand(players[recipientIndex].Stream, ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS, FrameTimeout);
+
+            await Assert.That(update).IsNotNull();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(update?.ReadInt32()).IsEqualTo(players[senderIndex].AccountID);
+                await Assert.That(update?.ReadInt8()).IsEqualTo(Convert.ToByte(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_DISCONNECTED));
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task Only_The_Present_Members_Of_The_Clan_Count_As_Clan_Members()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+
+        try
+        {
+            using (Assert.Multiple())
+            {
+                await Assert.That(players[0].Session.IsFriendOrClanMember(players[1].AccountID)).IsTrue();
+                await Assert.That(players[2].Session.IsFriendOrClanMember(players[1].AccountID)).IsTrue();
+            }
+
+            await RemoveFromClan(players[0], players[1]);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(players[0].Session.IsFriendOrClanMember(players[1].AccountID)).IsFalse();
+                await Assert.That(players[2].Session.IsFriendOrClanMember(players[1].AccountID)).IsFalse();
+                await Assert.That(players[1].Session.IsFriendOrClanMember(players[2].AccountID)).IsFalse();
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
     /// <summary>
     ///     Reads the notification in the shape in which the game client reads the one about its own player ("CChatManager::HandleNewClanMember").
     /// </summary>
@@ -422,6 +673,71 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     /// <summary>
+    ///     Connects the leader of a clan and the given number of players, who then join the clan one after the other, so that everyone was connected before the players behind them joined.
+    /// </summary>
+    private static async Task<List<ConnectedPlayer>> ConnectClan(ChatServerHost host, int memberCount)
+    {
+        ConnectedPlayer leader = await ConnectClanLeader(host);
+
+        List<ConnectedPlayer> members = await ConnectPlayers(host, memberCount);
+
+        foreach (ConnectedPlayer member in members)
+        {
+            await JoinClan(leader, member);
+
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(member.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout)).IsNotNull();
+        }
+
+        List<ConnectedPlayer> players = [leader, .. members];
+
+        // What Came With Connecting And Joining, Such As A Player's Own Status, Is Not What The Tests Await
+        foreach (ConnectedPlayer player in players)
+            await ReadPendingFrames(player);
+
+        return players;
+    }
+
+    /// <summary>
+    ///     Tells the chat server that the remover has removed the target from the clan, and waits until it has carried that out.
+    /// </summary>
+    private static async Task RemoveFromClan(ConnectedPlayer remover, ConnectedPlayer target)
+    {
+        await ChatTestProtocol.WriteFrame(remover.Stream, ChatTestProtocol.BuildClanRemoveNotify(target.AccountID));
+
+        await ReadPendingFrames(remover);
+
+        await Assert.That(target.Session.Account.Clan).IsNull();
+    }
+
+    /// <summary>
+    ///     Reads every frame up to the answer to a ping, by when the chat server has carried out everything which the player sent before.
+    /// </summary>
+    private static async Task<List<(ushort Command, ChatBuffer Frame)>> ReadPendingFrames(ConnectedPlayer player)
+    {
+        await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildPing());
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, FrameTimeout);
+
+        await Assert.That(frames.LastOrDefault().Command).IsEqualTo(ChatProtocol.Bidirectional.NET_CHAT_PONG);
+
+        return frames;
+    }
+
+    private static async Task AssertIsToldOfRank(ConnectedPlayer player, ConnectedPlayer target, ClanTier tier, ConnectedPlayer changer)
+    {
+        ChatBuffer? notification = await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Command.CHAT_CMD_CLAN_RANK_CHANGE, FrameTimeout);
+
+        await Assert.That(notification).IsNotNull();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(notification?.ReadInt32()).IsEqualTo(target.AccountID);
+            await Assert.That(notification?.ReadInt8()).IsEqualTo(Convert.ToByte(tier));
+            await Assert.That(notification?.ReadInt32()).IsEqualTo(changer.AccountID);
+        }
+    }
+
+    /// <summary>
     ///     Invites the invitee to the inviter's clan, and accepts the invite.
     /// </summary>
     private static async Task JoinClan(ConnectedPlayer inviter, ConnectedPlayer invitee)
@@ -484,6 +800,26 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
         return await databaseContext.Accounts.AsNoTracking().Where(account => account.Clan != null && account.Clan.Tag == clanTag).ToListAsync();
+    }
+
+    /// <summary>
+    ///     Saves that the leader has left the clan, and that the other player leads it now.
+    /// </summary>
+    private static async Task SaveLeadership(ChatServerHost host, int previousLeaderID, int newLeaderID)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account previousLeader = await databaseContext.Accounts.Include(account => account.Clan).SingleAsync(account => account.ID == previousLeaderID);
+        Account newLeader = await databaseContext.Accounts.SingleAsync(account => account.ID == newLeaderID);
+
+        previousLeader.Clan = null;
+        previousLeader.ClanTier = ClanTier.None;
+
+        newLeader.ClanTier = ClanTier.Leader;
+
+        await databaseContext.SaveChangesAsync();
     }
 
     private static async Task<Account> ReadAccount(ChatServerHost host, int accountID)

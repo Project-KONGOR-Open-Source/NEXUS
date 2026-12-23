@@ -39,7 +39,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         Account? account = await merrick.Accounts
             .Include(account => account.User).ThenInclude(user => user.Accounts)
             .Include(account => account.FriendedPeers)
-            .Include(account => account.Clan).ThenInclude(clan => clan!.Members)
+            .Include(account => account.Clan)
             .SingleOrDefaultAsync(account => account.ID == requestData.AccountID);
 
         if (account is null)

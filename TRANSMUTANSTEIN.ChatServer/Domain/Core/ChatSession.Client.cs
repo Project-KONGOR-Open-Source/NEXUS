@@ -533,16 +533,28 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
 
     /// <summary>
     ///     Checks if the specified account is a friend or clan member of this client.
-    ///     Used to determine if messages from muted/blocking users should still be delivered.
+    ///     Used to mark the friends and clan members of each recipient in a matchmaking group's update.
     /// </summary>
     /// <param name="accountID">The account ID to check.</param>
     /// <returns><see langword="true"/> if the account is a friend or clan member, <see langword="false"/> otherwise.</returns>
     public bool IsFriendOrClanMember(int accountID)
     {
         bool isFriend = Account.FriendedPeers.Any(friend => friend.ID == accountID);
-        bool isClanMember = Account.Clan?.Members.Any(member => member.ID == accountID) ?? false;
+        bool isClanMember = Account.Clan is { } clan && Context.GetClanSessions(clan.ID).Any(chatSession => chatSession.Account.ID == accountID);
 
         return isFriend || isClanMember;
+    }
+
+    /// <summary>
+    ///     Gets the sessions of all friends and clan members that are currently online, each of them once.
+    /// </summary>
+    private List<ClientChatSession> GetFriendAndClanMemberSessions()
+    {
+        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
+
+        List<ClientChatSession> clanSessions = Account.Clan is { } clan ? Context.GetClanSessions(clan.ID) : [];
+
+        return [.. Context.ClientChatSessions.Values.Where(chatSession => friendIDs.Contains(chatSession.Account.ID)).Union(clanSessions)];
     }
 
     /// <summary>
@@ -552,13 +564,6 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     /// </summary>
     private void BroadcastConnectionStatusUpdate(ChatProtocol.ChatClientStatus status, MatchServer? matchServer = null)
     {
-        List<int> clanMemberIDs = [.. Account.Clan?.Members.Select(clanMember => clanMember.ID) ?? []];
-        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
-
-        List<ClientChatSession> onlinePeerSessions = [.. Context.ClientChatSessions.Values
-            .Where(chatSession => friendIDs.Any(friendID => friendID == chatSession.Account.ID) || clanMemberIDs.Any(clanMemberID => clanMemberID == chatSession.Account.ID))
-            .Select(chatSession => chatSession).Distinct()]; // Get All Online Friends And Clan Members
-
         ChatBuffer update = new ();
 
         update.WriteCommand(ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS);
@@ -626,7 +631,7 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
 
         update.WriteInt32(Account.AscensionLevel); // Client's Ascension Level
 
-        foreach (ClientChatSession onlinePeerSession in onlinePeerSessions)
+        foreach (ClientChatSession onlinePeerSession in GetFriendAndClanMemberSessions())
             onlinePeerSession.Send(update);
     }
 
@@ -636,16 +641,11 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     /// </summary>
     private void ReceiveFriendAndClanMemberConnectionStatus()
     {
-        List<int> clanMemberIDs = [.. Account.Clan?.Members.Select(clanMember => clanMember.ID) ?? []];
-        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
+        List<ClientChatSession> onlinePeerSessions = [.. GetFriendAndClanMemberSessions()
+            .Where(chatSession => chatSession.Metadata.ClientChatModeState is not ChatProtocol.ChatModeType.CHAT_MODE_INVISIBLE)];
 
-        Log.Debug(@"Sending Initial Status To ""{AccountName}"": FriendCount={FriendCount}, ClanMemberCount={ClanMemberCount}",
-            Account.Name, friendIDs.Count, clanMemberIDs.Count);
-
-        List<ClientChatSession> onlinePeerSessions = Context.ClientChatSessions.Values
-            .Where(chatSession => friendIDs.Any(friendID => friendID == chatSession.Account.ID) || clanMemberIDs.Any(clanMemberID => clanMemberID == chatSession.Account.ID))
-            .Where(chatSession => chatSession.Metadata.ClientChatModeState is not ChatProtocol.ChatModeType.CHAT_MODE_INVISIBLE)
-            .Select(chatSession => chatSession).Distinct().ToList(); // Get All Online Friends And Clan Members That Are Not Invisible
+        Log.Debug(@"Sending Initial Status To ""{AccountName}"": OnlinePeerCount={OnlinePeerCount}",
+            Account.Name, onlinePeerSessions.Count);
 
         ChatBuffer update = new ();
 
