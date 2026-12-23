@@ -367,7 +367,7 @@ public class MatchmakingService : BackgroundService, IDisposable
 
     /// <summary>
     ///     Cleans up every active match hosted by the given server, or only the one with the given correlation ID, when there is one, returning those matches. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
-    ///     Invoked when a match ends, is abandoned, is aborted, or is refused, and when the <see cref="StaleHostReaper"/> removes the registration of its server. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
+    ///     Invoked when a match ends, is abandoned, is aborted, or is refused, and when the <see cref="StaleHostReaper"/> removes the registration of its server or finds that its server has shut down. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
     /// </summary>
     public static List<MatchmakingMatch> CleanUpMatchesForServer(int serverID, int? correlationID = null)
     {
