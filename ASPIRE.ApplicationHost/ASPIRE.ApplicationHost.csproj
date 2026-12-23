@@ -19,7 +19,10 @@
         <PackageReference Include="Aspire.Hosting.Seq" Version="13.6.5" />
         <PackageReference Include="Aspire.Hosting.SqlServer" Version="13.6.5" />
         <PackageReference Include="Aspire.Hosting.Valkey" Version="13.6.5" />
-        <!-- No Code Uses These Packages Directly; They Are Referenced So That The Vulnerable Versions Which Other Packages Bring In Are Replaced -->
+    </ItemGroup>
+
+    <ItemGroup Label="Vulnerable Dependency Overrides">
+        <!-- TODO: Re-Evaluate These Overrides On Every Package Update, And Remove Each One Once The Packages Which Bring It In Depend On A Fixed Version -->
         <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
         <PackageReference Include="YamlDotNet" Version="18.1.2" />
     </ItemGroup>
