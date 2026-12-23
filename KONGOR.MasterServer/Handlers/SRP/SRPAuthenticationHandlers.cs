@@ -22,7 +22,7 @@ public static class SRPAuthenticationHandlers
             LeaverThreshold = ".05", // TODO: Set Per Partition Of Games Played (e.g. under 50 games = 20%, between 50 and 100 games = 10%, over 100 games = 5%)
             HasSubAccounts = parameters.Account.User.Accounts.Any(account => account.IsMain.Equals(false)),
             IsSubAccount = parameters.Account.IsMain.Equals(false),
-            ICBURL = Environment.GetEnvironmentVariable("APPLICATION_URL") ?? throw new NullReferenceException("Application URL Is NULL"),
+            ICBURL = parameters.MasterServerAddress,
             AuthenticationHash = ComputeChatServerCookieHash(parameters.Account.ID, parameters.ClientIPAddress, cookie),
             ChatServerIPAddress = parameters.ChatServer.Address,
             ChatServerPort = parameters.ChatServer.Port.ToString(),
@@ -95,6 +95,7 @@ public static class SRPAuthenticationHandlers
         public required List<Account> ClanRoster { get; set; }
         public required string ServerProof { get; set; }
         public required string ClientIPAddress { get; set; }
+        public required string MasterServerAddress { get; set; }
         public required (string Address, int Port) ChatServer { get; set; }
         public required List<Notification> Notifications { get; set; }
     }

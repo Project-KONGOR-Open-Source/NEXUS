@@ -149,7 +149,7 @@ public static class SeedDataHandlers
                 TimestampJoinedClan = DateTimeOffset.UtcNow,
                 AscensionLevel = 666,
                 AutoConnectChatChannels = [ ChatChannels.ServerHostsChannel ],
-                SelectedStoreItems = [ "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
+                SelectedStoreItems = [ "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
             };
 
             await context.AddAsync(hostAccount, cancellationToken);

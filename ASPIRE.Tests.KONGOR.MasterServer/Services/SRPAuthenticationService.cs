@@ -200,6 +200,7 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
             Name = name,
             Email = email,
             ChatChannels = chatChannels,
+            CustomIconAddress = stageTwoData["icb_url"] as string,
             AccountInformation = accountInformation
         };
     }
