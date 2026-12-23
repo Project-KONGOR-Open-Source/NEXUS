@@ -3,6 +3,7 @@ global using ASPIRE.Common.Compatibility;
 global using ASPIRE.Common.Constants;
 global using ASPIRE.Common.Enumerations.Match;
 global using ASPIRE.Common.Enumerations.Statistics;
+global using ASPIRE.Common.Extensions.Services;
 
 global using ASPIRE.Tests.Infrastructure.Container;
 global using ASPIRE.Tests.Infrastructure.DependencyInversion;
@@ -85,6 +86,7 @@ global using System.Text;
 global using System.Text.Json;
 global using System.Text.Json.Nodes;
 global using System.Text.RegularExpressions;
+global using System.Threading.RateLimiting;
 
 global using TUnit.Assertions;
 global using TUnit.Assertions.Extensions;

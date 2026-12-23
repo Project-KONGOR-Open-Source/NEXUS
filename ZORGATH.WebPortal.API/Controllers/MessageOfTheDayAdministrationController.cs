@@ -6,7 +6,6 @@ namespace ZORGATH.WebPortal.API.Controllers;
 [ApiController]
 [Route("Administration/MessageOfTheDay/Events")]
 [Consumes("application/json")]
-[EnableRateLimiting(RateLimiterPolicies.Relaxed)]
 [Authorize(Policy = UserRoles.RolesWithElevatedPrivileges)]
 public class MessageOfTheDayAdministrationController(IDatabase distributedCache, ILogger<MessageOfTheDayAdministrationController> logger) : ControllerBase
 {

@@ -10,7 +10,9 @@ global using DotNet.Testcontainers.Containers;
 global using MERRICK.DatabaseContext.Extensions;
 global using MERRICK.DatabaseContext.Persistence;
 
+global using Microsoft.AspNetCore.Builder;
 global using Microsoft.AspNetCore.Hosting;
+global using Microsoft.AspNetCore.Http;
 global using Microsoft.AspNetCore.Mvc.Testing;
 global using Microsoft.Data.SqlClient;
 global using Microsoft.EntityFrameworkCore;

@@ -60,8 +60,14 @@ public class DAWNBRINGER
         // Add Cascading Authentication State For The Entire Application
         builder.Services.AddCascadingAuthenticationState();
 
+        // Configure Forwarded Headers For Reverse Proxy Support
+        builder.Services.AddGatewayForwardedHeaders();
+
         // Build The Application
         WebApplication application = builder.Build();
+
+        // Enable Forwarded Headers Middleware For Reverse Proxy Support
+        application.UseForwardedHeaders();
 
         // Configure Development-Specific Middleware
         if (application.Environment.IsDevelopment())

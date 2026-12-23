@@ -59,24 +59,14 @@ public class ZORGATH
         builder.Services.AddRateLimiter(options =>
         {
             // Relaxed Limits For General API Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Relaxed, policy =>
-            {
-                policy.PermitLimit = 100;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 10;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
+            options.LimitRequests(requestsPerMinutePerClient: 100, requestsPerMinute: 5_000);
 
             // Strict Limits For Authentication And Other Sensitive Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Strict, policy =>
-            {
-                policy.PermitLimit = 5;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 0;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
+            options.AddClientPolicy(RateLimiterPolicies.Strict, requestsPerMinutePerClient: 5);
+
+            // The Web Portal Shows The Response's Text To The Visitor
+            options.OnRejected = async (context, cancellationToken) =>
+                await context.HttpContext.Response.WriteAsync("Too Many Requests; Please Wait A Minute And Try Again", cancellationToken);
         });
 
         // Add HTTP Request/Response Logging For Debugging In Development
@@ -220,24 +210,7 @@ public class ZORGATH
         }
 
         // Configure Forwarded Headers For Reverse Proxy Support
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            string proxy = Environment.GetEnvironmentVariable("INFRASTRUCTURE_GATEWAY") ?? throw new NullReferenceException("Infrastructure Gateway Is NULL");
-
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-
-            IPAddress[] proxyResolvedAddresses;
-
-            try { proxyResolvedAddresses = Dns.GetHostAddresses(proxy); }
-            catch (Exception exception) { throw new InvalidOperationException($@"Failed To Resolve Proxy Host ""{proxy}""", exception); }
-
-            foreach (IPAddress proxyResolvedAddress in proxyResolvedAddresses)
-                if (proxyResolvedAddress.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                    options.KnownProxies.Add(proxyResolvedAddress);
-
-            // Only Trust The Last Forwarded Header In The Chain
-            options.ForwardLimit = 1;
-        });
+        builder.Services.AddGatewayForwardedHeaders();
 
         // Build The Application
         WebApplication application = builder.Build();
@@ -325,8 +298,8 @@ public class ZORGATH
         // Map Aspire Default Health Check Endpoints
         application.MapDefaultEndpoints();
 
-        // Map MVC Controllers With Rate Limiting
-        application.MapControllers().RequireRateLimiting(RateLimiterPolicies.Relaxed);
+        // Map MVC Controllers
+        application.MapControllers();
 
         // Run The Application
         application.Run();

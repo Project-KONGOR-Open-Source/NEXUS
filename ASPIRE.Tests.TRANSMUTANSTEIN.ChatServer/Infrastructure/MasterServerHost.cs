@@ -45,6 +45,8 @@ internal sealed class MasterServerHost(ChatServerHost chatServerHost, IIntercept
 
         builder.UseEnvironment("Development");
 
+        builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIPAddressStartupFilter>());
+
         builder.UseSetting("ConnectionStrings:MERRICK", chatServerHost.DatabaseConnectionString);
         builder.UseSetting("ConnectionStrings:DISTRIBUTED-CACHE", chatServerHost.DistributedCacheConnectionString);
 

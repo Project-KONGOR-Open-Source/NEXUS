@@ -20,6 +20,8 @@ public sealed class ZORGATHIntegrationWebApplicationFactory(ServiceContainerCont
 
     protected override void ConfigureAdditionalServices(IServiceCollection services)
     {
+        services.AddSingleton<IStartupFilter, LoopbackRemoteIPAddressStartupFilter>();
+
         services.RemoveAll<IEmailService>();
         services.AddSingleton<InMemoryEmailService>();
         services.AddSingleton<IEmailService>(serviceProvider => serviceProvider.GetRequiredService<InMemoryEmailService>());

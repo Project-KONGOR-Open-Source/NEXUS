@@ -2,6 +2,9 @@
 
 global using Microsoft.AspNetCore.Builder;
 global using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+global using Microsoft.AspNetCore.Http;
+global using Microsoft.AspNetCore.HttpOverrides;
+global using Microsoft.AspNetCore.RateLimiting;
 global using Microsoft.EntityFrameworkCore;
 global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;
@@ -19,5 +22,8 @@ global using Serilog.Exceptions.Core;
 global using Serilog.Exceptions.Destructurers;
 
 global using System.Linq.Expressions;
+global using System.Net;
+global using System.Net.Sockets;
 global using System.Security.Cryptography;
 global using System.Text;
+global using System.Threading.RateLimiting;

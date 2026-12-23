@@ -19,7 +19,6 @@ global using MERRICK.DatabaseContext.Interceptors;
 global using MERRICK.DatabaseContext.Persistence;
 global using MERRICK.DatabaseContext.Services;
 
-global using Microsoft.AspNetCore.HttpOverrides;
 global using Microsoft.EntityFrameworkCore;
 global using Microsoft.EntityFrameworkCore.ChangeTracking;
 global using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -31,7 +30,6 @@ global using System.ComponentModel.DataAnnotations;
 global using System.ComponentModel.DataAnnotations.Schema;
 global using System.Diagnostics;
 global using System.Net;
-global using System.Net.Sockets;
 global using System.Reflection;
 global using System.Runtime.CompilerServices;
 global using System.Security.Claims;
