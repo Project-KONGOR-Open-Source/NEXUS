@@ -36,11 +36,17 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
             }
         });
 
-        for (int update = 0; update < 1000; update++)
-            party.Group.MulticastUpdate(leader.AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
+        try
+        {
+            for (int update = 0; update < 1000; update++)
+                party.Group.MulticastUpdate(leader.AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
+        }
 
-        await enough.CancelAsync();
-        await comingAndGoing;
+        finally
+        {
+            await enough.CancelAsync();
+            await comingAndGoing;
+        }
 
         for (int update = 0; update < 1000; update++)
         {
