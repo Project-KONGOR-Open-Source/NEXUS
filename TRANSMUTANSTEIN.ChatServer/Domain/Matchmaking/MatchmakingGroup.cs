@@ -1125,8 +1125,9 @@ public class MatchmakingGroup
             }
 
             // The Membership Lock Is Re-Entrant, So The Removal Takes It Again On The Same Thread Without Waiting
+            // The Member's Game Client Has Already Left The Group, And Would Report An Update About Its Own Departure As A Disbanded Group
             if (IsRegistered)
-                RemoveMember(accountID);
+                RemoveMember(accountID, notifyRemovedMember: false);
 
             return givenUpMatchGUID;
         }
