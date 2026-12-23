@@ -17,7 +17,7 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261213173756_AddMatchIDSequence";
+    public override string LastMigrationId => "20261223084045_AddAccountStatisticsLeaderboardIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -552,6 +552,8 @@ partial class MerrickContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("AccountID", "Type")
                     .IsUnique();
+
+                b.HasIndex("Type", "SkillRating");
 
                 b.ToTable("AccountStatistics", "stat");
             });
