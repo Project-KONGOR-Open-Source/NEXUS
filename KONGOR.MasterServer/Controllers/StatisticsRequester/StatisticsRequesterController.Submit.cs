@@ -119,16 +119,9 @@ public partial class StatisticsRequesterController
     {
         while (true)
         {
-            IActionResult? refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
-
-            if (refusal is not null)
-                return refusal;
-
             try
             {
-                await MerrickContext.SaveChangesAsync();
-
-                return null;
+                return await MerrickContext.Database.CreateExecutionStrategy().ExecuteAsync(() => StageAndSaveStatistics(form, matchInformation, createMatchStatistics));
             }
 
             catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
@@ -145,6 +138,38 @@ public partial class StatisticsRequesterController
                 Logger.LogInformation(@"Another Request Stored Part Of The Statistics Of Match ID ""{MatchID}"" While They Were Being Stored, So They Are Staged Again", form.MatchStats.MatchID);
             }
         }
+    }
+
+    /// <summary>
+    ///     Stages and saves the statistics in a transaction which holds the users of the participants.
+    ///     The accounts of one user can finish different matches at the same moment, and each match adds to what the user has, so the matches of one user are counted one after another.
+    /// </summary>
+    private async Task<IActionResult?> StageAndSaveStatistics(StatsForSubmissionRequestForm form, MatchInformation? matchInformation, Func<MatchStatistics> createMatchStatistics)
+    {
+        // The Transaction Is Repeated After A Transient Failure, And Only What Is Read After The Users Are Held Is Certain To Be Current
+        MerrickContext.ChangeTracker.Clear();
+
+        await using IDbContextTransaction transaction = await MerrickContext.Database.BeginTransactionAsync();
+
+        List<string> accountNames = [.. form.PlayerStats.Values.Select(heroes => Account.SeparateClanTagFromAccountName(heroes.Values.Single().AccountName).AccountName)];
+
+        // Always Holding Users In The Same Order Keeps Two Matches Which Share Some Of Them From Waiting On Each Other
+        List<int> userIDs = await MerrickContext.Accounts
+            .Where(account => accountNames.Contains(account.Name))
+            .Select(account => account.User.ID).Distinct().OrderBy(userID => userID).ToListAsync();
+
+        foreach (int userID in userIDs)
+            await MerrickContext.Database.SqlQuery<int>($"SELECT [ID] AS [Value] FROM [core].[Users] WITH (UPDLOCK) WHERE [ID] = {userID}").ToListAsync();
+
+        IActionResult? refusal = await StageStatistics(form, matchInformation, createMatchStatistics);
+
+        if (refusal is not null)
+            return refusal;
+
+        await MerrickContext.SaveChangesAsync();
+        await transaction.CommitAsync();
+
+        return null;
     }
 
     /// <summary>

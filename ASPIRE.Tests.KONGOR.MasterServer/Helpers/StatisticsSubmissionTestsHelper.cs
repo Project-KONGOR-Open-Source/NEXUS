@@ -72,7 +72,7 @@ internal static class StatisticsSubmissionTestsHelper
     /// <summary>
     ///     Adds a player who lost the match to a form which <see cref="BuildSubmission"/> or <see cref="BuildResubmission"/> builds, marked as a leaver when they were charged with a leave.
     /// </summary>
-    public static void AddLosingPlayer(Dictionary<string, string> form, int position, string accountName, bool leaver)
+    public static void AddLosingPlayer(Dictionary<string, string> form, int position, string accountName, bool leaver, int experience = 0)
     {
         string player = $"player_stats[{position}][Hero_Legionnaire]";
 
@@ -92,6 +92,7 @@ internal static class StatisticsSubmissionTestsHelper
         form[$"{player}[concedes]"]     = "0";
         form[$"{player}[kicked]"]       = "0";
         form[$"{player}[level]"]        = "1";
+        form[$"{player}[exp]"]          = $"{experience}";
         form[$"{player}[secs]"]         = "600";
         form[$"{player}[pub_count]"]    = "1";
         form[$"{player}[pub_skill]"]    = "0";

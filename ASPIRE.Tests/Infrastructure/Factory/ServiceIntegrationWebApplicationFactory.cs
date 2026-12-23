@@ -228,6 +228,9 @@ public abstract class ServiceIntegrationWebApplicationFactory<TSelf, TAssemblyMa
                     {
                         sqlServerOptions.MigrationsHistoryTable("MigrationsHistory", MerrickContext.MetadataSchema);
                         sqlServerOptions.UseQuerySplittingBehavior(QuerySplittingBehavior.SplitQuery);
+
+                        // The Services Repeat Failed Commands Too, And Refuse A Transaction Which Is Not Made To Be Repeated
+                        sqlServerOptions.EnableRetryOnFailure();
                     });
 
                     options.EnableThreadSafetyChecks();

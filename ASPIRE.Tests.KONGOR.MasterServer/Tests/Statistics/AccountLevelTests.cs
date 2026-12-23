@@ -96,6 +96,62 @@ public sealed class AccountLevelTests(KONGORIntegrationWebApplicationFactory web
         }
     }
 
+    [Test]
+    public async Task Matches_Which_End_At_The_Same_Time_Both_Award_Their_Experience_To_The_User_Of_Both_Accounts()
+    {
+        const string hostAccountName = "LEVEL-HOST";
+        const string hostPassword = "HOST-PASSWORD";
+
+        SRPAuthenticationService service = new (webApplicationFactory);
+
+        await service.CreateAccountWithSRPCredentials("level.host@kongor.com", hostAccountName, hostPassword);
+
+        (Account account, string _) = await service.CreateAccountWithSRPCredentials("level.shared@kongor.com", "LevelShared", "DoesNotMatter123!");
+
+        MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING);
+
+        await webApplicationFactory.Services.GetRequiredService<IDatabase>().SetMatchInformation(matchInformation);
+
+        Dictionary<string, string> submission = StatisticsSubmissionTestsHelper.BuildResubmission(hostAccountName, hostPassword, matchInformation.ServerID, matchInformation.MatchID);
+
+        StatisticsSubmissionTestsHelper.AddLosingPlayer(submission, position: 0, account.Name, leaver: false, experience: 6_000);
+
+        HttpClient httpClient = webApplicationFactory.CreateClient();
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+        using IServiceScope otherScope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+        MerrickContext otherDatabaseContext = otherScope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        HttpResponseMessage response = await databaseContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+        {
+            // The Statistics Of The Account Are Held Back, Which Stops The Submission After It Has Read The User And Before It Saves The User
+            await using IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync();
+
+            await databaseContext.AccountStatistics.Where(statistics => statistics.AccountID == account.ID)
+                .ExecuteUpdateAsync(statistics => statistics.SetProperty(row => row.MatchesPlayed, row => row.MatchesPlayed));
+
+            Task<HttpResponseMessage> submissionTask = httpClient.PostAsync("stats_requester.php", new FormUrlEncodedContent(submission));
+
+            await Assert.That(await databaseContext.WaitUntilBlocking(TimeSpan.FromSeconds(30))).IsTrue();
+
+            // The Match Of Another Account Of The User Awards Its Experience Meanwhile, Or Waits For The Submission To Do So First
+            Task<int> otherAwardTask = otherDatabaseContext.Users.Where(user => user.ID == account.User.ID)
+                .ExecuteUpdateAsync(user => user.SetProperty(row => row.TotalExperience, row => row.TotalExperience + 100));
+
+            while (otherAwardTask.IsCompleted is false && await databaseContext.WaitUntilBlocking(TimeSpan.FromMilliseconds(100), requestCount: 2) is false) { }
+
+            await transaction.CommitAsync();
+            await otherAwardTask;
+
+            return await submissionTask;
+        });
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+        await Assert.That((await LoadUser(account)).TotalExperience).IsEqualTo(400);
+    }
+
     private async Task<(Account Account, string Cookie)> SeedAuthenticatedAccount(string emailAddress, string accountName)
     {
         SRPAuthenticationService service = new (webApplicationFactory);
