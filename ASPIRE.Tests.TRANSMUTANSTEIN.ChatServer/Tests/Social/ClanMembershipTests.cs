@@ -546,7 +546,7 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         try
         {
             // The Master Server Saves The New Leader Before The Game Client Tells The Chat Server
-            await SaveLeadership(host, players[0].AccountID, players[1].AccountID);
+            await SaveClanMemberships(host, (players[0].AccountID, null, ClanTier.None), (players[1].AccountID, players[1].Session.Account.Clan?.ID, ClanTier.Leader));
 
             await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[0].AccountID));
 
@@ -624,6 +624,98 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         finally
         {
             Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task Everybody_Who_Sees_A_Player_Is_Told_Once_Of_The_Tag_Which_They_Get_By_Joining_A_Clan()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        Dictionary<string, ConnectedPlayer> players = await ConnectPlayerWithPeers(host);
+
+        try
+        {
+            await JoinClan(players["Clan Member"], players["Player"]);
+
+            await Assert.That(await ReadWhoIsToldOfName(players, actor: players["Player"], $"[{players["Clan Member"].Session.Account.Clan?.Tag}]{players["Player"].AccountName}"))
+                .IsEquivalentTo(["Clan Member", "Friend", "Friend In The Channel", "Channel Mate", "Group Member"]);
+        }
+
+        finally
+        {
+            LeaveGroup(players["Player"], players["Group Member"]);
+
+            Disconnect(players.Values);
+        }
+    }
+
+    [Test]
+    [Arguments("Clan Member")]
+    [Arguments("Player")]
+    public async Task Everybody_Who_Sees_A_Player_Is_Told_Once_That_Their_Tag_Is_Gone_When_They_Are_Out_Of_The_Clan(string remover)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        Dictionary<string, ConnectedPlayer> players = await ConnectPlayerWithPeers(host);
+
+        try
+        {
+            await JoinClan(players["Clan Member"], players["Player"]);
+
+            await ReadPendingFrames(players["Player"]);
+
+            foreach (ConnectedPlayer player in players.Values)
+                await ReadPendingFrames(player);
+
+            await ChatTestProtocol.WriteFrame(players[remover].Stream, ChatTestProtocol.BuildClanRemoveNotify(players["Player"].AccountID));
+
+            await Assert.That(await ReadWhoIsToldOfName(players, actor: players[remover], players["Player"].AccountName))
+                .IsEquivalentTo(["Clan Member", "Friend", "Friend In The Channel", "Channel Mate", "Group Member"]);
+        }
+
+        finally
+        {
+            LeaveGroup(players["Player"], players["Group Member"]);
+
+            Disconnect(players.Values);
+        }
+    }
+
+    [Test]
+    public async Task The_Founders_Of_A_Clan_And_Their_Peers_Are_Told_Once_Of_Every_Other_Founders_Tag()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> founders = await ConnectPlayers(host, count: 5);
+        ConnectedPlayer channelMate = (await ConnectPlayers(host, count: 1)).Single();
+
+        try
+        {
+            await JoinChannel("Founders' Meeting", [founders[0], founders[4], channelMate]);
+
+            await RequestClan(founders[0], NewClanTag(), [.. founders.Skip(1).Select(founder => founder.AccountName)]);
+            await WaitForInvites(founders.Skip(1));
+            await AcceptInvites(founders.Skip(1));
+
+            List<List<int>> renamedPlayers = [];
+
+            foreach (ConnectedPlayer founder in founders)
+                renamedPlayers.Add(await ReadRenamedPlayers(founder));
+
+            // Whoever Accepts Last Founds The Clan, So Only Now Has Everything Been Sent, And What Came After A Founder Was Read Is Still Missing
+            for (int index = 0; index < founders.Count; index++)
+                renamedPlayers[index].AddRange(await ReadRenamedPlayers(founders[index]));
+
+            for (int index = 0; index < founders.Count; index++)
+                await Assert.That(renamedPlayers[index]).IsEquivalentTo(founders.Where(other => other != founders[index]).Select(other => other.AccountID));
+
+            await Assert.That(await ReadRenamedPlayers(channelMate)).IsEquivalentTo([founders[0].AccountID, founders[4].AccountID]);
+        }
+
+        finally
+        {
+            Disconnect([.. founders, channelMate]);
         }
     }
 
@@ -744,6 +836,88 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     /// <summary>
+    ///     Connects a player who is in no clan, one player for each way in which others see that player, the leader of a clan which the player can join, and a stranger.
+    /// </summary>
+    private static async Task<Dictionary<string, ConnectedPlayer>> ConnectPlayerWithPeers(ChatServerHost host)
+    {
+        Dictionary<string, (int AccountID, string AccountName, string Cookie)> accounts = [];
+
+        foreach (string name in new[] { "Player", "Friend", "Friend In The Channel", "Channel Mate", "Group Member", "Stranger" })
+        {
+            (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+            accounts[name] = (accountID, accountName, cookie);
+        }
+
+        // The Handshake Loads The Friends
+        foreach (string friend in new[] { "Friend", "Friend In The Channel" })
+            await ChatTestData.SeedFriendship(host.Services, (accounts["Player"].AccountID, accounts["Player"].AccountName), (accounts[friend].AccountID, accounts[friend].AccountName));
+
+        Dictionary<string, ConnectedPlayer> players = new () { ["Clan Member"] = await ConnectClanLeader(host) };
+
+        foreach ((string name, (int accountID, string accountName, string cookie)) in accounts)
+            players[name] = new ConnectedPlayer(accountID, accountName, await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, "127.0.0.1"));
+
+        await JoinChannel("Peers' Channel", [players["Player"], players["Friend In The Channel"], players["Channel Mate"]]);
+
+        MatchmakingService.Groups[players["Player"].AccountID] = MatchmakingTestBuilder.BuildGroup([players["Player"].Session, players["Group Member"].Session],
+            MatchmakingTestBuilder.Information(gameType: ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
+
+        return players;
+    }
+
+    private static async Task JoinChannel(string channelName, List<ConnectedPlayer> players)
+    {
+        foreach (ConnectedPlayer player in players)
+        {
+            await ChatTestProtocol.WriteFrame(player.Stream, ChatTestProtocol.BuildJoinChannel(channelName));
+
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL, FrameTimeout)).IsNotNull();
+        }
+    }
+
+    /// <summary>
+    ///     Takes the players out of their matchmaking group, because every chat server host shares the matchmaking group registry.
+    /// </summary>
+    private static void LeaveGroup(params ConnectedPlayer[] players)
+    {
+        foreach (ConnectedPlayer player in players)
+            MatchmakingService.GetMatchmakingGroup(player.AccountID)?.RemoveMember(player.AccountID);
+    }
+
+    /// <summary>
+    ///     Reads which players are told of the name of the one who is called "Player", with one entry for each time, once the actor's last request has been carried out.
+    /// </summary>
+    private static async Task<List<string>> ReadWhoIsToldOfName(Dictionary<string, ConnectedPlayer> players, ConnectedPlayer actor, string expectedName)
+    {
+        List<string> toldPlayers = [];
+
+        // The Answer To The Actor's Ping Shows That The Request Has Been Carried Out, So The Actor's Frames Are Read First
+        foreach ((string name, ConnectedPlayer player) in players.OrderByDescending(entry => entry.Value == actor))
+        {
+            foreach ((ushort _, ChatBuffer nameChange) in (await ReadPendingFrames(player)).Where(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_NAME_CHANGE))
+            {
+                using (Assert.Multiple())
+                {
+                    await Assert.That(nameChange.ReadInt32()).IsEqualTo(players["Player"].AccountID);
+                    await Assert.That(nameChange.ReadString()).IsEqualTo(expectedName);
+                    await Assert.That(nameChange.Size - nameChange.Offset).IsEqualTo(0);
+                }
+
+                toldPlayers.Add(name);
+            }
+        }
+
+        return toldPlayers;
+    }
+
+    /// <summary>
+    ///     Reads the account IDs of the players of whose changed names the player is told, with one entry for each time.
+    /// </summary>
+    private static async Task<List<int>> ReadRenamedPlayers(ConnectedPlayer player)
+        => [.. (await ReadPendingFrames(player)).Where(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_NAME_CHANGE).Select(frame => frame.Frame.ReadInt32())];
+
+    /// <summary>
     ///     Invites the invitee to the inviter's clan, and accepts the invite.
     /// </summary>
     private static async Task JoinClan(ConnectedPlayer inviter, ConnectedPlayer invitee)
@@ -809,21 +983,21 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     /// <summary>
-    ///     Saves that the leader has left the clan, and that the other player leads it now.
+    ///     Saves the clans and the ranks of the accounts together, as the master server does before the game client tells the chat server.
     /// </summary>
-    private static async Task SaveLeadership(ChatServerHost host, int previousLeaderID, int newLeaderID)
+    private static async Task SaveClanMemberships(ChatServerHost host, params (int AccountID, int? ClanID, ClanTier Tier)[] memberships)
     {
         await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
 
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
-        Account previousLeader = await databaseContext.Accounts.Include(account => account.Clan).SingleAsync(account => account.ID == previousLeaderID);
-        Account newLeader = await databaseContext.Accounts.SingleAsync(account => account.ID == newLeaderID);
+        foreach ((int accountID, int? clanID, ClanTier tier) in memberships)
+        {
+            Account account = await databaseContext.Accounts.Include(account => account.Clan).SingleAsync(account => account.ID == accountID);
 
-        previousLeader.Clan = null;
-        previousLeader.ClanTier = ClanTier.None;
-
-        newLeader.ClanTier = ClanTier.Leader;
+            account.Clan = await databaseContext.Clans.SingleOrDefaultAsync(clan => clan.ID == clanID);
+            account.ClanTier = tier;
+        }
 
         await databaseContext.SaveChangesAsync();
     }

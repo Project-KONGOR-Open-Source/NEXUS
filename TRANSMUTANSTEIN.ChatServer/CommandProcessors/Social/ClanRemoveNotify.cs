@@ -2,7 +2,7 @@ namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Social;
 
 /// <summary>
 ///     Handles clan removal notifications, sent by the client after the master server's "set_rank" endpoint has removed the member from the clan.
-///     Removes the target from the clan chat channel, broadcasts the rank change, and clears the target's in-memory clan membership.
+///     Removes the target from the clan chat channel, broadcasts the rank change and the name without the clan's tag, and clears the target's in-memory clan membership.
 ///     When a leader removes themselves, it also broadcasts the promotion of the member that inherited ownership, unless the clan was disbanded.
 /// </summary>
 [ChatCommand(ChatProtocol.Command.CHAT_CMD_CLAN_REMOVE_NOTIFY)]
@@ -15,11 +15,13 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         if (session.Account.Clan is null)
             return;
 
+        int clanID = session.Account.Clan.ID;
+
         ClientChatSession? targetSession = Context.ClientChatSessions.Values
             .SingleOrDefault(chatSession => chatSession.Account.ID == requestData.TargetAccountID);
 
         // Target Must Be Online And In The Same Clan
-        if (targetSession is null || targetSession.Account.Clan?.ID != session.Account.Clan.ID)
+        if (targetSession is null || targetSession.Account.Clan?.ID != clanID)
             return;
 
         // A Player Can Remove Themselves, A Leader Can Remove Anyone, And An Officer Can Remove A Plain Member, As The Master Server's "set_rank" Endpoint Permits
@@ -29,8 +31,6 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
 
         if (permitted is false)
             return;
-
-        int clanID = session.Account.Clan.ID;
 
         // A Departing Leader Triggers The Transfer Of Clan Ownership, Which The Master Server's "set_rank" Endpoint Has Already Persisted
         bool leaderLeft = targetSession.Account.ClanTier is ClanTier.Leader;
@@ -57,24 +57,7 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
         targetSession.Account.ClanTier = ClanTier.None;
         targetSession.Account.TimestampJoinedClan = null;
 
-        // Broadcast Name Change To Peers (Clan Tag Is Removed From Display Name)
-        ChatBuffer nameChange = new ();
-
-        nameChange.WriteCommand(ChatProtocol.Command.CHAT_CMD_NAME_CHANGE);
-        nameChange.WriteInt32(targetSession.Account.ID);    // Target Account ID
-        nameChange.WriteString(targetSession.Account.Name); // Target Account Name
-
-        // Send To All Peers (Friends, Clan Members, Channel Mates)
-        List<int> friendIDs = [.. targetSession.Account.FriendedPeers.Select(friend => friend.ID)];
-
-        foreach (ClientChatSession peerSession in Context.ClientChatSessions.Values)
-        {
-            if (peerSession.Account.ID == targetSession.Account.ID)
-                continue;
-
-            if (friendIDs.Contains(peerSession.Account.ID))
-                peerSession.Send(nameChange);
-        }
+        NameChange.Broadcast(targetSession.Account, clanID);
 
         // When A Leader Leaves, Announce The New Leader That The Master Server Promoted: The Longest-Serving Officer, Or The Longest-Serving Member When There Are No Officers (If The Clan Was Disbanded Due To No Remaining Members Then There Is No New Leader)
         if (leaderLeft is false)

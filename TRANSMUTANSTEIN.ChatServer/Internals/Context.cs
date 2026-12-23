@@ -16,4 +16,14 @@ public static class Context
     /// </summary>
     public static List<ClientChatSession> GetClanSessions(int clanID)
         => [.. ClientChatSessions.Values.Where(chatSession => chatSession.Account.Clan?.ID == clanID)];
+
+    /// <summary>
+    ///     Gets the sessions of the account's online friends.
+    /// </summary>
+    public static List<ClientChatSession> GetFriendSessions(Account account)
+    {
+        List<int> friendIDs = [.. account.FriendedPeers.Select(friend => friend.ID)];
+
+        return [.. ClientChatSessions.Values.Where(chatSession => friendIDs.Contains(chatSession.Account.ID))];
+    }
 }

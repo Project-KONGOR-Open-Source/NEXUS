@@ -550,11 +550,9 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     /// </summary>
     private List<ClientChatSession> GetFriendAndClanMemberSessions()
     {
-        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
-
         List<ClientChatSession> clanSessions = Account.Clan is { } clan ? Context.GetClanSessions(clan.ID) : [];
 
-        return [.. Context.ClientChatSessions.Values.Where(chatSession => friendIDs.Contains(chatSession.Account.ID)).Union(clanSessions)];
+        return [.. Context.GetFriendSessions(Account).Union(clanSessions)];
     }
 
     /// <summary>

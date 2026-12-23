@@ -78,6 +78,9 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
 
         foreach (ClientChatSession memberSession in Context.GetClanSessions(clan.ID).Where(memberSession => memberSession.Account.ID != session.Account.ID))
             memberSession.Send(broadcast);
+
+        // The Name Comes Last, Because A Game Client Ignores The Name Of A Player Whom It Does Not Know Yet
+        NameChange.Broadcast(session.Account, clan.ID);
     }
 
     /// <summary>
@@ -190,6 +193,9 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
 
             foundingSession.Send(notification);
         }
+
+        foreach (ClientChatSession foundingSession in foundingSessions)
+            NameChange.Broadcast(foundingSession.Account, newClan.ID);
     }
 
     /// <summary>
