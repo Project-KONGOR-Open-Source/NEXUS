@@ -94,6 +94,8 @@ public static class MatchCompletionRewardsHandler
 
         AccumulateHeroStatistics(statistics, matchParticipantStatistics);
 
+        AccumulateAccountExperience(account, statisticsType, matchParticipantStatistics);
+
         await AccumulateMasteryExperience(databaseContext, logger, account, statisticsType, matchParticipantStatistics);
 
         AccumulateAwardStatistics(statistics, matchStatistics, matchParticipantStatistics);
@@ -208,6 +210,26 @@ public static class MatchCompletionRewardsHandler
         heroStats.Humiliations += match.Humiliation;
         heroStats.Nemeses += match.Nemesis;
         heroStats.Retributions += match.Retribution;
+    }
+
+    /// <summary>
+    ///     Accumulates the account experience awarded for the match into the user's total, from which the account level follows, and records the progression of the match on the participant.
+    ///     Only the eligible game modes (ranked normal matchmaking, ranked casual matchmaking, and MidWars) award account experience.
+    /// </summary>
+    private static void AccumulateAccountExperience(Account account, AccountStatisticsType statisticsType, MatchParticipantStatistics matchParticipantStatistics)
+    {
+        int matchExperience = AccountProgression.CalculateMatchExperience(statisticsType, matchParticipantStatistics.Experience);
+
+        if (matchExperience is 0)
+            return;
+
+        matchParticipantStatistics.AccountProgression = new AccountProgression
+        {
+            ExperienceBeforeMatch = account.User.TotalExperience,
+            MatchExperience = matchExperience
+        };
+
+        account.User.TotalExperience += matchExperience;
     }
 
     /// <summary>

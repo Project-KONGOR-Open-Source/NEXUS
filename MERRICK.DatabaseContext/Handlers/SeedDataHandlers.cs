@@ -30,7 +30,6 @@ public static class SeedDataHandlers
             GoldCoins = 5_555_555,
             SilverCoins = 555_555_555,
             PlinkoTickets = 5_555_555,
-            TotalLevel = 666,
             TotalExperience = 222_11_666,
 
             // TODO: Add All Upgrades (Including Missing Ones From PK Version Control); Maybe Scrape The Resources Again
@@ -52,7 +51,6 @@ public static class SeedDataHandlers
             GoldCoins = 5_555_555,
             SilverCoins = 555_555_555,
             PlinkoTickets = 5_555_555,
-            TotalLevel = 0,
             TotalExperience = 0,
 
             // TODO: Add All Upgrades (Including Missing Ones From PK Version Control); Maybe Scrape The Resources Again

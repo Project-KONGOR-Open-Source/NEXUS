@@ -1636,22 +1636,22 @@ public class MatchPlayerStatisticsWithMatchPerformanceData(MatchInformation matc
     public string MatchPerformanceSmackdownGoldCoins { get; init; } = "0";
 
     /// <summary>
-    ///     Player level after this match.
+    ///     The account level before this match, from which the post-match screen animates the progress of this match.
     /// </summary>
     [PHPProperty("perf_level")]
-    public string MatchPerformanceLevel { get; init; } = account.User.TotalLevel.ToString();
+    public string MatchPerformanceLevel { get; init; } = AccountProgression.GetLevelFromExperience(matchParticipantStatistics.AccountProgression?.ExperienceBeforeMatch ?? account.User.TotalExperience).ToString();
 
     /// <summary>
-    ///     Experience points on the player's level progress bar.
+    ///     The total account experience before this match.
     /// </summary>
     [PHPProperty("perf_level_exp")]
-    public string MatchPerformanceLevelExperience { get; init; } = account.User.TotalExperience.ToString();
+    public string MatchPerformanceLevelExperience { get; init; } = (matchParticipantStatistics.AccountProgression?.ExperienceBeforeMatch ?? account.User.TotalExperience).ToString();
 
     /// <summary>
-    ///     Change in level experience from this match.
+    ///     The account experience awarded for this match.
     /// </summary>
     [PHPProperty("perf_level_delta")]
-    public string MatchPerformanceLevelExperienceDelta { get; init; } = matchParticipantStatistics.Experience.ToString();
+    public string MatchPerformanceLevelExperienceDelta { get; init; } = (matchParticipantStatistics.AccountProgression?.MatchExperience ?? 0).ToString();
 
     /// <summary>
     ///     Extra gold coins earned for level milestone.

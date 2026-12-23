@@ -215,6 +215,12 @@ public class MatchParticipantStatistics
     ///     This is <see langword="null"/> for matches that awarded no mastery experience.
     /// </summary>
     public MasteryProgression? MasteryProgression { get; set; }
+
+    /// <summary>
+    ///     The progression of the participant's account level in this match, persisted as a JSON column.
+    ///     This is <see langword="null"/> for matches that awarded no account experience.
+    /// </summary>
+    public AccountProgression? AccountProgression { get; set; }
 }
 
 public class ItemEvent
@@ -235,6 +241,47 @@ public class AbilityEvent
     public required int GameTimeSeconds { get; set; }
 
     public required byte SlotIndex { get; set; }
+}
+
+/// <summary>
+///     The progression of an account's level in a single match, stored as part of the <see cref="MatchParticipantStatistics.AccountProgression"/> JSON column.
+/// </summary>
+public class AccountProgression
+{
+    /// <summary>
+    ///     The account experience before this match.
+    /// </summary>
+    public int ExperienceBeforeMatch { get; set; }
+
+    /// <summary>
+    ///     The account experience awarded for this match.
+    /// </summary>
+    public int MatchExperience { get; set; }
+
+    /// <summary>
+    ///     The account experience awarded for a single match of the given type, which is a share of the experience that the participant's hero gained in the match.
+    /// </summary>
+    public static int CalculateMatchExperience(AccountStatisticsType type, int heroExperience)
+    {
+        const int divisor = 20;
+
+        return type switch
+        {
+            AccountStatisticsType.Matchmaking       => heroExperience / divisor,
+            AccountStatisticsType.MatchmakingCasual => heroExperience / (divisor * 2),
+            AccountStatisticsType.MidWars           => heroExperience / (divisor * 2),
+            _                                       => 0
+        };
+    }
+
+    /// <summary>
+    ///     The account level reached with the given experience, starting from level 1.
+    /// </summary>
+    /// <remarks>
+    ///     The game client draws the progress towards the next level with the same curve, so the two must stay the same.
+    /// </remarks>
+    public static int GetLevelFromExperience(int experience)
+        => (int) Math.Floor(Math.Sqrt(2 * (experience / 100 + 1) + 0.25) - 0.5);
 }
 
 /// <summary>

@@ -191,6 +191,7 @@ public sealed class MerrickContext : DbContext
         builder.ComplexCollection(statistics => statistics.ItemHistory, complexCollectionBuilder => complexCollectionBuilder.ToJson());
         builder.OwnsMany(statistics => statistics.AbilityHistory, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
         builder.OwnsOne(statistics => statistics.MasteryProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
+        builder.OwnsOne(statistics => statistics.AccountProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
     }
 
     private static void ConfigureMatchStatistics(EntityTypeBuilder<MatchStatistics> builder)

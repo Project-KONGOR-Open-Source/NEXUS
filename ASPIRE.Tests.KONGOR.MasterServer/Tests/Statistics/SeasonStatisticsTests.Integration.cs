@@ -282,7 +282,7 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
         // An Account Level That Is Not A Valid Medal Distinguishes The Season Medal From The Account Level
         User user = await databaseContext.Users.SingleAsync(candidate => candidate.ID == account.User.ID);
 
-        user.TotalLevel = 666;
+        user.TotalExperience = 22_211_000;
 
         await databaseContext.SaveChangesAsync();
 
