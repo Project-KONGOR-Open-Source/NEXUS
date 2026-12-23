@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.Handlers.Ascension;
 
 /// <summary>
-///     Tests for the Ascension controller, which the game reaches at the address it is given with "-ascensionserver": the match server checks each new match there, and the game client asks for the player's role and, while its watch window is open, for the day's season matches.
+///     Tests for the Ascension controller, which the game reaches at the address it is given with "-ascensionserver": the match server checks each new match there, and the game client asks for the player's role and, while its watch window is open, for the day's tournament matches.
 /// </summary>
 public sealed class AscensionTests(KONGORIntegrationWebApplicationFactory webApplicationFactory)
 {
@@ -10,7 +10,7 @@ public sealed class AscensionTests(KONGORIntegrationWebApplicationFactory webApp
         => webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
 
     [Test]
-    public async Task A_Match_Check_Answers_That_The_Match_Is_Not_A_Season_Match()
+    public async Task A_Match_Check_Answers_That_The_Match_Is_Not_A_Tournament_Match()
     {
         using HttpClient client = webApplicationFactory.CreateClient();
 
@@ -52,7 +52,7 @@ public sealed class AscensionTests(KONGORIntegrationWebApplicationFactory webApp
     }
 
     [Test]
-    public async Task Refreshing_Todays_Season_Matches_Tells_The_Watch_Window_To_Stop_Asking()
+    public async Task Refreshing_Todays_Tournament_Matches_Tells_The_Watch_Window_To_Stop_Asking()
     {
         using HttpClient client = webApplicationFactory.CreateClient();
 

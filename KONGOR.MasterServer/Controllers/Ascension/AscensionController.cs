@@ -25,14 +25,14 @@ public class AscensionController : ControllerBase
             "api/game/matchresult"                     => ReceiveMatchResult(),
             "api/game/matchstats"                      => ReceiveMatchStatistics(),
             "api/MasterServer/RecordSpectateStartTime" => RecordSpectateStartTime(),
-            "season/refreshtodaymatch"                 => RefreshTodaysMatches(),
+            "season/refreshtodaymatch"                 => RefreshTodaysTournamentMatches(),
             _                                          => throw new NotImplementedException($@"Unsupported Ascension Controller Route ""{route}""")
         };
     }
 
     /// <summary>
-    ///     Checks if a match is a season match before it starts.
-    ///     For a season match, the server streams the match's replay, posts its live statistics, and posts its betting results.
+    ///     Checks if a match is a tournament match before it starts.
+    ///     For a tournament match, the server streams the match's replay, posts its live statistics, and posts its betting results.
     /// </summary>
     /// <remarks>
     ///     Called by the game server before match initialisation.
@@ -47,8 +47,8 @@ public class AscensionController : ControllerBase
         if (string.IsNullOrEmpty(matchID))
             return BadRequest(new { error_code = 400, message = @"Missing Required Parameter ""match_id""" });
 
-        // TODO: Look Into What A Season Match Turns On (The Streamed Replay, The Live Match Statistics, And The Betting Results) And Whatever Else Ascension Provides
-        // INFO: Until Then, No Match Is A Season Match, So Matches Behave As They Did While This Request Failed
+        // TODO: Look Into What A Tournament Match Turns On (The Streamed Replay, The Live Match Statistics, And The Betting Results) And Whatever Else Ascension Provides
+        // INFO: Until Then, No Match Is A Tournament Match, So Matches Behave As They Did While This Request Failed
 
         return Ok(new { error_code = 100, data = new { is_season_match = false, comment = Array.Empty<string>(), referee = Array.Empty<string>() } });
     }
@@ -85,7 +85,7 @@ public class AscensionController : ControllerBase
     ///     Receives match results from the game server, including betting outcomes such as winning team, first blood team, first tower kill team, and first ten-kill team.
     /// </summary>
     /// <remarks>
-    ///     Only called for official/season matches where "is_season_match" was <see langword="true"/> in the <see cref="CheckMatch"/> response.
+    ///     Only called for tournament matches, where "is_season_match" was <see langword="true"/> in the <see cref="CheckMatch"/> response.
     /// </remarks>
     private IActionResult ReceiveMatchResult()
     {
@@ -99,7 +99,7 @@ public class AscensionController : ControllerBase
     ///     Used for live spectating and real-time match tracking.
     /// </summary>
     /// <remarks>
-    ///     Only called for official/season matches where "is_season_match" was <see langword="true"/> in the <see cref="CheckMatch"/> response.
+    ///     Only called for tournament matches, where "is_season_match" was <see langword="true"/> in the <see cref="CheckMatch"/> response.
     ///     The game server sends periodic updates containing combat logs and match state.
     /// </remarks>
     private IActionResult ReceiveMatchStatistics()
@@ -123,15 +123,14 @@ public class AscensionController : ControllerBase
     }
 
     /// <summary>
-    ///     Answers the watch window's request for the state of today's season matches, which it repeats while it is open.
+    ///     Answers the watch window's request for the state of today's tournament matches, which it repeats while it is open.
     /// </summary>
     /// <remarks>
-    ///     Season matches are the arranged matches of the player tour, not matchmaking matches.
     ///     Error code 801 makes the window stop asking until it is opened again.
     /// </remarks>
-    private IActionResult RefreshTodaysMatches()
+    private IActionResult RefreshTodaysTournamentMatches()
     {
-        // INFO: No Match Is A Season Match, So There Is Nothing To Refresh
+        // INFO: No Match Is A Tournament Match, So There Is Nothing To Refresh
 
         return Ok(new { error_code = 801 });
     }
