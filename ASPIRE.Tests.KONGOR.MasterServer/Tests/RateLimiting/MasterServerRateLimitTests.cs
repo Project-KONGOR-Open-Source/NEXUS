@@ -12,7 +12,9 @@ public sealed class MasterServerRateLimitTests(KONGORIntegrationWebApplicationFa
         => webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
 
     [Test]
-    public async Task A_Flood_From_One_Address_Is_Refused_And_Leaves_Other_Addresses_Served()
+    [Arguments("/?r=season/refreshtodaymatch")]
+    [Arguments("/motd")]
+    public async Task A_Flood_From_One_Address_Is_Refused_And_Leaves_Other_Addresses_Served(string path)
     {
         HttpClient httpClient = webApplicationFactory.CreateClient();
 
@@ -22,9 +24,9 @@ public sealed class MasterServerRateLimitTests(KONGORIntegrationWebApplicationFa
         HttpStatusCode floodStatusCode = HttpStatusCode.OK;
 
         for (int request = 0; request < MoreRequestsThanAnyClientSends && floodStatusCode is HttpStatusCode.OK; request++)
-            floodStatusCode = await SendRequestFrom(httpClient, "203.0.113.10");
+            floodStatusCode = await SendRequestFrom(httpClient, "203.0.113.10", path);
 
-        HttpStatusCode otherClientStatusCode = await SendRequestFrom(httpClient, "203.0.113.20");
+        HttpStatusCode otherClientStatusCode = await SendRequestFrom(httpClient, "203.0.113.20", path);
 
         using (Assert.Multiple())
         {
@@ -36,9 +38,9 @@ public sealed class MasterServerRateLimitTests(KONGORIntegrationWebApplicationFa
     /// <summary>
     ///     Sends a request as the gateway would forward it for a client with the given address.
     /// </summary>
-    private static async Task<HttpStatusCode> SendRequestFrom(HttpClient httpClient, string clientAddress)
+    private static async Task<HttpStatusCode> SendRequestFrom(HttpClient httpClient, string clientAddress, string path)
     {
-        using HttpRequestMessage request = new (HttpMethod.Get, "/?r=season/refreshtodaymatch");
+        using HttpRequestMessage request = new (HttpMethod.Get, path);
 
         request.Headers.Add("X-Forwarded-For", clientAddress);
 
