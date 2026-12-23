@@ -19,7 +19,7 @@ public class MessageOfTheDayController(IDatabase distributedCache, IMemoryCache 
 
     /// <summary>
     ///     Returns the message of the day page with every published, unexpired item, newest first.
-    ///     The client appends "lang" and "cookie" query parameters, which are ignored, because every item is in English.
+    ///     The client appends a "lang" query parameter, which is ignored, because every item is in English.
     ///     Every player's home page loads this page, so the page is built at most once per <see cref="PageLifetime"/>, because building it reads every event's picture from the distributed cache.
     /// </summary>
     [HttpGet("motd", Name = "Message Of The Day Page")]
