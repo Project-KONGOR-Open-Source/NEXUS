@@ -107,17 +107,6 @@ public sealed class MessageOfTheDayPageTests(KONGORIntegrationWebApplicationFact
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
     }
 
-    [Test]
-    public async Task The_Page_And_Pictures_Are_Exempt_From_Rate_Limiting()
-    {
-        // Every Player's Home Page Loads The Page And Its Pictures, So The Master Server's Shared Limit Must Not Refuse Them
-        using (Assert.Multiple())
-        {
-            await Assert.That(typeof(MessageOfTheDayController).GetMethod(nameof(MessageOfTheDayController.GetPage))?.GetCustomAttribute<DisableRateLimitingAttribute>()).IsNotNull();
-            await Assert.That(typeof(MessageOfTheDayController).GetMethod(nameof(MessageOfTheDayController.GetPicture))?.GetCustomAttribute<DisableRateLimitingAttribute>()).IsNotNull();
-        }
-    }
-
     private static IEnumerable<JsonNode> EmbeddedItems(string html)
     {
         Match data = Regex.Match(html, @"<script type=""application/json"" id=""motd-items"">(.*?)</script>", RegexOptions.Singleline);

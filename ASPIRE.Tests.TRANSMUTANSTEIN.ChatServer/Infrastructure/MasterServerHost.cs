@@ -40,10 +40,11 @@ internal sealed class MasterServerHost(ChatServerHost chatServerHost, IIntercept
         Environment.SetEnvironmentVariable("CHAT_SERVER_PORT_CLIENT", chatServerHost.ClientPort.ToString());
         Environment.SetEnvironmentVariable("CHAT_SERVER_PORT_MATCH_SERVER", chatServerHost.MatchServerPort.ToString());
         Environment.SetEnvironmentVariable("CHAT_SERVER_PORT_MATCH_SERVER_MANAGER", chatServerHost.MatchServerManagerPort.ToString());
-        Environment.SetEnvironmentVariable("APPLICATION_URL", "http://0.0.0.0/");
         Environment.SetEnvironmentVariable("INFRASTRUCTURE_GATEWAY", "localhost");
 
         builder.UseEnvironment("Development");
+
+        builder.ConfigureServices(services => services.AddSingleton<IStartupFilter, LoopbackRemoteIPAddressStartupFilter>());
 
         builder.UseSetting("ConnectionStrings:MERRICK", chatServerHost.DatabaseConnectionString);
         builder.UseSetting("ConnectionStrings:DISTRIBUTED-CACHE", chatServerHost.DistributedCacheConnectionString);

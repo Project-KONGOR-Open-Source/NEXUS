@@ -69,6 +69,14 @@ public class MatchmakingMatch
     public ChatProtocol.TMMGameType GameType { get; set; }
 
     /// <summary>
+    ///     Whether this match is played with the casual rules, and counts towards the casual season if it is ranked.
+    /// </summary>
+    public bool IsCasual => GameType
+        is ChatProtocol.TMMGameType.TMM_GAME_TYPE_CASUAL
+        or ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_CASUAL
+        or ChatProtocol.TMMGameType.TMM_GAME_TYPE_REBORN_CASUAL;
+
+    /// <summary>
     ///     Whether this is a ranked match.
     /// </summary>
     public bool IsRanked { get; set; }

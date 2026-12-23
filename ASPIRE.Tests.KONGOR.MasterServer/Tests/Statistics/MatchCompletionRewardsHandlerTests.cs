@@ -23,7 +23,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         Win winReward = JSONConfiguration.EconomyConfiguration.MatchRewards.Solo.Win;
@@ -58,7 +58,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         Loss lossReward = JSONConfiguration.EconomyConfiguration.MatchRewards.Solo.Loss;
@@ -94,7 +94,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == altAccount.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         Win winReward = JSONConfiguration.EconomyConfiguration.MatchRewards.Solo.Win;
@@ -133,7 +133,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(MatchType.AM_PUBLIC);
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(trackedAccount.ID, trackedAccount.Name, groupNumber: 1, win: 1, matchID: matchesCount + 1);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         Win winReward = JSONConfiguration.EconomyConfiguration.MatchRewards.Solo.Win;
@@ -149,18 +149,17 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
     }
 
     [Test]
-    [Arguments(-1, "Solo")]
-    [Arguments(+1, "Solo")]
-    [Arguments(+2, "TwoPersonGroup")]
-    [Arguments(+3, "ThreePersonGroup")]
-    [Arguments(+4, "FourPersonGroup")]
-    [Arguments(+5, "FivePersonGroup")]
-    public async Task Apply_Group_Number_Selects_Matching_Reward_Partition(int groupNumber, string partitionName)
+    [Arguments(1, "Solo")]
+    [Arguments(2, "TwoPersonGroup")]
+    [Arguments(3, "ThreePersonGroup")]
+    [Arguments(4, "FourPersonGroup")]
+    [Arguments(5, "FivePersonGroup")]
+    public async Task Apply_Group_Size_Selects_Matching_Reward_Partition(int groupSize, string partitionName)
     {
-        Account account = await SeedMainAccount($"group.{groupNumber}@kongor.com", $"Group{groupNumber}");
+        Account account = await SeedMainAccount($"group.{groupSize}@kongor.com", $"Group{groupSize}");
 
         MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(MatchType.AM_PUBLIC);
-        MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: groupNumber, win: 1);
+        MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 0, win: 1);
 
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 
@@ -168,7 +167,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize);
         await databaseContext.SaveChangesAsync();
 
         MatchRewards matchRewards = JSONConfiguration.EconomyConfiguration.MatchRewards;
@@ -208,7 +207,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -230,7 +229,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -262,11 +261,11 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         MatchParticipantStatistics winParticipant  = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, matchID: 1, publicMatch: 0, rankedMatch: 1, rankedSkillRatingChange: 10.0);
         MatchParticipantStatistics lossParticipant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, loss: 1, matchID: 2, publicMatch: 0, rankedMatch: 1, rankedSkillRatingChange: -20.0);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), winParticipant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), winParticipant, groupSize: 1);
 
         Rank highestMedalAfterWin = statistics.HighestMedal;
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), lossParticipant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), lossParticipant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         using (Assert.Multiple())
@@ -292,7 +291,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Public);
@@ -314,7 +313,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation: null, MatchDataHelper.BuildMatchStatistics(map: "caldavar"), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation: null, MatchDataHelper.BuildMatchStatistics(map: "caldavar"), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics matchmakingStatistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -345,8 +344,8 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         MatchParticipantStatistics winParticipant  = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, matchID: 1, publicMatch: 0, rankedMatch: 1);
         MatchParticipantStatistics lossParticipant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, loss: 1, matchID: 2, publicMatch: 0, rankedMatch: 1);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), winParticipant);
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), lossParticipant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), winParticipant, groupSize: 1);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), lossParticipant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -375,7 +374,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, publicMatch: 0, rankedMatch: 1);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         await Assert.That(statistics.PlacementMatchesData).IsEqualTo("110100");
@@ -396,7 +395,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, loss: 1, publicMatch: 0, rankedMatch: 1, disconnected: 1);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -419,7 +418,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(account.ID, account.Name, groupNumber: 1, win: 1, publicMatch: 0, rankedMatch: 1);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.MidWars);
@@ -473,7 +472,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == trackedAccount.ID && record.Type == AccountStatisticsType.Public);
@@ -513,7 +512,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
             Account trackedAccount = await writeContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-            await MatchCompletionRewardsHandler.Apply(writeContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant);
+            await MatchCompletionRewardsHandler.Apply(writeContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant, groupSize: 1);
             await writeContext.SaveChangesAsync();
         }
 
@@ -559,7 +558,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics matchmakingStatistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == account.ID && record.Type == AccountStatisticsType.Matchmaking);
@@ -598,8 +597,8 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         secondParticipant.HeroIdentifier = "Hero_Engineer";
         secondParticipant.HeroKills = 6;
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: 1), firstParticipant);
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: 2), secondParticipant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: 1), firstParticipant, groupSize: 1);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: 2), secondParticipant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics statistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == account.ID && record.Type == AccountStatisticsType.Public);
@@ -647,7 +646,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
             Account trackedAccount = await writeContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-            await MatchCompletionRewardsHandler.Apply(writeContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: participant.MatchID), participant);
+            await MatchCompletionRewardsHandler.Apply(writeContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(matchID: participant.MatchID), participant, groupSize: 1);
             await writeContext.SaveChangesAsync();
         }
 
@@ -691,7 +690,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         AccountStatistics cooperativeStatistics = await databaseContext.AccountStatistics.SingleAsync(record => record.AccountID == account.ID && record.Type == AccountStatisticsType.Cooperative);
@@ -732,7 +731,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
             .Include(candidate => candidate.Clan)
             .SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
         await databaseContext.SaveChangesAsync();
 
         Dictionary<AccountStatisticsType, AccountStatistics> statisticsByType = await databaseContext.AccountStatistics
@@ -771,7 +770,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
 
@@ -813,7 +812,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
             await databaseContext.MatchStatistics.AddAsync(matchStatistics);
             await databaseContext.MatchParticipantStatistics.AddAsync(participant);
 
-            await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), matchStatistics, participant);
+            await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), matchStatistics, participant, groupSize: 1);
 
             await databaseContext.SaveChangesAsync();
         }
@@ -859,7 +858,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         participant.HeroIdentifier = "Hero_Accursed";
         participant.HeroLevel = 20;
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
 
@@ -896,7 +895,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         participant.HeroIdentifier = "Hero_Accursed";
         participant.HeroLevel = 20;
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING), MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
 
@@ -929,7 +928,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_PUBLIC), MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, MatchDataHelper.BuildMatchInformation(MatchType.AM_PUBLIC), MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
 
@@ -961,7 +960,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
         participant.HeroIdentifier = "Hero_Accursed";
         participant.HeroLevel = 1;
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, MatchDataHelper.BuildMatchStatistics(), participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
 

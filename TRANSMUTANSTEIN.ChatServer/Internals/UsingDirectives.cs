@@ -28,7 +28,6 @@ global using Microsoft.AspNetCore.Connections;
 global using Microsoft.AspNetCore.Connections.Features;
 global using Microsoft.AspNetCore.Hosting.Server;
 global using Microsoft.AspNetCore.Hosting.Server.Features;
-global using Microsoft.AspNetCore.HttpOverrides;
 global using Microsoft.AspNetCore.Server.Kestrel.Core;
 global using Microsoft.Data.SqlClient;
 global using Microsoft.EntityFrameworkCore;

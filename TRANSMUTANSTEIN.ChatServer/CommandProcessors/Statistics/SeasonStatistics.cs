@@ -19,8 +19,8 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
         if (rankedCasualStatistics is null)
             Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, session.Account.ID);
 
-        int? rankedNormalLeaderboardPosition = rankedNormalStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedNormalStatistics, CancellationToken.None);
-        int? rankedCasualLeaderboardPosition = rankedCasualStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedCasualStatistics, CancellationToken.None);
+        int? rankedNormalLeaderboardPosition = rankedNormalStatistics is null ? null : await merrick.GetLeaderboardPosition(rankedNormalStatistics, CancellationToken.None);
+        int? rankedCasualLeaderboardPosition = rankedCasualStatistics is null ? null : await merrick.GetLeaderboardPosition(rankedCasualStatistics, CancellationToken.None);
 
         ChatBuffer response = new ();
 

@@ -201,7 +201,7 @@ public class MatchmakingGroup
 
         if (existingGroup is not null)
         {
-            existingGroup.RemoveMember(session.Account.ID);
+            existingGroup.RemoveMember(session.Account.ID, notifyRemovedMember: false);
         }
 
         MatchmakingGroupMember member = new (session)
@@ -302,8 +302,6 @@ public class MatchmakingGroup
             return this;
         }
 
-        previousGroup?.RemoveMember(session.Account.ID);
-
         MatchmakingGroupMember newMember = new (session)
         {
             Slot = Convert.ToByte(Members.Count + 1),
@@ -316,8 +314,10 @@ public class MatchmakingGroup
             GameModeAccess = string.Empty
         };
 
-        // The Statistics Are Loaded Before The Player Joins, So That The Group Is Checked, Changed, And Updated In One Step
+        // The Statistics Are Loaded Before The Player Leaves Their Previous Group And Joins This One, So That A Failure Changes Neither Group, And This Group Is Checked, Changed, And Updated In One Step
         await LoadMemberStatistics(merrick, [.. Members, newMember]);
+
+        previousGroup?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
         if (TryAddMember(newMember) is { } lateRefusal)
             RefuseJoin(session, lateRefusal);
@@ -749,8 +749,8 @@ public class MatchmakingGroup
             member.GameTypeMatchCount = gameTypeStatistics?.MatchesPlayed ?? 0;
             member.NormalMedal = normalSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
             member.CasualMedal = casualSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
-            member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(normalSeasonStatistics, CancellationToken.None);
-            member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(casualSeasonStatistics, CancellationToken.None);
+            member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPosition(normalSeasonStatistics, CancellationToken.None);
+            member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPosition(casualSeasonStatistics, CancellationToken.None);
         }
     }
 
@@ -1125,8 +1125,9 @@ public class MatchmakingGroup
             }
 
             // The Membership Lock Is Re-Entrant, So The Removal Takes It Again On The Same Thread Without Waiting
+            // The Member's Game Client Has Already Left The Group, And Would Report An Update About Its Own Departure As A Disbanded Group
             if (IsRegistered)
-                RemoveMember(accountID);
+                RemoveMember(accountID, notifyRemovedMember: false);
 
             return givenUpMatchGUID;
         }

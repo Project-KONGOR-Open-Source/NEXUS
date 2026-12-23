@@ -129,6 +129,6 @@ public sealed class LeaderboardPositionTests_Integration(KONGORIntegrationWebApp
 
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
-        return await databaseContext.GetLeaderboardPositionAsync(statistics, CancellationToken.None);
+        return await databaseContext.GetLeaderboardPosition(statistics, CancellationToken.None);
     }
 }

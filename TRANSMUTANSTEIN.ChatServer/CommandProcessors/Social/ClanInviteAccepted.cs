@@ -35,26 +35,22 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         if (originSession is null)
             return;
 
-        // Load The Clan With Members
-        Clan? clan = await merrick.Clans
-            .Include(clan => clan.Members)
-            .SingleOrDefaultAsync(clan => clan.ID == invite.ClanID);
+        (Clan? clan, bool isAlreadyInClan) = await merrick.ChangeClanMembers(invite.ClanID, [session.Account.ID], () => AddClanMember(invite.ClanID, session.Account.ID));
 
+        if (isAlreadyInClan)
+        {
+            ChatBuffer failure = new ();
+
+            failure.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_ADD_FAIL_CLAN);
+
+            originSession.Send(failure);
+
+            return;
+        }
+
+        // The Clan Was Disbanded After The Invite Was Sent
         if (clan is null)
             return;
-
-        // Load The Target Account
-        Account targetAccount = await merrick.Accounts
-            .SingleAsync(account => account.ID == session.Account.ID);
-
-        // Add The Target To The Clan
-        targetAccount.Clan = clan;
-        targetAccount.ClanTier = ClanTier.Member;
-        targetAccount.TimestampJoinedClan = DateTimeOffset.UtcNow;
-
-        clan.Members.Add(targetAccount);
-
-        await merrick.SaveChangesAsync();
 
         // Update The In-Memory Session Account
         session.Account.Clan = clan;
@@ -79,6 +75,32 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         ChatChannel clanChannel = ChatChannel.GetOrCreate(session, clan.GetChatChannelName());
 
         clanChannel.Join(session);
+    }
+
+    /// <summary>
+    ///     Adds the account to the clan without saving, unless the clan no longer exists, or the account has joined a clan since it was invited.
+    /// </summary>
+    private async Task<(Clan? Clan, bool IsAlreadyInClan)> AddClanMember(int clanID, int accountID)
+    {
+        Account account = await merrick.Accounts
+            .Include(account => account.Clan)
+            .SingleAsync(account => account.ID == accountID);
+
+        if (account.Clan is not null)
+            return (null, true);
+
+        Clan? clan = await merrick.Clans
+            .Include(clan => clan.Members)
+            .SingleOrDefaultAsync(clan => clan.ID == clanID);
+
+        if (clan is null)
+            return (null, false);
+
+        account.Clan = clan;
+        account.ClanTier = ClanTier.Member;
+        account.TimestampJoinedClan = DateTimeOffset.UtcNow;
+
+        return (clan, false);
     }
 
     /// <summary>
@@ -125,62 +147,19 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
     /// </summary>
     private async Task CreateClan(PendingClanCreation creation)
     {
-        // Remove The Pending Creation
-        PendingClan.Creations.TryRemove(creation.FounderAccountID, out _);
+        // The Last Members Can Accept At The Same Moment, And Only The One Who Removes The Pending Creation Creates The Clan
+        if (PendingClan.Creations.TryRemove(creation.FounderAccountID, out _) is false)
+            return;
 
-        // Check If Clan Name/Tag Already Exists
-        bool clanNameExists = await merrick.Clans.AnyAsync(clan => clan.Name == creation.ClanName);
+        (Clan? newClan, ChatBuffer? failure) = await SaveClan(creation);
 
-        if (clanNameExists)
+        if (newClan is null)
         {
-            SendClanCreateFailure(creation.FounderAccountID, ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_NAME);
+            if (failure is not null)
+                Context.ClientChatSessions.Values.SingleOrDefault(chatSession => chatSession.Account.ID == creation.FounderAccountID)?.Send(failure);
 
             return;
         }
-
-        bool clanTagExists = await merrick.Clans.AnyAsync(clan => clan.Tag == creation.ClanTag);
-
-        if (clanTagExists)
-        {
-            SendClanCreateFailure(creation.FounderAccountID, ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_TAG);
-
-            return;
-        }
-
-        // Create The Clan In The Database
-        Clan newClan = new ()
-        {
-            Name = creation.ClanName,
-            Tag = creation.ClanTag
-        };
-
-        merrick.Clans.Add(newClan);
-        await merrick.SaveChangesAsync();
-
-        // Add The Founder As Leader
-        Account founderAccount = await merrick.Accounts
-            .SingleAsync(account => account.ID == creation.FounderAccountID);
-
-        founderAccount.Clan = newClan;
-        founderAccount.ClanTier = ClanTier.Leader;
-        founderAccount.TimestampJoinedClan = DateTimeOffset.UtcNow;
-
-        newClan.Members.Add(founderAccount);
-
-        // Add The 4 Additional Founding Members As Officers
-        for (int index = 0; index < creation.TargetAccountIDs.Length; index++)
-        {
-            Account memberAccount = await merrick.Accounts
-                .SingleAsync(account => account.ID == creation.TargetAccountIDs[index]);
-
-            memberAccount.Clan = newClan;
-            memberAccount.ClanTier = ClanTier.Officer;
-            memberAccount.TimestampJoinedClan = DateTimeOffset.UtcNow;
-
-            newClan.Members.Add(memberAccount);
-        }
-
-        await merrick.SaveChangesAsync();
 
         // Update In-Memory Sessions And Send Notifications
 
@@ -197,7 +176,7 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
 
             complete.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_COMPLETE);
             complete.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
-            complete.WriteInt32(founderAccount.ID);
+            complete.WriteInt32(creation.FounderAccountID);
             complete.WriteInt32(newClan.ID);
             complete.WriteString(newClan.Name);
             complete.WriteString(newClan.Tag);
@@ -246,19 +225,81 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         }
     }
 
-    private static void SendClanCreateFailure(int founderAccountID, ushort failureCommand)
+    /// <summary>
+    ///     Saves the clan which <see cref="AddClan"/> adds.
+    ///     Another clan can take the name or the tag after they were found free, and a unique index then refuses the clan, so it is added again, which finds what was taken.
+    /// </summary>
+    private async Task<(Clan? NewClan, ChatBuffer? Failure)> SaveClan(PendingClanCreation creation)
     {
-        ClientChatSession? founderSession = Context.ClientChatSessions.Values
-            .SingleOrDefault(chatSession => chatSession.Account.ID == founderAccountID);
+        int[] foundingAccountIDs = [creation.FounderAccountID, .. creation.TargetAccountIDs];
 
-        if (founderSession is null)
-            return;
+        try
+        {
+            return await merrick.ChangeClanMembers(clanID: null, foundingAccountIDs, () => AddClan(creation));
+        }
 
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            return await merrick.ChangeClanMembers(clanID: null, foundingAccountIDs, () => AddClan(creation));
+        }
+    }
+
+    /// <summary>
+    ///     Adds the clan with its founder as its leader and the other founding members as its officers without saving, unless one of them has joined a clan since the clan was requested, or its name or tag is taken.
+    /// </summary>
+    /// <returns>
+    ///     The new clan, or the failure to send to the founder.
+    /// </returns>
+    private async Task<(Clan? NewClan, ChatBuffer? Failure)> AddClan(PendingClanCreation creation)
+    {
+        List<Account> foundingAccounts = await merrick.Accounts
+            .Include(account => account.Clan)
+            .Where(account => account.ID == creation.FounderAccountID || creation.TargetAccountIDs.Contains(account.ID))
+            .OrderBy(account => account.ID)
+            .ToListAsync();
+
+        Account? accountInClan = foundingAccounts.FirstOrDefault(account => account.Clan is not null);
+
+        if (accountInClan is not null)
+        {
+            ChatBuffer failure = BuildClanCreateFailure(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_CLAN);
+
+            failure.WriteString(accountInClan.Name);
+
+            return (null, failure);
+        }
+
+        if (await merrick.Clans.AnyAsync(clan => clan.Name == creation.ClanName))
+            return (null, BuildClanCreateFailure(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_NAME));
+
+        if (await merrick.Clans.AnyAsync(clan => clan.Tag == creation.ClanTag))
+            return (null, BuildClanCreateFailure(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_TAG));
+
+        Clan newClan = new ()
+        {
+            Name = creation.ClanName,
+            Tag = creation.ClanTag
+        };
+
+        merrick.Clans.Add(newClan);
+
+        foreach (Account foundingAccount in foundingAccounts)
+        {
+            foundingAccount.Clan = newClan;
+            foundingAccount.ClanTier = foundingAccount.ID == creation.FounderAccountID ? ClanTier.Leader : ClanTier.Officer;
+            foundingAccount.TimestampJoinedClan = DateTimeOffset.UtcNow;
+        }
+
+        return (newClan, null);
+    }
+
+    private static ChatBuffer BuildClanCreateFailure(ushort failureCommand)
+    {
         ChatBuffer failure = new ();
 
         failure.WriteCommand(failureCommand);
 
-        founderSession.Send(failure);
+        return failure;
     }
 }
 

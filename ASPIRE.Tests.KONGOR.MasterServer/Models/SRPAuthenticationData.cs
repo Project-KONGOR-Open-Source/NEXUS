@@ -20,6 +20,11 @@ public class SRPAuthenticationData
     public List<string>? ChatChannels { get; init; }
 
     /// <summary>
+    ///     The address ("icb_url") which the client downloads custom account icons from.
+    /// </summary>
+    public string? CustomIconAddress { get; init; }
+
+    /// <summary>
     ///     The only entry of the account information ("infos") which the login response carries.
     /// </summary>
     public IDictionary<object, object>? AccountInformation { get; init; }

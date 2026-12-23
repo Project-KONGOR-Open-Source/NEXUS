@@ -8,6 +8,8 @@ global using ASPIRE.Tests.Utilities.Logging;
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Infrastructure;
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Utilities.Matchmaking;
 
+global using KONGOR.MasterServer.Configuration;
+global using KONGOR.MasterServer.Configuration.Matchmaking;
 global using KONGOR.MasterServer.Extensions.Cache;
 global using KONGOR.MasterServer.Handlers.SRP;
 global using KONGOR.MasterServer.Helpers.Stats;
@@ -63,6 +65,7 @@ global using System.Runtime.CompilerServices;
 global using System.Text.RegularExpressions;
 
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Channels;
+global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Communication;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Matchmaking;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;

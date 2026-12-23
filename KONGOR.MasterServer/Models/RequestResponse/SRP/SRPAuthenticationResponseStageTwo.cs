@@ -158,7 +158,7 @@ public class SRPAuthenticationResponseStageTwo
     public required bool IsSubAccount { get; set; }
 
     /// <summary>
-    ///     Unknown.
+    ///     The address which the client downloads custom account icons from, which is the one the client reached the master server at.
     /// </summary>
     [PHPProperty("icb_url")]
     public required string ICBURL { get; set; }

@@ -45,6 +45,51 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
     }
 
     [Test]
+    [Arguments("player")]
+    [Arguments("ranked")]
+    [Arguments("casual")]
+    [Arguments("campaign")]
+    [Arguments("campaign_casual")]
+    public async Task Show_Stats_Reports_The_Matches_Of_Both_Seasons_Whichever_Kind_Is_Shown(string table)
+    {
+        (Account account, string cookie) = await SeedRankedAccount("season.both@kongor.com", "SeasonBoth");
+
+        using (IServiceScope scope = webApplicationFactory.Services.CreateScope())
+        {
+            MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+            await databaseContext.AccountStatistics.Where(statistics => statistics.AccountID == account.ID && statistics.Type == AccountStatisticsType.Matchmaking)
+                .ExecuteUpdateAsync(statistics => statistics.SetProperty(row => row.MatchesPlayed, 31).SetProperty(row => row.MatchesDisconnected, 4));
+
+            await databaseContext.AccountStatistics.Where(statistics => statistics.AccountID == account.ID && statistics.Type == AccountStatisticsType.MatchmakingCasual)
+                .ExecuteUpdateAsync(statistics => statistics.SetProperty(row => row.MatchesPlayed, 27).SetProperty(row => row.MatchesDisconnected, 3));
+        }
+
+        HttpResponseMessage response = await webApplicationFactory.CreateClient().PostAsync(ClientRequesterRoute, new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["f"]        = "show_stats",
+            ["nickname"] = account.Name,
+            ["cookie"]   = cookie,
+            ["table"]    = table
+        }));
+
+        await Assert.That(response.IsSuccessStatusCode).IsTrue();
+
+        IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
+
+        string? GetField(string name)
+            => body.TryGetValue(name, out object? value) ? Convert.ToString(value) : null;
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(GetField("curr_season_cam_games_played")).IsEqualTo("31");
+            await Assert.That(GetField("curr_season_cam_discos")).IsEqualTo("4");
+            await Assert.That(GetField("curr_season_cam_cs_games_played")).IsEqualTo("27");
+            await Assert.That(GetField("curr_season_cam_cs_discos")).IsEqualTo("3");
+        }
+    }
+
+    [Test]
     public async Task Show_Stats_Reports_A_Highest_Medal_Above_The_Current_Medal_After_Rating_Losses()
     {
         (Account account, string cookie) = await SeedRankedAccount("season.highest@kongor.com", "SeasonHighest");
@@ -282,7 +327,7 @@ public sealed class SeasonStatisticsTests_Integration(KONGORIntegrationWebApplic
         // An Account Level That Is Not A Valid Medal Distinguishes The Season Medal From The Account Level
         User user = await databaseContext.Users.SingleAsync(candidate => candidate.ID == account.User.ID);
 
-        user.TotalLevel = 666;
+        user.TotalExperience = 22_211_000;
 
         await databaseContext.SaveChangesAsync();
 

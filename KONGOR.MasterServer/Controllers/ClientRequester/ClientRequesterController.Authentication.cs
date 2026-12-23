@@ -236,6 +236,7 @@ public partial class ClientRequesterController
             ClanRoster = account.Clan?.Members ?? [],
             ServerProof = serverProof,
             ClientIPAddress = remoteIPAddress,
+            MasterServerAddress = $"{Request.Scheme}://{Request.Host}",
             ChatServer = (chatServerHost, chatServerClientConnectionsPort),
             Notifications = await BuildLoginNotifications(account.ID)
         };

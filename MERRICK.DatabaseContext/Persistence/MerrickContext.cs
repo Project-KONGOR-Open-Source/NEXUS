@@ -17,6 +17,8 @@ public sealed class MerrickContext : DbContext
 
     public const string MatchIDSequence = "MatchIDs";
 
+    public const string AccountClanForeignKey = "ClanID";
+
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<AccountStatistics> AccountStatistics => Set<AccountStatistics>();
     public DbSet<Clan> Clans => Set<Clan>();
@@ -151,6 +153,14 @@ public sealed class MerrickContext : DbContext
             StringListValueComparer
         );
 
+        // The Index Below Holds Only Leaders, So It Cannot Serve The Queries For The Members Of A Clan As The One Which It Would Otherwise Replace Does
+        builder.HasIndex(AccountClanForeignKey);
+
+        // A Clan Has At Most One Leader, And The "ClanLeadershipInterceptor" Sees To It That It Has At Least One
+        builder.HasIndex(AccountClanForeignKey, nameof(Account.ClanTier))
+            .IsUnique()
+            .HasFilter($"[{nameof(Account.ClanTier)}] = {(int) ClanTier.Leader}");
+
         builder.OwnsMany(account => account.BannedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
         builder.OwnsMany(account => account.FriendedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
         builder.OwnsMany(account => account.IgnoredPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
@@ -191,6 +201,7 @@ public sealed class MerrickContext : DbContext
         builder.ComplexCollection(statistics => statistics.ItemHistory, complexCollectionBuilder => complexCollectionBuilder.ToJson());
         builder.OwnsMany(statistics => statistics.AbilityHistory, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
         builder.OwnsOne(statistics => statistics.MasteryProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
+        builder.OwnsOne(statistics => statistics.AccountProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
     }
 
     private static void ConfigureMatchStatistics(EntityTypeBuilder<MatchStatistics> builder)

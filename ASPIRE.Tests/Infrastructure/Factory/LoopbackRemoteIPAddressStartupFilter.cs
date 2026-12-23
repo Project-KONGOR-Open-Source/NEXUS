@@ -1,10 +1,10 @@
-namespace ASPIRE.Tests.KONGOR.MasterServer.Infrastructure;
+namespace ASPIRE.Tests.Infrastructure.Factory;
 
 /// <summary>
 ///     Startup filter that fixes <see cref="ConnectionInfo.RemoteIpAddress"/> to the loopback address before any downstream middleware executes.
 ///     <see cref="WebApplicationFactory{TEntryPoint}"/> uses a synthetic transport that does not populate the remote IP, so code paths that rely on it (forwarded-headers middleware, audit logging, rate limiting) would otherwise observe <see langword="null"/>.
 /// </summary>
-internal sealed class LoopbackRemoteIPAddressStartupFilter : IStartupFilter
+public sealed class LoopbackRemoteIPAddressStartupFilter : IStartupFilter
 {
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
     {

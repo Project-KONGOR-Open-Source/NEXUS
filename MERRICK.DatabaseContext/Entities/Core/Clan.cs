@@ -1,6 +1,7 @@
 ﻿namespace MERRICK.DatabaseContext.Entities.Core;
 
-[Index(nameof(Name), nameof(Tag), IsUnique = true)]
+[Index(nameof(Name), IsUnique = true)]
+[Index(nameof(Tag), IsUnique = true)]
 public class Clan
 {
     [Key]

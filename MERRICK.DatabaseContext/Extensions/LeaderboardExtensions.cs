@@ -9,7 +9,7 @@ public static class LeaderboardExtensions
     ///     Returns the position of the statistics row on the leaderboard of its season, or <see langword="null"/> unless the row belongs to the normal or the casual season, is placed, and its rating is Immortal.
     ///     The position is 1 plus the number of placed rows of the same season with a higher rating, leaving out those of disabled accounts, so rows with the same rating share a position.
     /// </summary>
-    public static async Task<int?> GetLeaderboardPositionAsync(this MerrickContext context, AccountStatistics statistics, CancellationToken cancellationToken)
+    public static async Task<int?> GetLeaderboardPosition(this MerrickContext context, AccountStatistics statistics, CancellationToken cancellationToken)
     {
         if (statistics.Type is not (AccountStatisticsType.Matchmaking or AccountStatisticsType.MatchmakingCasual))
             return null;

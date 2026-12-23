@@ -8,7 +8,7 @@ public partial class ClientRequesterController
     /// </summary>
     /// <remarks>
     ///     The "rank" form parameter is one of "Officer" (promote), "Member" (demote), or "Remove" (remove from the clan).
-    ///     A clan leader may change any same-clan member, an officer may demote or remove a plain member, and any member may remove themselves.
+    ///     A clan leader may change any other same-clan member, an officer may demote or remove a plain member, and any member may remove themselves.
     /// </remarks>
     private async Task<IActionResult> SetClanRank()
     {
@@ -31,13 +31,38 @@ public partial class ClientRequesterController
         if (isValid.Equals(false) || requesterAccountName is null)
             return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
 
+        string? error = await MerrickContext.ChangeClanMembers(clanID, joiningAccountIDs: [], () => ChangeClanRank(requesterAccountName, targetID, clanID, rank));
+
+        if (error is not null)
+            return Ok(error);
+
+        Logger.LogInformation(@"Account ""{RequesterName}"" Set The Clan Rank Of Account ID {TargetID} To ""{Rank}"" In Clan ID {ClanID}", requesterAccountName, targetID, rank, clanID);
+
+        /*
+            The Game Client Requires This Exact Value In The "set_rank" Response Field To Treat The Rank Change As Successful
+            It Is Compared Case-Insensitively But Otherwise Exactly, Including The Trailing Full Stop, So The Wording And Punctuation Must Be Preserved
+            A Mismatch Makes The Client Treat The Operation As Failed And Skip Notifying The Chat Server, So The Change Is Never Broadcast To Online Clan Members
+        */
+        const string ClanRankUpdateSuccessValue = "Member updated.";
+
+        return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "set_rank", ClanRankUpdateSuccessValue } }));
+    }
+
+    /// <summary>
+    ///     Checks that the requester may give the target the rank, and changes the target, and the leadership of the clan if its leader leaves, without saving.
+    /// </summary>
+    /// <returns>
+    ///     The serialised error to answer the request with, or <see langword="null"/> if the rank was changed.
+    /// </returns>
+    private async Task<string?> ChangeClanRank(string requesterAccountName, int targetID, int clanID, string rank)
+    {
         Account requester = await MerrickContext.Accounts
             .Include(account => account.Clan)
             .SingleAsync(account => account.Name.Equals(requesterAccountName));
 
         // The Requester Must Belong To The Clan They Are Operating On
         if (requester.Clan is null || requester.Clan.ID != clanID)
-            return Ok(SerialiseSetClanRankError("clan", "Both Users Must Be Of The Same Clan"));
+            return SerialiseSetClanRankError("clan", "Both Users Must Be Of The Same Clan");
 
         // Captured Before Any Mutation, Since A Leader's Self-Removal Clears Their Own Clan Reference
         string clanName = requester.Clan.Name;
@@ -47,25 +72,25 @@ public partial class ClientRequesterController
             .SingleOrDefaultAsync(account => account.ID == targetID);
 
         if (target is null)
-            return Ok(SerialiseSetClanRankError("account", "Invalid Account Given"));
+            return SerialiseSetClanRankError("account", "Invalid Account Given");
 
         bool isSelf = targetID == requester.ID;
 
         // The Target Must Belong To The Same Clan, Unless The Requester Is Removing Themselves
         if (isSelf.Equals(false) && (target.Clan is null || target.Clan.ID != clanID))
-            return Ok(SerialiseSetClanRankError("clan", "Both Users Must Be Of The Same Clan"));
+            return SerialiseSetClanRankError("clan", "Both Users Must Be Of The Same Clan");
 
-        // A Leader May Change Any Same-Clan Member; An Officer May Only Demote Or Remove A Plain Member; Any Member May Remove Themselves
+        // A Leader May Change Any Other Same-Clan Member, But Not Their Own Rank, Which Would Leave The Clan Without A Leader; An Officer May Only Demote Or Remove A Plain Member; Any Member May Remove Themselves
         bool permitted = rank switch
         {
-            "Officer" => requester.ClanTier is ClanTier.Leader,
-            "Member"  => requester.ClanTier is ClanTier.Leader || (requester.ClanTier is ClanTier.Officer && target.ClanTier is ClanTier.Member),
+            "Officer" => requester.ClanTier is ClanTier.Leader && isSelf.Equals(false),
+            "Member"  => (requester.ClanTier is ClanTier.Leader && isSelf.Equals(false)) || (requester.ClanTier is ClanTier.Officer && target.ClanTier is ClanTier.Member),
             "Remove"  => isSelf || requester.ClanTier is ClanTier.Leader || (requester.ClanTier is ClanTier.Officer && target.ClanTier is ClanTier.Member),
             _         => false
         };
 
         if (permitted.Equals(false))
-            return Ok(SerialiseSetClanRankError("rank", "Invalid Options Provided"));
+            return SerialiseSetClanRankError("rank", "Invalid Options Provided");
 
         // When A Leader Removes Themselves, Clan Ownership Is Transferred To The Longest-Serving Remaining Member (Or The Clan Is Disbanded)
         bool leaderIsLeaving = rank == "Remove" && isSelf && target.ClanTier is ClanTier.Leader;
@@ -105,18 +130,7 @@ public partial class ClientRequesterController
         if (newClanLeader is not null)
             await MerrickContext.Messages.AddAsync(BuildClanLeadershipMessage(newClanLeader, clanName));
 
-        await MerrickContext.SaveChangesAsync();
-
-        Logger.LogInformation(@"Account ""{RequesterName}"" Set The Clan Rank Of Account ID {TargetID} To ""{Rank}"" In Clan ID {ClanID}", requester.Name, targetID, rank, clanID);
-
-        /*
-            The Game Client Requires This Exact Value In The "set_rank" Response Field To Treat The Rank Change As Successful
-            It Is Compared Case-Insensitively But Otherwise Exactly, Including The Trailing Full Stop, So The Wording And Punctuation Must Be Preserved
-            A Mismatch Makes The Client Treat The Operation As Failed And Skip Notifying The Chat Server, So The Change Is Never Broadcast To Online Clan Members
-        */
-        const string ClanRankUpdateSuccessValue = "Member updated.";
-
-        return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "set_rank", ClanRankUpdateSuccessValue } }));
+        return null;
     }
 
     /// <summary>
@@ -144,11 +158,8 @@ public partial class ClientRequesterController
             return successor;
         }
 
-        // No Officers Or Members Remain, So The Clan Is Disbanded
-        Clan? clan = await MerrickContext.Clans.SingleOrDefaultAsync(clan => clan.ID == clanID);
-
-        if (clan is not null)
-            MerrickContext.Clans.Remove(clan);
+        // No Officers Or Members Remain, So The Clan Is Disbanded, Which Frees Its Name And Its Tag For A New Clan
+        MerrickContext.Clans.Remove(await MerrickContext.Clans.SingleAsync(clan => clan.ID == clanID));
 
         return null;
     }

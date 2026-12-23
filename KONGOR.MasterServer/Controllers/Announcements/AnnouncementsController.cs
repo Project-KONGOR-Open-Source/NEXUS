@@ -12,10 +12,8 @@ public class AnnouncementsController(IDatabase distributedCache) : ControllerBas
     /// <summary>
     ///     Returns the page of a published, unexpired announcement, or 404 when there is none by that identity.
     ///     The address's "published" query parameter only makes the client's fingerprint change when the published time does, and the client appends a "cookie" one, so both are ignored.
-    ///     Every player with an unread announcement loads its page at login, and a refused page would show blank yet still count as read, so the master server's shared rate limit does not apply to it.
     /// </summary>
     [HttpGet("announcements/{id:guid}", Name = "Announcement Page")]
-    [DisableRateLimiting]
     public async Task<IActionResult> GetAnnouncementPage(Guid id)
     {
         Announcement? announcement = await DistributedCache.GetAnnouncement(id);

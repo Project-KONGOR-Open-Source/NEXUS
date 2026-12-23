@@ -12,6 +12,11 @@ public class PortalAuthenticationService : AuthenticationStateProvider
 
     private string? CachedToken { get; set; }
 
+    /// <summary>
+    ///     The address of the visitor, which is forwarded to the web portal API so that it can limit the requests of each visitor separately.
+    /// </summary>
+    public string? VisitorAddress { get; set; }
+
     private IHttpClientFactory HTTPClientFactory { get; }
     private ILogger<PortalAuthenticationService> Logger { get; }
     private ProtectedLocalStorage LocalStorage { get; }
@@ -125,7 +130,7 @@ public class PortalAuthenticationService : AuthenticationStateProvider
     /// </summary>
     public HttpClient CreateAuthenticatedClient()
     {
-        HttpClient client = HTTPClientFactory.CreateClient(HTTPClientName);
+        HttpClient client = CreateAnonymousClient();
 
         if (string.IsNullOrWhiteSpace(CachedToken).Equals(false))
         {
@@ -140,7 +145,11 @@ public class PortalAuthenticationService : AuthenticationStateProvider
     /// </summary>
     public HttpClient CreateAnonymousClient()
     {
-        return HTTPClientFactory.CreateClient(HTTPClientName);
+        HttpClient client = HTTPClientFactory.CreateClient(HTTPClientName);
+
+        client.DefaultRequestHeaders.Add("X-Forwarded-For", VisitorAddress);
+
+        return client;
     }
 
     private static IEnumerable<Claim> ParseClaimsFromJWT(string token)

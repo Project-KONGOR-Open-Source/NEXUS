@@ -589,7 +589,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Determine Match Type Using The Centralised Mapping On MatchmakingMatch
         byte matchType = (byte)match.ArrangedMatchType;
 
-        // Build Match Settings String In Expected Format: mode:<string> map:<string> teamsize:<int> allheroes:true noleaver:<bool> spectators:<int>
+        // Build Match Settings String In Expected Format: mode:<string> [casual:true] map:<string> teamsize:<int> allheroes:true noleaver:<bool> spectators:<int>
         string matchSettings;
 
         if (match.IsBotMatch)
@@ -602,7 +602,9 @@ public class MatchmakingService : BackgroundService, IDisposable
 
         else
         {
-            matchSettings = $"mode:{match.SelectedMode} map:{match.SelectedMap} teamsize:{match.TeamSize} allheroes:true noleaver:true spectators:{match.TeamSize * 2}";
+            string casualSetting = match.IsCasual ? "casual:true " : string.Empty;
+
+            matchSettings = $"mode:{match.SelectedMode} {casualSetting}map:{match.SelectedMap} teamsize:{match.TeamSize} allheroes:true noleaver:true spectators:{match.TeamSize * 2}";
         }
 
         ChatBuffer createMatch = new ();
@@ -723,12 +725,6 @@ public class MatchmakingService : BackgroundService, IDisposable
             _    => PublicMatchMode.GAME_MODE_NORMAL
         };
 
-        // Determine If Casual Mode
-        bool isCasual = match.GameType
-            is ChatProtocol.TMMGameType.TMM_GAME_TYPE_CASUAL
-            or ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_CASUAL
-            or ChatProtocol.TMMGameType.TMM_GAME_TYPE_REBORN_CASUAL;
-
         return new MatchInformation
         {
             MatchID = matchID,
@@ -738,7 +734,7 @@ public class MatchmakingService : BackgroundService, IDisposable
             HostAccountName = server.HostAccountName,
             Map = match.SelectedMap,
             Version = match.GetAllGroups().Select(group => group.Information.ClientVersion).Distinct().Single(),
-            IsCasual = isCasual,
+            IsCasual = match.IsCasual,
             MatchType = matchType,
             MatchMode = matchMode,
             MaximumPlayersCount = match.TeamSize * 2

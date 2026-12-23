@@ -443,6 +443,27 @@ public sealed class MatchmakingGroupJoinTests(ServiceContainerContext containerC
     }
 
     [Test]
+    public async Task A_Player_Whose_Statistics_Cannot_Be_Loaded_Stays_In_Their_Own_Group()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+        using ConnectedParty joiner = await ConnectedParty.Seed(host, memberCount: 1);
+
+        ConnectedPlayer player = joiner.Players[0];
+
+        await using MerrickContext databaseContext = CreateDatabaseContext(host, () => throw new InvalidOperationException("The Database Is Not Available"));
+
+        await Assert.That(async () => await party.Group.Join(player.Session, databaseContext)).Throws<InvalidOperationException>();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(MatchmakingService.GetMatchmakingGroup(player.AccountID)).IsEqualTo(joiner.Group);
+            await Assert.That(IsMember(party, player)).IsFalse();
+        }
+    }
+
+    [Test]
     [Arguments(false)]
     [Arguments(true)]
     public async Task Joining_The_Same_Party_Again_While_It_Searches_Changes_Nothing(bool queued)

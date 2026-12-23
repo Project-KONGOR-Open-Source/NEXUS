@@ -130,13 +130,6 @@ public sealed class AnnouncementBoardTests(KONGORIntegrationWebApplicationFactor
     }
 
     [Test]
-    public async Task An_Announcement_Page_Is_Exempt_From_Rate_Limiting()
-    {
-        // Every Player With An Unread Announcement Loads Its Page At Login, And A Refused Page Shows Blank Yet Still Counts As Read
-        await Assert.That(typeof(AnnouncementsController).GetMethod(nameof(AnnouncementsController.GetAnnouncementPage))?.GetCustomAttribute<DisableRateLimitingAttribute>()).IsNotNull();
-    }
-
-    [Test]
     public async Task An_Expired_Or_Unknown_Announcement_Page_Is_Not_Found()
     {
         Announcement expiring = NewAnnouncement("Server Maintenance", DateTimeOffset.UtcNow.AddMinutes(-5)) with { Expires = DateTimeOffset.UtcNow.AddSeconds(2) };
