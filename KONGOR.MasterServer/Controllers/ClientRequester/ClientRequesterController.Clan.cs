@@ -8,20 +8,22 @@ public partial class ClientRequesterController
     /// </summary>
     private async Task<IActionResult> GetClanMembers()
     {
-        List<Account> members = int.TryParse(Request.Form["clan_id"], out int clanID)
-            ? await MerrickContext.Accounts.AsNoTracking().Where(account => account.Clan != null && account.Clan.ID == clanID).ToListAsync()
+        // The Rank Is Not Taken From "ClanTierName", For Which The Whole Account Would Have To Be Read
+        List<Dictionary<string, string>> roster = int.TryParse(Request.Form["clan_id"], out int clanID)
+            ? await MerrickContext.Accounts
+                .Where(account => account.Clan != null && account.Clan.ID == clanID)
+                .Select(account => new Dictionary<string, string>
+                {
+                    { "rank", account.ClanTier.ToString() },
+                    { "nickname", account.Name },
+                    { "account_id", account.ID.ToString() }
+                })
+                .ToListAsync()
             : [];
 
         // The Game Client Leaves Its Clan List As It Is When The Answer Holds An Error
-        if (members.Count is 0)
+        if (roster.Count is 0)
             return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "error", "No Clan Members Found" } }));
-
-        List<Dictionary<string, string>> roster = [.. members.Select(member => new Dictionary<string, string>
-        {
-            { "rank", member.ClanTierName },
-            { "nickname", member.Name },
-            { "account_id", member.ID.ToString() }
-        })];
 
         return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "clan_roster", roster } }));
     }

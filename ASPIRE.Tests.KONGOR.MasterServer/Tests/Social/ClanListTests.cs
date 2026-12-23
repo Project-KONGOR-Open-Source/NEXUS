@@ -45,7 +45,7 @@ public sealed class ClanListTests(KONGORIntegrationWebApplicationFactory webAppl
     }
 
     [Test]
-    public async Task The_Members_Are_Numbered_From_0_As_The_Game_Client_Reads_Them()
+    public async Task The_Members_Are_Serialised_As_A_PHP_List()
     {
         int leaderID = await SeedAccount("keys.leader@kongor.com", "KeysLeader");
         int memberID = await SeedAccount("keys.member@kongor.com", "KeysMember");
@@ -56,7 +56,7 @@ public sealed class ClanListTests(KONGORIntegrationWebApplicationFactory webAppl
 
         string body = await response.Content.ReadAsStringAsync();
 
-        // The Game Client Asks For One Number After The Other, And Stops At The First One Which Is Missing ("CChatManager::ProcessClanUpdateSuccess")
+        // The Game Client Takes The Entries By Their Position, And Does Not Read Their Keys ("CChatManager::ProcessClanUpdateSuccess")
         using (Assert.Multiple())
         {
             await Assert.That(body).StartsWith(@"a:1:{s:11:""clan_roster"";a:2:{i:0;a:3:{s:4:""rank"";s:");
