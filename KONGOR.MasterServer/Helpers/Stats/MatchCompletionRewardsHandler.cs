@@ -16,15 +16,16 @@ public static class MatchCompletionRewardsHandler
 
     /// <summary>
     ///     Applies match rewards, the post-signup bonus (if applicable), the aggregate and per-hero counters, the award counts, and the skill rating change for the given participant.
+    ///     The match rewards depend on the number of members in the participant's matchmaking group, which is 1 for a participant who has no group.
     ///     All of these accumulate into the single <see cref="AccountStatistics"/> row resolved for the match's game mode, so they are never split across game modes.
     ///     A leave which the match server has already reported, through <see cref="ApplyReportedLeave"/>, has already counted the match and the leave, so neither is counted again, while the leave of a participant marked as a leaver which no report has recorded yet is recorded here.
     ///     The caller is responsible for calling <see cref="MerrickContext.SaveChangesAsync"/> after all participants have been processed.
     /// </summary>
-    public static async Task Apply(MerrickContext databaseContext, ILogger logger, Account account, MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics matchParticipantStatistics)
+    public static async Task Apply(MerrickContext databaseContext, ILogger logger, Account account, MatchInformation? matchInformation, MatchStatistics matchStatistics, MatchParticipantStatistics matchParticipantStatistics, int groupSize)
     {
         MatchRewards matchRewards = JSONConfiguration.EconomyConfiguration.MatchRewards;
 
-        (Win winPartition, Loss lossPartition) = SelectGroupPartitions(matchRewards, matchParticipantStatistics, logger);
+        (Win winPartition, Loss lossPartition) = SelectGroupPartitions(matchRewards, groupSize);
 
         bool isWin = matchParticipantStatistics.Win is 1;
 
@@ -443,30 +444,16 @@ public static class MatchCompletionRewardsHandler
         };
     }
 
-    private static (Win Win, Loss Loss) SelectGroupPartitions(MatchRewards matchRewards, MatchParticipantStatistics matchParticipantStatistics, ILogger logger)
+    private static (Win Win, Loss Loss) SelectGroupPartitions(MatchRewards matchRewards, int groupSize)
     {
-        return matchParticipantStatistics.GroupNumber switch
+        return groupSize switch
         {
-            // A Group Number Of "-1" Is The Match Server's Sentinel For A Participant With No Arranged-Match Roster (A Public Match Participant), Which Is Correctly Rewarded As Solo
-            -1 => (matchRewards.Solo.Win,             matchRewards.Solo.Loss),
-
-            // Group Numbers Are 1-5 For Arranged Matches, Corresponding To The Number Of Participants On The Player's Roster (e.g. "2" For A Duo, "3" For A Trio, etc.)
-            +1 => (matchRewards.Solo.Win,             matchRewards.Solo.Loss),
-            +2 => (matchRewards.TwoPersonGroup.Win,   matchRewards.TwoPersonGroup.Loss),
-            +3 => (matchRewards.ThreePersonGroup.Win, matchRewards.ThreePersonGroup.Loss),
-            +4 => (matchRewards.FourPersonGroup.Win,  matchRewards.FourPersonGroup.Loss),
-            +5 => (matchRewards.FivePersonGroup.Win,  matchRewards.FivePersonGroup.Loss),
-
-            // Any Other Group Number Is Unexpected, So Log A Warning And Fall Back To Solo Rewards (Rather Than Throwing An Exception And Risk Leaving The Player Without Rewards)
-            _ => LogAndFallBackToSolo(matchRewards,  matchParticipantStatistics, logger)
+            1 => (matchRewards.Solo.Win,             matchRewards.Solo.Loss),
+            2 => (matchRewards.TwoPersonGroup.Win,   matchRewards.TwoPersonGroup.Loss),
+            3 => (matchRewards.ThreePersonGroup.Win, matchRewards.ThreePersonGroup.Loss),
+            4 => (matchRewards.FourPersonGroup.Win,  matchRewards.FourPersonGroup.Loss),
+            5 => (matchRewards.FivePersonGroup.Win,  matchRewards.FivePersonGroup.Loss),
+            _ => throw new ArgumentOutOfRangeException(nameof(groupSize), groupSize, "A Group Has One To Five Members")
         };
-    }
-
-    private static (Win Win, Loss Loss) LogAndFallBackToSolo(MatchRewards matchRewards, MatchParticipantStatistics matchParticipantStatistics, ILogger logger)
-    {
-        logger.LogWarning(@"Unexpected Group Number ""{GroupNumber}"" Encountered For Match Participant With Account ID ""{AccountID}"" (Match ID ""{MatchID}""); Falling Back To Solo Rewards",
-            matchParticipantStatistics.GroupNumber, matchParticipantStatistics.AccountID, matchParticipantStatistics.MatchID);
-
-        return (matchRewards.Solo.Win, matchRewards.Solo.Loss);
     }
 }

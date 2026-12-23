@@ -69,4 +69,60 @@ public sealed class StatisticsResubmissionTests(KONGORIntegrationWebApplicationF
             await Assert.That(await DistributedCache.GetMatchInformation(matchInformation.MatchID)).IsNull();
         }
     }
+
+    [Test]
+    public async Task Every_Player_Is_Rewarded_By_The_Size_Of_Their_Group()
+    {
+        const string hostAccountName = "GROUPS-HOST";
+        const string hostPassword = "HOST-PASSWORD";
+
+        SRPAuthenticationService service = new (webApplicationFactory);
+
+        await service.CreateAccountWithSRPCredentials("groups-host@kongor.test", hostAccountName, hostPassword);
+
+        MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING);
+
+        await DistributedCache.SetMatchInformation(matchInformation);
+
+        Dictionary<string, string> resubmission = StatisticsSubmissionTestsHelper.BuildResubmission(hostAccountName, hostPassword, matchInformation.ServerID, matchInformation.MatchID);
+
+        // The Chat Server Numbers The Groups Of A Match From 0, Whatever Their Sizes
+        int[] groupSizes = [ 2, 1, 3 ];
+
+        List<(int AccountID, int GroupSize)> players = [];
+
+        for (int groupNumber = 0; groupNumber < groupSizes.Length; groupNumber++)
+        {
+            for (int member = 0; member < groupSizes[groupNumber]; member++)
+            {
+                (Account player, string _) = await service.CreateAccountWithSRPCredentials($"group-{groupNumber}-{member}@kongor.test", $"Group{groupNumber}{member}", "DoesNotMatter123!");
+
+                StatisticsSubmissionTestsHelper.AddLosingPlayer(resubmission, position: players.Count, player.Name, leaver: false, groupNumber: groupNumber);
+
+                players.Add((player.ID, groupSizes[groupNumber]));
+            }
+        }
+
+        HttpResponseMessage response = await webApplicationFactory.CreateClient().PostAsync("stats_requester.php", new FormUrlEncodedContent(resubmission));
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        MatchRewards rewards = JSONConfiguration.EconomyConfiguration.MatchRewards;
+
+        Dictionary<int, Loss> rewardsByGroupSize = new () { [1] = rewards.Solo.Loss, [2] = rewards.TwoPersonGroup.Loss, [3] = rewards.ThreePersonGroup.Loss };
+
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        using (Assert.Multiple())
+        {
+            foreach ((int accountID, int groupSize) in players)
+            {
+                User user = await databaseContext.Accounts.Where(account => account.ID == accountID).Select(account => account.User).SingleAsync();
+
+                await Assert.That(user.SilverCoins).IsEqualTo(rewardsByGroupSize[groupSize].SilverCoins + JSONConfiguration.EconomyConfiguration.EventRewards.PostSignupBonus.SilverCoins).Because($"The Group Has {groupSize} Members");
+            }
+        }
+    }
 }

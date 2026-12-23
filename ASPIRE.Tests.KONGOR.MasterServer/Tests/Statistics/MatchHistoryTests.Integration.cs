@@ -135,7 +135,7 @@ public sealed class MatchHistoryTests_Integration(KONGORIntegrationWebApplicatio
 
         Account trackedAccount = await databaseContext.Accounts.Include(candidate => candidate.User).SingleAsync(candidate => candidate.ID == account.ID);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
     }

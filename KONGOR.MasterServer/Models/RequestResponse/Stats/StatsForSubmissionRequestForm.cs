@@ -522,6 +522,17 @@ public static class StatsForSubmissionRequestFormExtensions
         return statistics;
     }
 
+    /// <summary>
+    ///     Returns the number of players in the player's matchmaking group, or 1 when the player has no group.
+    ///     The chat server numbers the groups of a match from 0, across both teams, and the match server sends -1 for a player whom no matchmaking group brought into the match.
+    /// </summary>
+    public static int GetGroupSize(this StatsForSubmissionRequestForm form, int playerIndex)
+    {
+        int groupNumber = form.PlayerStats[playerIndex].Values.Single().GroupNumber;
+
+        return groupNumber < 0 ? 1 : form.PlayerStats.Values.Count(player => player.Values.Single().GroupNumber == groupNumber);
+    }
+
     public static MatchParticipantStatistics ToMatchParticipantStatistics(this StatsForSubmissionRequestForm form, int playerIndex, int accountID, string accountName, int? clanID, string? clanTag)
     {
         string hero = form.PlayerStats[playerIndex].Keys.Single();

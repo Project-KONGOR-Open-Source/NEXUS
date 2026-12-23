@@ -238,7 +238,7 @@ public partial class StatisticsRequesterController
 
                 await MerrickContext.MatchParticipantStatistics.AddAsync(matchParticipantStatistics);
 
-                await MatchCompletionRewardsHandler.Apply(MerrickContext, Logger, account, matchInformation, matchStatistics, matchParticipantStatistics);
+                await MatchCompletionRewardsHandler.Apply(MerrickContext, Logger, account, matchInformation, matchStatistics, matchParticipantStatistics, form.GetGroupSize(playerIndex));
             }
 
             else Logger.LogError($@"[BUG] Player Statistics For Account Name ""{accountName}"" In Match ID {form.MatchStats.MatchID} Have Already Been Submitted");

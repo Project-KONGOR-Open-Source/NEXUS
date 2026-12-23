@@ -192,7 +192,7 @@ public sealed class AccountLevelTests(KONGORIntegrationWebApplicationFactory web
         await databaseContext.MatchStatistics.AddAsync(matchStatistics);
         await databaseContext.MatchParticipantStatistics.AddAsync(participant);
 
-        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant);
+        await MatchCompletionRewardsHandler.Apply(databaseContext, NullLogger.Instance, trackedAccount, matchInformation, matchStatistics, participant, groupSize: 1);
 
         await databaseContext.SaveChangesAsync();
     }
