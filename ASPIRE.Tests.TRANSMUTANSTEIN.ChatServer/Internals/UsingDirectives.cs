@@ -65,6 +65,7 @@ global using System.Runtime.CompilerServices;
 global using System.Text.RegularExpressions;
 
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Channels;
+global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Communication;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Matchmaking;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;
