@@ -132,7 +132,7 @@ public sealed class MatchPointValueTests
         MatchmakingSettings settings = MatchmakingTestBuilder.DefaultSettings();
 
         MatchmakingGroup fourStack = MatchmakingTestBuilder.BuildGroup([1900.0, 1900.0, 1900.0, 1900.0]);
-        MatchmakingGroup provisionalSolo = MatchmakingTestBuilder.BuildSoloGroup(1015.0, totalMatchCount: 0);
+        MatchmakingGroup provisionalSolo = MatchmakingTestBuilder.BuildSoloGroup(1015.0, gameTypeMatchCount: 0);
 
         MatchmakingTeam favouredTeam = MatchmakingTeam.FromGroups([fourStack, provisionalSolo], teamSize: 5);
         MatchmakingTeam underdogTeam = BuildFullStackTeam([1500.0, 1500.0, 1500.0, 1500.0, 1500.0]);
@@ -339,7 +339,7 @@ public sealed class MatchPointValueTests
     private static MatchmakingTeam BuildFourPlusOneTeam(int soloMatchCount)
     {
         MatchmakingGroup fourStack = MatchmakingTestBuilder.BuildGroup([MatchmakingTestBuilder.BaselineTMR, MatchmakingTestBuilder.BaselineTMR, MatchmakingTestBuilder.BaselineTMR, MatchmakingTestBuilder.BaselineTMR]);
-        MatchmakingGroup solo = MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR, totalMatchCount: soloMatchCount);
+        MatchmakingGroup solo = MatchmakingTestBuilder.BuildSoloGroup(MatchmakingTestBuilder.BaselineTMR, gameTypeMatchCount: soloMatchCount);
 
         return MatchmakingTeam.FromGroups([fourStack, solo], teamSize: 5);
     }

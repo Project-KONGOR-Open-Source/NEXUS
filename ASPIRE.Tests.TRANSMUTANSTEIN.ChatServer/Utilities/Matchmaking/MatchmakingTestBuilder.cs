@@ -60,15 +60,15 @@ internal static class MatchmakingTestBuilder
     /// <summary>
     ///     Constructs a single-member group (a solo queuer) with the supplied TMR and queue-start offset.
     /// </summary>
-    public static MatchmakingGroup BuildSoloGroup(double tmr, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int totalMatchCount = 100)
+    public static MatchmakingGroup BuildSoloGroup(double tmr, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int gameTypeMatchCount = 100)
     {
-        return BuildGroup([tmr], queuedMinutesAgo, information, totalMatchCount);
+        return BuildGroup([tmr], queuedMinutesAgo, information, gameTypeMatchCount);
     }
 
     /// <summary>
     ///     Constructs a group with the supplied member TMRs. The first TMR becomes the leader.
     /// </summary>
-    public static MatchmakingGroup BuildGroup(IReadOnlyList<double> memberTMRs, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int totalMatchCount = 100)
+    public static MatchmakingGroup BuildGroup(IReadOnlyList<double> memberTMRs, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int gameTypeMatchCount = 100)
     {
         information ??= NormalRankedInformation();
 
@@ -82,7 +82,7 @@ internal static class MatchmakingTestBuilder
 
             ClientChatSession session = CreateNullSession(accountID, accountName);
 
-            members.Add(BuildMember(session, index, memberTMRs[index], totalMatchCount));
+            members.Add(BuildMember(session, index, memberTMRs[index], gameTypeMatchCount));
         }
 
         DateTimeOffset? queueStartTime = queuedMinutesAgo >= 0
@@ -98,7 +98,7 @@ internal static class MatchmakingTestBuilder
     /// </summary>
     public static MatchmakingGroup BuildGroup(IReadOnlyList<ClientChatSession> sessions, MatchmakingGroupInformation information)
     {
-        List<MatchmakingGroupMember> members = [.. sessions.Select((session, index) => BuildMember(session, index, BaselineTMR, totalMatchCount: 100))];
+        List<MatchmakingGroupMember> members = [.. sessions.Select((session, index) => BuildMember(session, index, BaselineTMR, gameTypeMatchCount: 100))];
 
         return AssembleGroup(members, information, DateTimeOffset.UtcNow);
     }
@@ -119,7 +119,7 @@ internal static class MatchmakingTestBuilder
         return match;
     }
 
-    private static MatchmakingGroupMember BuildMember(ClientChatSession session, int index, double tmr, int totalMatchCount) => new (session)
+    private static MatchmakingGroupMember BuildMember(ClientChatSession session, int index, double tmr, int gameTypeMatchCount) => new (session)
     {
         Slot                     = Convert.ToByte(index + 1),
         IsLeader                 = index == 0,
@@ -129,7 +129,7 @@ internal static class MatchmakingTestBuilder
         LoadingPercent           = 100,
         GameModeAccess           = string.Empty,
         TMR                      = tmr,
-        GameTypeMatchCount       = totalMatchCount
+        GameTypeMatchCount       = gameTypeMatchCount
     };
 
     private static MatchmakingGroup AssembleGroup(List<MatchmakingGroupMember> members, MatchmakingGroupInformation information, DateTimeOffset? queueStartTime)

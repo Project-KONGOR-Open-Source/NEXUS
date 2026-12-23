@@ -219,7 +219,7 @@ public static class SeedDataHandlers
 
             if (statistics.PlacementMatchesData is not null)
             {
-                statistics.PlacementMatchesData = "111111";
+                statistics.PlacementMatchesData = new string('1', AccountStatistics.ExpectedPlacementMatchCount);
             }
         }
 
