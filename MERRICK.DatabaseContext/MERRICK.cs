@@ -77,8 +77,9 @@ public class MERRICK
             application.UseExceptionHandler("/error");
         }
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         // Automatically Redirect HTTP Requests To HTTPS
         application.UseHttpsRedirection();
