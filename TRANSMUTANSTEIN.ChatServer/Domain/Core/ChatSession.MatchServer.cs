@@ -403,7 +403,7 @@ public class MatchServerChatSession(ConnectionContext connection, IServiceProvid
     }
 
     /// <summary>
-    ///     Performs an immediate, authoritative teardown of this session, reached on a KILLED status, a rejected handshake, or when the <see cref="StaleHostReaper"/> ends a hung session.
+    ///     Performs an immediate, authoritative teardown of this session, reached on a rejected handshake, or when the <see cref="StaleHostReaper"/> ends a hung session.
     ///     The match server is told to quit, and its distributed cache entry is removed right away, unless the entry no longer carries this session's cookie.
     ///     Only the connection is closed when this session is not the current pool holder, as after a rejected handshake, and when the match server may be hosting (see <see cref="MayBeHosting"/>), so that it can connect again and finish its match.
     ///     The distributed cache entry of a match server which may be hosting is left for the reaper to reconcile after its grace period, as it is when the connection drops (see <see cref="OnDisconnected"/>).

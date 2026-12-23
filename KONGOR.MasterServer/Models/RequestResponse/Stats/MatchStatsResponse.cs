@@ -919,7 +919,7 @@ public class MatchMastery(string heroIdentifier, int postMatchMasteryExperience,
     public required int MasteryExperienceSuperBoostProductCount { get; init; }
 }
 
-public class MatchPlayerStatistics(MatchInformation matchInformation, Account account, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics currentMatchTypeStatistics, AccountStatistics publicMatchStatistics, AccountStatistics matchmakingStatistics)
+public class MatchPlayerStatistics(MatchInformation matchInformation, Account account, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics currentMatchTypeStatistics, AccountStatistics publicMatchStatistics, AccountStatistics matchmakingStatistics, int? leaderboardPosition)
 {
     /// <summary>
     ///     The unique identifier for the match.
@@ -1371,8 +1371,8 @@ public class MatchPlayerStatistics(MatchInformation matchInformation, Account ac
     /// </summary>
     [PHPProperty("campaign_info")]
     public SeasonProgress SeasonProgress { get; init; } = MatchCompletionRewardsHandler.ResolveAccountStatisticsType(matchInformation) is AccountStatisticsType.Matchmaking or AccountStatisticsType.MatchmakingCasual
-        ? new SeasonProgress(matchInformation, matchParticipantStatistics, currentMatchTypeStatistics)
-        : new SeasonProgress(matchInformation, matchParticipantStatistics, seasonStatistics: null);
+        ? new SeasonProgress(matchInformation, matchParticipantStatistics, currentMatchTypeStatistics, leaderboardPosition)
+        : new SeasonProgress(matchInformation, matchParticipantStatistics, seasonStatistics: null, leaderboardPosition: null);
 
     /// <summary>
     ///     Custom gameplay statistic 0 (purpose varies by game mode or event).
@@ -1435,7 +1435,7 @@ public class MatchPlayerStatistics(MatchInformation matchInformation, Account ac
     public string GameplayStatistic9 { get; init; } = matchParticipantStatistics.GameplayStat9.ToString(CultureInfo.InvariantCulture);
 }
 
-public class MatchPlayerStatisticsWithMatchPerformanceData(MatchInformation matchInformation, Account account, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics currentMatchTypeStatistics, AccountStatistics publicMatchStatistics, AccountStatistics matchmakingStatistics) : MatchPlayerStatistics(matchInformation, account, matchParticipantStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+public class MatchPlayerStatisticsWithMatchPerformanceData(MatchInformation matchInformation, Account account, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics currentMatchTypeStatistics, AccountStatistics publicMatchStatistics, AccountStatistics matchmakingStatistics, int? leaderboardPosition) : MatchPlayerStatistics(matchInformation, account, matchParticipantStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
 {
     /// <summary>
     ///     The player's team Matchmaking Rating (MMR) before the match.
@@ -1683,7 +1683,7 @@ public class MatchPlayerStatisticsWithMatchPerformanceData(MatchInformation matc
 ///     Passing <see langword="null"/> for <paramref name="seasonStatistics"/> creates an empty progression block for match types which do not participate in the seasonal campaign (for example MidWars).
 ///     The client shows no rank or placement progress when the medal and placement values are all zero.
 /// </summary>
-public class SeasonProgress(MatchInformation matchInformation, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics? seasonStatistics)
+public class SeasonProgress(MatchInformation matchInformation, MatchParticipantStatistics matchParticipantStatistics, AccountStatistics? seasonStatistics, int? leaderboardPosition)
 {
     /// <summary>
     ///     The player's account ID.
@@ -1719,11 +1719,12 @@ public class SeasonProgress(MatchInformation matchInformation, MatchParticipantS
     ///     The player's medal rank before the match.
     ///     <code>
     ///         00      -> Unranked
-    ///         01-05   -> Bronze   (V, IV, III, II, I)
-    ///         06-10   -> Silver   (V, IV, III, II, I)
-    ///         11-15   -> Gold     (V, IV, III, II, I)
-    ///         16-20   -> Diamond  (V, IV, III, II, I)
-    ///         21      -> Immortal
+    ///         01-05   -> Bronze    (V, IV, III, II, I)
+    ///         06-10   -> Silver    (V, IV, III, II, I)
+    ///         11-14   -> Gold      (IV, III, II, I)
+    ///         15-17   -> Diamond   (III, II, I)
+    ///         18-19   -> Legendary (II, I)
+    ///         20      -> Immortal
     ///     </code>
     /// </summary>
     [PHPProperty("medal_before")]
@@ -1768,7 +1769,7 @@ public class SeasonProgress(MatchInformation matchInformation, MatchParticipantS
     ///     Not present in the response for players below Immortal rank or outside the top 100.
     /// </summary>
     [PHPProperty("ranking")]
-    public string? Ranking { get; init; } = seasonStatistics is not null && RankExtensions.GetRank(seasonStatistics.SkillRating) is Rank.IMMORTAL ? 1.ToString() : null; // TODO: Implement Actual Leaderboard Ranking Retrieval
+    public string? Ranking { get; init; } = leaderboardPosition is int position and <= 100 ? position.ToString() : null;
 }
 
 public class MatchPlayerInventory
@@ -1872,9 +1873,9 @@ public class CampaignReward
     ///     <code>
     ///         Level 1 -> Medal 01 (Bronze V)
     ///         Level 2 -> Medal 06 (Silver V)
-    ///         Level 3 -> Medal 11 (Gold V)
-    ///         Level 4 -> Medal 15 (Diamond V)
-    ///         Level 5 -> Medal 18 (Diamond II)
+    ///         Level 3 -> Medal 11 (Gold IV)
+    ///         Level 4 -> Medal 15 (Diamond III)
+    ///         Level 5 -> Medal 18 (Legendary II)
     ///         Level 6 -> Medal 20 (Immortal)
     ///     </code>
     ///     Set to "0" if the rank requirement is already met or if maximum level has been reached.

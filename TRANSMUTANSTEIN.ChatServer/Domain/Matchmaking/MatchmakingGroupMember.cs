@@ -36,11 +36,6 @@ public class MatchmakingGroupMember(ClientChatSession session)
     public double TMR { get; set; } = 1500.0;
 
     /// <summary>
-    ///     The total number of matches played by this player.
-    /// </summary>
-    public int TotalMatchCount { get; set; } = 0;
-
-    /// <summary>
     ///     The number of matches played in the current game type.
     /// </summary>
     public int GameTypeMatchCount { get; set; } = 0;
@@ -54,6 +49,16 @@ public class MatchmakingGroupMember(ClientChatSession session)
     ///     The player's current medal of the casual season, whatever game type is queued for.
     /// </summary>
     public Rank CasualMedal { get; set; } = Rank.NO_MEDAL;
+
+    /// <summary>
+    ///     The player's position on the leaderboard of the normal season, or <see langword="null"/> when they have none.
+    /// </summary>
+    public int? NormalLeaderboardPosition { get; set; }
+
+    /// <summary>
+    ///     The player's position on the leaderboard of the casual season, or <see langword="null"/> when they have none.
+    /// </summary>
+    public int? CasualLeaderboardPosition { get; set; }
 
     /// <summary>
     ///     The pre-calculated TMR gain value for winning the current match.

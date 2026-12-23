@@ -741,7 +741,7 @@ public sealed class MatchCompletionRewardsHandlerTests(KONGORIntegrationWebAppli
 
         AggregateStatistics aggregates = AggregateStatistics.FromStatistics(statisticsByType);
 
-        CampaignStatisticsResponse response = new (trackedAccount, statisticsByType[AccountStatisticsType.Matchmaking], aggregates);
+        CampaignStatisticsResponse response = new (trackedAccount, statisticsByType[AccountStatisticsType.Matchmaking], aggregates, leaderboardPosition: null);
 
         using (Assert.Multiple())
         {

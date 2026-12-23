@@ -716,7 +716,7 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Loads each member's rating and match counts from the database for the currently-selected game type, and their medals of the normal and the casual season, which do not depend on it.
+    ///     Loads each member's rating and match count from the database for the currently-selected game type, and their medals and leaderboard positions of the normal and the casual season, which do not depend on it.
     ///     A member without a statistics row for a given type falls back to the default values of a fresh account.
     /// </summary>
     public async Task LoadMemberStatistics(MerrickContext merrick)
@@ -739,11 +739,18 @@ public class MatchmakingGroup
             AccountStatistics? normalSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.Matchmaking);
             AccountStatistics? casualSeasonStatistics = memberStatistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
 
+            if (normalSeasonStatistics is null)
+                Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, member.Account.ID);
+
+            if (casualSeasonStatistics is null)
+                Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, member.Account.ID);
+
             member.TMR = gameTypeStatistics?.SkillRating ?? 1500.0;
             member.GameTypeMatchCount = gameTypeStatistics?.MatchesPlayed ?? 0;
             member.NormalMedal = normalSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
             member.CasualMedal = casualSeasonStatistics?.CurrentMedal() ?? Rank.NO_MEDAL;
-            member.TotalMatchCount = memberStatistics.Sum(accountStatistics => accountStatistics.MatchesPlayed);
+            member.NormalLeaderboardPosition = normalSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(normalSeasonStatistics, CancellationToken.None);
+            member.CasualLeaderboardPosition = casualSeasonStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(casualSeasonStatistics, CancellationToken.None);
         }
     }
 
@@ -906,15 +913,10 @@ public class MatchmakingGroup
                 update.WriteInt32(member.Account.ID);                                    // Account ID
                 update.WriteString(member.Account.Name);                                 // Account Name
                 update.WriteInt8(member.Slot);                                           // Group Slot
-
-                // Get Global Leaderboard Index
-                int normalGlobalLeaderboardIndex = -1; // TODO: Implement Global Leaderboard Index Calculation
-                int casualGlobalLeaderboardIndex = -1; // TODO: Implement Global Leaderboard Index Calculation
-
                 update.WriteInt32((int) member.NormalMedal);                             // Normal Rank Level (Campaign Level / Medal)
                 update.WriteInt32((int) member.CasualMedal);                             // Casual Rank Level (Campaign Level / Medal)
-                update.WriteInt32(normalGlobalLeaderboardIndex);                         // Normal Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
-                update.WriteInt32(casualGlobalLeaderboardIndex);                         // Casual Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
+                update.WriteInt32(member.NormalLeaderboardPosition ?? -1);               // Normal Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
+                update.WriteInt32(member.CasualLeaderboardPosition ?? -1);               // Casual Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
                 update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Campaign
 
                 // Rating: Use -1 To Hide For Unranked, Otherwise Show Real Rating

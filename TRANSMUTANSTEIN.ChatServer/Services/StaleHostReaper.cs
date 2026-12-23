@@ -5,6 +5,8 @@ namespace TRANSMUTANSTEIN.ChatServer.Services;
 ///     This reaps hosts that registered through HTTP authentication but never completed (or lost) their chat handshake, and orphaned entries left behind when the chat server restarts, neither of which the per-session disconnect cleanup can catch.
 ///     The reconciliation treats the in-memory session pools as the authoritative record of live hosts, which holds for the single-instance chat server because those pools are process-local static state.
 ///     The grace period is <see cref="StaleGracePeriod"/>, except for a match server which may be hosting, whose grace period is longer (see <see cref="GetGracePeriod"/>).
+///     Reaping a match server also releases its matches and starts the expiry of their match information.
+///     The matches of a match server which has shut down are released too, although the master server has already removed its registration.
 ///     It also removes the copy-on-write masters, which have no chat session to reconcile, once their heartbeats to the master server are stale.
 /// </summary>
 public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<StaleHostReaper> logger) : BackgroundService
@@ -157,6 +159,7 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
 
     /// <summary>
     ///     Terminates the zombie match server sessions, reaps the cached hosts which have had no live chat session for longer than their grace periods, and reaps the copy-on-write masters whose heartbeats are stale, as of the given instant.
+    ///     Reaping a match server releases its matches and starts the expiry of their match information, and the matches of a match server which has shut down are released too.
     /// </summary>
     internal async Task Sweep(DateTimeOffset now)
     {
@@ -212,10 +215,41 @@ public sealed class StaleHostReaper(IDatabase distributedCacheStore, ILogger<Sta
             RegistrationRemoval removal = await distributedCacheStore.RemoveMatchServerRegistration(matchServers.Single(matchServer => matchServer.ID == matchServerID));
 
             if (removal is RegistrationRemoval.Removed)
+            {
                 logger.LogInformation(@"Reaped Stale Match Server ID ""{MatchServerID}"" Which Has Had No Live Chat Session For Longer Than Its Grace Period", matchServerID);
 
+                // A Match Server Which Never Comes Back Never Abandons Its Matches, So They Are Released, And Their Match Information Expires, Even When This Chat Server Never Saw Its Chat Connection Close
+                foreach (MatchmakingMatch releasedMatch in MatchmakingService.CleanUpMatchesForServer(matchServerID))
+                    logger.LogWarning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Was Reaped Without Abandoning It", releasedMatch.GUID, matchServerID);
+
+                await distributedCacheStore.ExpireMatchInformationOfMatchServer(matchServerID);
+            }
+
             else
+            {
                 logger.LogInformation(@"Stale Match Server ID ""{MatchServerID}"" Was Not Reaped ({RegistrationRemoval}), Because Its Registration Was Gone Or No Longer Carried The Session Cookie Which Was Judged", matchServerID, removal);
+            }
+        }
+
+        // Release The Matches Of The Match Servers Which Have Shut Down: The Master Server Removes The Registration Of A Match Server Which Exits In An Orderly Way, So Its Matches Are Not Found By Its Registration
+        List<int> unregisteredMatchServerIDs = [.. MatchmakingService.ActiveMatches.Values
+            .Select(match => match.AssignedServerID).OfType<int>().Except(matchServers.Select(matchServer => matchServer.ID))];
+
+        foreach (int matchServerID in unregisteredMatchServerIDs)
+        {
+            // The Gate Keeps The Match Server's Handshake From Being Accepted Between The Checks And The Release
+            using GatePass? gatePass = TryEnterGate(MatchServerGates, matchServerID);
+
+            // A Taken Gate Means That A Handshake Is In Progress, So The Matches Are Left For The Next Sweep
+            if (gatePass is null)
+                continue;
+
+            // A Connected Match Server Is Running, And One Which Is Only Registered Can Connect Again And Finish Its Match, So Either Keeps Its Matches
+            if (Context.MatchServerChatSessions.ContainsKey(matchServerID) || await distributedCacheStore.GetMatchServerByID(matchServerID) is not null)
+                continue;
+
+            foreach (MatchmakingMatch releasedMatch in MatchmakingService.CleanUpMatchesForServer(matchServerID))
+                logger.LogWarning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Has Neither A Registration Nor A Chat Session, Without Abandoning It", releasedMatch.GUID, matchServerID);
         }
 
         // Reconcile Match Server Managers

@@ -26,7 +26,7 @@ public sealed class SeasonProgressTests_Unit
         PlacementMatchesData = placementMatchesData
     };
 
-    private static MatchPlayerStatistics BuildPlayerRow(MatchType matchType, string map, AccountStatistics currentMatchTypeStatistics, AccountStatistics matchmakingStatistics, bool isCasual = false)
+    private static MatchPlayerStatistics BuildPlayerRow(MatchType matchType, string map, AccountStatistics currentMatchTypeStatistics, AccountStatistics matchmakingStatistics, bool isCasual = false, int? leaderboardPosition = null)
     {
         MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(matchType, isCasual, map);
 
@@ -34,7 +34,7 @@ public sealed class SeasonProgressTests_Unit
 
         AccountStatistics publicStatistics = BuildStatistics(AccountStatisticsType.Public, 1500, null);
 
-        return new MatchPlayerStatistics(matchInformation, BuildAccount(), participant, currentMatchTypeStatistics, publicStatistics, matchmakingStatistics) { HeroIdentifier = participant.HeroIdentifier };
+        return new MatchPlayerStatistics(matchInformation, BuildAccount(), participant, currentMatchTypeStatistics, publicStatistics, matchmakingStatistics, leaderboardPosition) { HeroIdentifier = participant.HeroIdentifier };
     }
 
     [Test]
@@ -93,7 +93,7 @@ public sealed class SeasonProgressTests_Unit
 
         MatchParticipantStatistics participant = MatchDataHelper.BuildParticipant(accountID: 1, accountName: "SeasonTester", groupNumber: 1, rankedMatch: 1, rankedSkillRatingChange: disconnected is 1 ? 0 : 10, disconnected: disconnected);
 
-        SeasonProgress seasonProgress = new (MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING, isCasual: false, "caldavar"), participant, statistics);
+        SeasonProgress seasonProgress = new (MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING, isCasual: false, "caldavar"), participant, statistics, leaderboardPosition: null);
 
         using (Assert.Multiple())
         {
@@ -124,7 +124,7 @@ public sealed class SeasonProgressTests_Unit
         // The Ranked Row Is Mid-Placement, Which Previously Leaked A Placement Progress Block Into MidWars Match Stats
         AccountStatistics matchmakingStatistics = BuildStatistics(AccountStatisticsType.Matchmaking, 1600, "110");
 
-        MatchPlayerStatistics playerRow = BuildPlayerRow(MatchType.AM_MATCHMAKING_MIDWARS, "midwars", midWarsStatistics, matchmakingStatistics);
+        MatchPlayerStatistics playerRow = BuildPlayerRow(MatchType.AM_MATCHMAKING_MIDWARS, "midwars", midWarsStatistics, matchmakingStatistics, leaderboardPosition: 1);
 
         using (Assert.Multiple())
         {
@@ -132,7 +132,22 @@ public sealed class SeasonProgressTests_Unit
             await Assert.That(playerRow.SeasonProgress.PlacementWins).IsEqualTo(string.Empty);
             await Assert.That(playerRow.SeasonProgress.MMRAfter).IsEqualTo("0");
             await Assert.That(playerRow.SeasonProgress.MedalAfter).IsEqualTo("0");
+            await Assert.That(playerRow.SeasonProgress.Ranking).IsNull();
         }
+    }
+
+    [Test]
+    [Arguments(1, "1")]
+    [Arguments(100, "100")]
+    [Arguments(101, null)]
+    [Arguments(null, null)]
+    public async Task Campaign_Info_Reports_The_Leaderboard_Position_Only_Within_The_Top_100(int? leaderboardPosition, string? expectedRanking)
+    {
+        AccountStatistics matchmakingStatistics = BuildStatistics(AccountStatisticsType.Matchmaking, 2000, "110101");
+
+        MatchPlayerStatistics playerRow = BuildPlayerRow(MatchType.AM_MATCHMAKING, "caldavar", matchmakingStatistics, matchmakingStatistics, leaderboardPosition: leaderboardPosition);
+
+        await Assert.That(playerRow.SeasonProgress.Ranking).IsEqualTo(expectedRanking);
     }
 
     [Test]

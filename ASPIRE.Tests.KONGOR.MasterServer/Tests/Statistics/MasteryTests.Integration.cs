@@ -485,7 +485,7 @@ public sealed class MasteryTests_Integration(KONGORIntegrationWebApplicationFact
 
         IDictionary<object, object> mastery = (IDictionary<object, object>) body["match_mastery"];
 
-        IDictionary<object, object> playerRow = (IDictionary<object, object>) EnumeratePHPArrayValues(body["match_player_stats"]).Select(matchPlayers => EnumeratePHPArrayValues(matchPlayers).Single()).Single();
+        IDictionary<object, object> playerRow = (IDictionary<object, object>) PlinkoTestsHelper.EnumeratePHPArrayValues(body["match_player_stats"]).Select(matchPlayers => PlinkoTestsHelper.EnumeratePHPArrayValues(matchPlayers).Single()).Single();
 
         IDictionary<object, object> campaignInformation = (IDictionary<object, object>) playerRow["campaign_info"];
 
@@ -750,7 +750,7 @@ public sealed class MasteryTests_Integration(KONGORIntegrationWebApplicationFact
 
         IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
 
-        Dictionary<int, string?> productNamesByLevel = EnumeratePHPArrayValues(body["mastery_rewards"]).Cast<IDictionary<object, object>>()
+        Dictionary<int, string?> productNamesByLevel = PlinkoTestsHelper.EnumeratePHPArrayValues(body["mastery_rewards"]).Cast<IDictionary<object, object>>()
             .ToDictionary(tier => Convert.ToInt32(tier["level"]), tier => Convert.ToString(((IDictionary<object, object>) tier["reward"])["product_name"]));
 
         int regularBoostLevel = JSONConfiguration.MasteryRewardsConfiguration.MasteryRewards.First(reward => reward is { ProductName: "Mastery Boost", ProductQuantity: > 1 }).RequiredLevel;
@@ -837,16 +837,6 @@ public sealed class MasteryTests_Integration(KONGORIntegrationWebApplicationFact
             await Assert.That(heroStatistics).ContainsKey("campaign_casual");
         }
     }
-
-    /// <summary>
-    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
-    /// </summary>
-    private static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
-    {
-        IDictionary<object, object> dictionary => [.. dictionary.Values],
-        IEnumerable<object> values              => [.. values],
-        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
-    };
 
     private async Task<(Account Account, string Cookie)> SeedAuthenticatedAccount(string emailAddress, string accountName)
     {

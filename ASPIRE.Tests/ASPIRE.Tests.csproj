@@ -17,6 +17,11 @@
         <PackageReference Include="WireMock.Net.Testcontainers" Version="2.19.0" />
     </ItemGroup>
 
+    <ItemGroup Label="Vulnerable Dependency Overrides">
+        <!-- TODO: Re-Evaluate These Overrides On Every Package Update, And Remove Each One Once The Packages Which Bring It In Depend On A Fixed Version -->
+        <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.15" />
+    </ItemGroup>
+
     <ItemGroup>
         <ProjectReference Include="../MERRICK.DatabaseContext/MERRICK.DatabaseContext.csproj" />
     </ItemGroup>

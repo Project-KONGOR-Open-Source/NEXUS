@@ -238,8 +238,14 @@ public partial class ClientRequesterController
         int rankedWins = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out AccountStatistics? rankedStatistics) ? rankedStatistics.MatchesWon : 0;
         int rankedLosses = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out _) ? rankedStatistics?.MatchesLost ?? 0 : 0;
 
+        if (rankedStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, account.ID);
+
         int casualWins = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out AccountStatistics? casualStatistics) ? casualStatistics.MatchesWon : 0;
         int casualLosses = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out _) ? casualStatistics?.MatchesLost ?? 0 : 0;
+
+        if (casualStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, account.ID);
 
         ShowSimpleStatsResponse response = new ()
         {
@@ -336,7 +342,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-            CampaignStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+            CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -345,7 +353,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -394,7 +404,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -403,7 +415,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-                CampaignStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(statistics, HttpContext.RequestAborted);
+
+                CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -763,11 +777,13 @@ public partial class ClientRequesterController
 
             AccountStatistics matchmakingStatistics = accountStatistics.Single(statistics => statistics.Type == AccountStatisticsType.Matchmaking);
 
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPositionAsync(currentMatchTypeStatistics, HttpContext.RequestAborted);
+
             // Use PrimaryMatchPlayerStatistics With Additional Information For The Primary (Requesting) Player And MatchPlayerStatistics With The Standard Amount Of Information For Secondary Players
             matchPlayerStatistics[playerStatistics.AccountID] = playerStatistics.AccountID == account.ID
-                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier }
-                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier };
 
             List<string> inventory = playerStatistics.Inventory ?? [];

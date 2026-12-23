@@ -213,8 +213,8 @@ public class MatchmakingService : BackgroundService, IDisposable
     /// <summary>
     ///     Spawns a single match, isolating any failure so that it cannot abort sibling matches or the broker cycle.
     ///     The match's groups are first re-validated at the commitment point, as a group can leave the queue or lose a member between the broker cycle snapshot and the spawn; a match that fails the re-validation, or which a player leaves while its server is looked for, is cancelled and its remaining groups are returned to the queue.
-    ///     When no server is available, the players are notified with a "No Servers Found" message and their groups are returned to the queue.
-    ///     When the spawn fails unexpectedly, the failure is logged and the match's groups are returned to the queue so the broker re-matches them on a later cycle, without misreporting the failure to the players as a server-availability problem.
+    ///     When no server is available, the players are told nothing and their groups are returned to the queue, where the broker re-matches them on a later cycle.
+    ///     When the spawn fails unexpectedly, the failure is logged and the match's groups are returned to the queue so the broker re-matches them on a later cycle.
     /// </summary>
     internal async Task<bool> TrySpawnMatch(MatchmakingMatch match)
     {
@@ -366,17 +366,21 @@ public class MatchmakingService : BackgroundService, IDisposable
     }
 
     /// <summary>
-    ///     Cleans up every active match hosted by the given server, or only the one with the given correlation ID, when there is one. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
-    ///     Invoked when a match ends, is abandoned, is aborted, or is refused. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
+    ///     Cleans up every active match hosted by the given server, or only the one with the given correlation ID, when there is one, returning those matches. Removes each match from the active matches registry and returns its groups to an available, re-queueable state.
+    ///     Invoked when a match ends, is abandoned, is aborted, or is refused, and when the <see cref="StaleHostReaper"/> removes the registration of its server or finds that its server has shut down. Safe to call more than once for the same server, as subsequent calls find no remaining match and do nothing.
     /// </summary>
-    public static void CleanUpMatchesForServer(int serverID, int? correlationID = null)
+    public static List<MatchmakingMatch> CleanUpMatchesForServer(int serverID, int? correlationID = null)
     {
-        foreach (MatchmakingMatch match in ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && (correlationID is null || match.CorrelationID == correlationID)).ToList())
+        List<MatchmakingMatch> matches = [.. ActiveMatches.Values.Where(match => match.AssignedServerID == serverID && (correlationID is null || match.CorrelationID == correlationID))];
+
+        foreach (MatchmakingMatch match in matches)
         {
             ActiveMatches.TryRemove(match.GUID, out _);
 
             ReturnMatchGroupsToAvailableState(match, unannounced: match.TryAbandonUnannounced());
         }
+
+        return matches;
     }
 
     /// <summary>
@@ -450,8 +454,6 @@ public class MatchmakingService : BackgroundService, IDisposable
         if (server is null || serverSession is null)
         {
             _logger.LogWarning(@"No Available Server Found For Match GUID {MatchGUID}", match.GUID);
-
-            SendNoServersFound(match);
 
             return false;
         }
@@ -799,20 +801,6 @@ public class MatchmakingService : BackgroundService, IDisposable
             _logger.LogWarning(@"No Idle Servers With Active Sessions For Match GUID {MatchGUID} (Total Servers: {MatchServerCount})", match.GUID, servers.Count);
 
         return (null, null);
-    }
-
-    /// <summary>
-    ///     Sends TMM_GROUP_NO_SERVERS_FOUND to all players in a match.
-    /// </summary>
-    private static void SendNoServersFound(MatchmakingMatch match)
-    {
-        ChatBuffer noServers = new ();
-
-        noServers.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_QUEUE_UPDATE);
-        noServers.WriteInt8(Convert.ToByte(ChatProtocol.TMMUpdateType.TMM_GROUP_NO_SERVERS_FOUND));
-
-        foreach (MatchmakingGroupMember member in match.GetAllPlayers())
-            member.Session.Send(noServers);
     }
 
     /// <summary>

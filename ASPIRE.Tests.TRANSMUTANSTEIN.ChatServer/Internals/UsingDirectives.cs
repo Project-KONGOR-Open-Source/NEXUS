@@ -34,6 +34,9 @@ global using Microsoft.Extensions.Options;
 
 global using PhpSerializerNET;
 
+global using Serilog.Core;
+global using Serilog.Events;
+
 global using StackExchange.Redis;
 
 global using ASPIRE.Common;
@@ -61,7 +64,9 @@ global using System.Text.RegularExpressions;
 
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Channels;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
+global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Matchmaking;
 global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;
+global using TRANSMUTANSTEIN.ChatServer.CommandProcessors.Results;
 global using TRANSMUTANSTEIN.ChatServer.Configuration;
 global using TRANSMUTANSTEIN.ChatServer.Domain.Communication;
 global using TRANSMUTANSTEIN.ChatServer.Domain.Core;

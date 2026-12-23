@@ -13,12 +13,21 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
         AccountStatistics? rankedNormalStatistics = statistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.Matchmaking);
         AccountStatistics? rankedCasualStatistics = statistics.SingleOrDefault(accountStatistics => accountStatistics.Type == AccountStatisticsType.MatchmakingCasual);
 
+        if (rankedNormalStatistics is null)
+            Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, session.Account.ID);
+
+        if (rankedCasualStatistics is null)
+            Log.Error("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, session.Account.ID);
+
+        int? rankedNormalLeaderboardPosition = rankedNormalStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedNormalStatistics, CancellationToken.None);
+        int? rankedCasualLeaderboardPosition = rankedCasualStatistics is null ? null : await merrick.GetLeaderboardPositionAsync(rankedCasualStatistics, CancellationToken.None);
+
         ChatBuffer response = new ();
 
         response.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_CAMPAIGN_STATS);
 
-        WriteQueueStatistics(response, rankedNormalStatistics);
-        WriteQueueStatistics(response, rankedCasualStatistics);
+        WriteQueueStatistics(response, rankedNormalStatistics, rankedNormalLeaderboardPosition);
+        WriteQueueStatistics(response, rankedCasualStatistics, rankedCasualLeaderboardPosition);
 
         response.WriteInt8(1); // Eligible For TMM
         response.WriteInt8(1); // Season End
@@ -33,7 +42,7 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
     ///     Writes a single matchmaking queue's season statistics to the response.
     ///     While the queue's placement phase is incomplete the rank level is written as zero, which the client uses to display the placement match results instead of a rank medal.
     /// </summary>
-    private static void WriteQueueStatistics(ChatBuffer response, AccountStatistics? statistics)
+    private static void WriteQueueStatistics(ChatBuffer response, AccountStatistics? statistics, int? leaderboardPosition)
     {
         double rating = statistics?.SkillRating ?? 1500.0;
         string placementMatchesData = statistics?.PlacementMatchesData ?? string.Empty;
@@ -44,7 +53,7 @@ public class SeasonStatistics(MerrickContext merrick) : IAsynchronousCommandProc
         response.WriteInt32(statistics?.MatchesWon ?? 0);     // TMM Wins
         response.WriteInt32(statistics?.MatchesLost ?? 0);    // TMM Losses
         response.WriteInt32(0);                               // Ranked Win Streak // TODO: Implement Win Streak Tracking
-        response.WriteInt32(statistics?.MatchesPlayed ?? 0);  // Ranked Matches Played
+        response.WriteInt32(leaderboardPosition ?? -1);       // Leaderboard Position (-1 = Unranked, 1 = Highest Ranked Player)
         response.WriteInt32(placementMatchesData.Length);     // Placement Matches Played
         response.WriteString(placementMatchesData);           // Placement Status
     }

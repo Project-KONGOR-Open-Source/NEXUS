@@ -23,6 +23,7 @@ global using KONGOR.MasterServer.Configuration.Plinko;
 global using KONGOR.MasterServer.Configuration.Store;
 global using KONGOR.MasterServer.Constants;
 global using KONGOR.MasterServer.Controllers.Announcements;
+global using KONGOR.MasterServer.Controllers.ClientRequester;
 global using KONGOR.MasterServer.Controllers.MessageOfTheDay;
 global using KONGOR.MasterServer.Controllers.ServerRequester;
 global using KONGOR.MasterServer.Controllers.StatisticsRequester;
@@ -50,6 +51,8 @@ global using MERRICK.DatabaseContext.Entities.Core;
 global using MERRICK.DatabaseContext.Entities.Statistics;
 global using MERRICK.DatabaseContext.Entities.Utility;
 global using MERRICK.DatabaseContext.Enumerations;
+global using MERRICK.DatabaseContext.Extensions;
+global using MERRICK.DatabaseContext.Handlers;
 global using MERRICK.DatabaseContext.Persistence;
 
 global using Microsoft.AspNetCore.Builder;

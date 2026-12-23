@@ -25,4 +25,9 @@
         <PackageReference Include="Serilog.Sinks.Seq" Version="9.1.0" />
     </ItemGroup>
 
+    <ItemGroup Label="Vulnerable Dependency Overrides">
+        <!-- TODO: Re-Evaluate These Overrides On Every Package Update, And Remove Each One Once The Packages Which Bring It In Depend On A Fixed Version -->
+        <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+    </ItemGroup>
+
 </Project>

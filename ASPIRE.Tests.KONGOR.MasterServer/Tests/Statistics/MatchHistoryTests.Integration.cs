@@ -36,7 +36,7 @@ public sealed class MatchHistoryTests_Integration(KONGORIntegrationWebApplicatio
 
         IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
 
-        List<int> matchIDs = EnumeratePHPArrayValues(body["last_stats"]).Select(Convert.ToInt32).ToList();
+        List<int> matchIDs = PlinkoTestsHelper.EnumeratePHPArrayValues(body["last_stats"]).Select(Convert.ToInt32).ToList();
 
         using (Assert.Multiple())
         {
@@ -44,16 +44,6 @@ public sealed class MatchHistoryTests_Integration(KONGORIntegrationWebApplicatio
             await Assert.That(Convert.ToString(body["hosttime"])).IsEqualTo("123456");
         }
     }
-
-    /// <summary>
-    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
-    /// </summary>
-    private static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
-    {
-        IDictionary<object, object> dictionary => [.. dictionary.Values],
-        IEnumerable<object> values              => [.. values],
-        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
-    };
 
     private async Task SeedMatch(Account account, int matchID, DateTimeOffset timestampRecorded)
     {

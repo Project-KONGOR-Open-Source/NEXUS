@@ -80,12 +80,6 @@ internal sealed class SpawnedMatch(ChatServerHost host, MatchmakingMatch match, 
         => MatchServer.Dispose();
 
     /// <summary>
-    ///     Reports that the match server was terminated for good.
-    /// </summary>
-    public async Task ReportKilled()
-        => await ChatTestProtocol.WriteFrame(MatchServer.GetStream(), ChatTestProtocol.BuildServerStatus(serverID, ChatProtocol.ServerStatus.SERVER_STATUS_KILLED, "KILLED"));
-
-    /// <summary>
     ///     Starts the match, as its match server does once it has set the match up, and returns once every given player has been sent to it.
     /// </summary>
     public async Task Announce(params IReadOnlyList<ConnectedPlayer> players)

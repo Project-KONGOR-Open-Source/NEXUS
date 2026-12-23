@@ -46,19 +46,9 @@ public sealed class SimpleStatisticsTests_Integration(KONGORIntegrationWebApplic
 
         IDictionary<object, object> body = await PlinkoTestsHelper.DeserialisePhpResponse(response);
 
-        List<string> awardNames = EnumeratePHPArrayValues(body["award_top4_name"]).Select(Convert.ToString).OfType<string>().ToList();
+        List<string> awardNames = PlinkoTestsHelper.EnumeratePHPArrayValues(body["award_top4_name"]).Select(Convert.ToString).OfType<string>().ToList();
 
         // The Client Derives The Icon And The Tooltip Of Each Award From Its Code, And Equal Counts Are Ordered By The Award Priority Of The Original API (Annihilation Before Smackdown)
         await Assert.That(awardNames).IsEquivalentTo(["awd_mkill", "awd_ledth", "awd_mann", "awd_msd"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
-
-    /// <summary>
-    ///     A deserialised PHP array is a list when its keys are consecutive integers and a dictionary otherwise, so both shapes are enumerated uniformly here.
-    /// </summary>
-    private static IReadOnlyList<object> EnumeratePHPArrayValues(object phpArray) => phpArray switch
-    {
-        IDictionary<object, object> dictionary => [.. dictionary.Values],
-        IEnumerable<object> values              => [.. values],
-        _                                       => throw new InvalidOperationException($@"Unexpected PHP Array Shape ""{phpArray.GetType()}""")
-    };
 }

@@ -1,6 +1,7 @@
 ﻿namespace MERRICK.DatabaseContext.Entities.Statistics;
 
 [Index(nameof(AccountID), nameof(Type), IsUnique = true)]
+[Index(nameof(Type), nameof(SkillRating))]
 public class AccountStatistics
 {
     [Key]

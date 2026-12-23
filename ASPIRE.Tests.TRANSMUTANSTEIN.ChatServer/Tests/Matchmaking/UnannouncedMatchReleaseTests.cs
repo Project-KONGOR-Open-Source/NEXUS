@@ -26,7 +26,6 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
         ConnectedAgain,
         Disconnected,
         ConnectionDropped,
-        Killed,
         TerminatedWhileSilent
     }
 
@@ -37,8 +36,6 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
     [Arguments(SessionEnd.Disconnected, 2)]
     [Arguments(SessionEnd.ConnectionDropped, 1)]
     [Arguments(SessionEnd.ConnectionDropped, 2)]
-    [Arguments(SessionEnd.Killed, 1)]
-    [Arguments(SessionEnd.Killed, 2)]
     [Arguments(SessionEnd.TerminatedWhileSilent, 1)]
     [Arguments(SessionEnd.TerminatedWhileSilent, 2)]
     public async Task A_Match_Server_Whose_Session_Ends_Releases_The_Match_It_Never_Announced(SessionEnd sessionEnd, int memberCount)
@@ -382,10 +379,6 @@ public sealed class UnannouncedMatchReleaseTests(ServiceContainerContext contain
 
             case SessionEnd.ConnectionDropped:
                 match.DropConnection();
-                break;
-
-            case SessionEnd.Killed:
-                await match.ReportKilled();
                 break;
 
             case SessionEnd.TerminatedWhileSilent:

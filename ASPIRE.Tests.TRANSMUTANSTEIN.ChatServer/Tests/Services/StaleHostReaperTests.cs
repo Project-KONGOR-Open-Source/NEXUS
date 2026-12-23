@@ -2,7 +2,7 @@ namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Services;
 
 /// <summary>
 ///     Tests for the reconciliation logic that decides which cached hosts the stale host reaper removes.
-///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, that a host whose gate is taken is left for the next sweep, and that a host which registers again after a sweep has read its registration keeps its new registration.
+///     Also tests that reaping a match server manager leaves its copy-on-write master in place, that a copy-on-write master is reaped once its heartbeat is stale, that a host whose gate is taken is left for the next sweep, that a host which registers again after a sweep has read its registration keeps its new registration, that the matches of a match server are released, and their match information starts to expire, only once its registration is removed, and that the matches of a match server which has shut down are released.
 ///     The tests run apart from those which start a chat server host, because the gates which the stale host reaper shares with the handshakes are static.
 /// </summary>
 [NotInParallel(nameof(ChatServerHost))]
@@ -206,18 +206,33 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
             (method, arguments) => relaunching && InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVER-MANAGERS"),
             async cache => await cache.SetMatchServerManager(relaunchedMatchServerManager));
 
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(relaunchedMatchServer.ID, MatchmakingMatchState.ServerAllocated);
+
         StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
 
-        await staleHostReaper.Sweep(Now);
-
-        relaunching = true;
-
-        await staleHostReaper.Sweep(Now + GracePeriod);
-
-        using (Assert.Multiple())
+        try
         {
-            await Assert.That((await distributedCache.GetMatchServerByID(relaunchedMatchServer.ID))?.Cookie).IsEqualTo(relaunchedMatchServer.Cookie);
-            await Assert.That((await distributedCache.GetMatchServerManagerByID(relaunchedMatchServerManager.ID))?.Cookie).IsEqualTo(relaunchedMatchServerManager.Cookie);
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            await staleHostReaper.Sweep(Now);
+
+            relaunching = true;
+
+            // The Match Server Has Announced A Match, So It May Be Hosting, And It Is Judged Only Once The Grace Period Of Such A Match Server Has Passed, By Which Time That Of The Match Server Manager Has Passed Too
+            await staleHostReaper.Sweep(Now + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That((await distributedCache.GetMatchServerByID(relaunchedMatchServer.ID))?.Cookie).IsEqualTo(relaunchedMatchServer.Cookie);
+                await Assert.That((await distributedCache.GetMatchServerManagerByID(relaunchedMatchServerManager.ID))?.Cookie).IsEqualTo(relaunchedMatchServerManager.Cookie);
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+                await Assert.That(match.GetAllGroups().All(group => group.AssignedMatchGUID == match.GUID)).IsTrue();
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
         }
     }
 
@@ -297,6 +312,247 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
     }
 
     [Test]
+    public async Task A_Removed_Match_Server_Releases_Its_Matches_And_Starts_Their_Information_Expiry()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = GetDistributedCacheWithoutKeyPrefix();
+
+        MatchServer matchServer = CreateMatchServer("VANISHED-HOST");
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        MatchInformation matchInformation = CreateMatchInformation(matchServer);
+
+        await distributedCache.SetMatchServer(matchServer);
+        await distributedCache.SetMatchInformation(matchInformation);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            // The Match Server Has Announced A Match, So It May Be Hosting, And Its Registration Is Removed Once The Grace Period Of Such A Match Server Has Passed
+            await staleHostReaper.Sweep(Now);
+            await staleHostReaper.Sweep(Now + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch);
+
+            TimeSpan? lifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchInformation.MatchID));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNull();
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsFalse();
+                await Assert.That(match.GetAllGroups().All(group => group.MatchedUp is false && group.AssignedMatchGUID is null)).IsTrue();
+                await Assert.That(lifetime > DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch - TimeSpan.FromMinutes(1) && lifetime <= DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch).IsTrue();
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+
+            await distributedCache.RemoveMatchServerByID(matchServer.ID);
+            await distributedCache.RemoveMatchInformation(matchInformation.MatchID);
+        }
+    }
+
+    [Test]
+    public async Task A_Live_Match_Server_Keeps_Its_Matches()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = GetDistributedCacheWithoutKeyPrefix();
+
+        MatchServer matchServer = CreateMatchServer("CONNECTED-HOST");
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        MatchInformation matchInformation = CreateMatchInformation(matchServer);
+
+        MatchServerChatSession session = CreateLiveSession(matchServer);
+
+        await distributedCache.SetMatchServer(matchServer);
+        await distributedCache.SetMatchInformation(matchInformation);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            Context.MatchServerChatSessions.TryAdd(matchServer.ID, session);
+
+            await staleHostReaper.Sweep(Now);
+            await staleHostReaper.Sweep(Now + DistributedCacheExtensions.MatchInformationLifetimeAfterTheMatch);
+
+            TimeSpan? lifetime = await distributedCache.KeyTimeToLiveAsync(DistributedCacheExtensions.ConstructMatchInformationKey(matchInformation.MatchID));
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(await distributedCache.GetMatchServerByID(matchServer.ID)).IsNotNull();
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+                await Assert.That(match.GetAllGroups().All(group => group.AssignedMatchGUID == match.GUID)).IsTrue();
+                await Assert.That(lifetime).IsNull();
+            }
+        }
+
+        finally
+        {
+            Context.MatchServerChatSessions.TryRemove(KeyValuePair.Create(matchServer.ID, session));
+
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+
+            await distributedCache.RemoveMatchServerByID(matchServer.ID);
+            await distributedCache.RemoveMatchInformation(matchInformation.MatchID);
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Server_Which_Has_Shut_Down_Releases_Its_Matches()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = CreateMatchServer("SHUT-DOWN-HOST");
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            await distributedCache.SetMatchServer(matchServer);
+            await distributedCache.RemoveMatchServerRegistration(matchServer);
+
+            await staleHostReaper.Sweep(Now);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsFalse();
+                await Assert.That(match.GetAllGroups().All(group => group.MatchedUp is false && group.AssignedMatchGUID is null)).IsTrue();
+            }
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+        }
+    }
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_Match_Server_Which_Has_Either_A_Chat_Session_Or_A_Registration_Keeps_Its_Matches(bool hasChatSession, bool hasRegistration)
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = CreateMatchServer("HOSTING-HOST");
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        MatchServerChatSession session = CreateLiveSession(matchServer);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            if (hasChatSession)
+                Context.MatchServerChatSessions.TryAdd(matchServer.ID, session);
+
+            if (hasRegistration)
+                await distributedCache.SetMatchServer(matchServer);
+
+            await staleHostReaper.Sweep(Now);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+                await Assert.That(match.GetAllGroups().All(group => group.AssignedMatchGUID == match.GUID)).IsTrue();
+            }
+        }
+
+        finally
+        {
+            Context.MatchServerChatSessions.TryRemove(KeyValuePair.Create(matchServer.ID, session));
+
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+        }
+    }
+
+    [Test]
+    public async Task A_Match_Server_Which_Registers_After_The_Sweep_Reads_The_Registrations_Keeps_Its_Matches()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        MatchServer matchServer = CreateMatchServer("REGISTERING-HOST");
+
+        IDatabase interleavedDistributedCache = InterleavedDistributedCache.Wrap(webApplicationFactory.Services.GetRequiredService<IDatabase>(),
+            (method, arguments) => InterleavedDistributedCache.IsHashRead(method, arguments, "MATCH-SERVERS"),
+            async cache => await cache.SetMatchServer(matchServer));
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        StaleHostReaper staleHostReaper = new (interleavedDistributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            await staleHostReaper.Sweep(Now);
+
+            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+        }
+    }
+
+    [Test]
+    public async Task The_Matches_Of_A_Match_Server_Whose_Gate_Is_Taken_Are_Left_For_The_Next_Sweep()
+    {
+        await webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
+
+        IDatabase distributedCache = webApplicationFactory.Services.GetRequiredService<IDatabase>();
+
+        MatchServer matchServer = CreateMatchServer("CONNECTING-HOST");
+
+        MatchmakingMatch match = MatchmakingTestBuilder.BuildMatchOnServer(matchServer.ID, MatchmakingMatchState.ServerAllocated);
+
+        StaleHostReaper staleHostReaper = new (distributedCache, NullLogger<StaleHostReaper>.Instance);
+
+        try
+        {
+            MatchmakingService.ActiveMatches.TryAdd(match.GUID, match);
+
+            // A Handshake Of The Match Server Is In Progress, Which Would Hold Up A Sweep Which Waited For It
+            using (await StaleHostReaper.EnterMatchServerGate(matchServer.ID))
+                await staleHostReaper.Sweep(Now).WaitAsync(TimeSpan.FromSeconds(10));
+
+            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsTrue();
+
+            // The Handshake Was Not Accepted
+            await staleHostReaper.Sweep(Now);
+
+            await Assert.That(MatchmakingService.ActiveMatches.ContainsKey(match.GUID)).IsFalse();
+        }
+
+        finally
+        {
+            MatchmakingService.ActiveMatches.TryRemove(match.GUID, out _);
+        }
+    }
+
+    [Test]
     public async Task Made_Up_Host_IDs_Add_No_Gates()
     {
         bool matchServerGatesRanOut = await EnterGatesUntilOneIsTaken(StaleHostReaper.EnterMatchServerGate);
@@ -334,6 +590,12 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
         return gateIsTaken;
     }
 
+    /// <summary>
+    ///     Returns the distributed cache without the key prefix which keeps the keys of each test apart, because the match information of a match server is found by a scan of the keys, which ignores the key prefix.
+    ///     Every test shares what is stored in it, so a test which stores something in it removes that again.
+    /// </summary>
+    private IDatabase GetDistributedCacheWithoutKeyPrefix() => webApplicationFactory.Services.GetRequiredService<IConnectionMultiplexer>().GetDatabase();
+
     private static MatchServer CreateMatchServer(string hostAccountName) => new ()
     {
         HostAccountID = 1,
@@ -370,4 +632,34 @@ public sealed class StaleHostReaperTests(TRANSMUTANSTEINIntegrationWebApplicatio
         Description = "Test Server",
         TimestampLastHeartbeat = lastHeartbeat
     };
+
+    /// <summary>
+    ///     Creates the match information of a new match on the match server, which does not expire.
+    /// </summary>
+    private static MatchInformation CreateMatchInformation(MatchServer matchServer) => new ()
+    {
+        MatchID = Random.Shared.Next(1_000_000_000, int.MaxValue),
+        MatchName = "TEST-MATCH",
+        ServerID = matchServer.ID,
+        ServerName = matchServer.Name,
+        HostAccountName = matchServer.HostAccountName,
+        Map = "caldavar",
+        Version = Distributions.Version,
+        IsCasual = false,
+        MatchType = MatchType.AM_MATCHMAKING,
+        MatchMode = PublicMatchMode.GAME_MODE_NORMAL
+    };
+
+    /// <summary>
+    ///     Creates a chat session of the match server which has just reported its status, which no sweep of these tests judges stale, because each sweeps as of an instant long before.
+    ///     It has no connection, which the stale host reaper only uses to terminate a stale session.
+    /// </summary>
+    private static MatchServerChatSession CreateLiveSession(MatchServer matchServer)
+    {
+        MatchServerChatSession session = (MatchServerChatSession) RuntimeHelpers.GetUninitializedObject(typeof(MatchServerChatSession));
+
+        session.Metadata = new MatchServerChatSessionMetadata { ServerID = matchServer.ID, SessionCookie = matchServer.Cookie, ChatProtocolVersion = (int) ChatProtocol.CHAT_PROTOCOL_EXTERNAL_VERSION };
+
+        return session.UpdateStatus(ChatProtocol.ServerStatus.SERVER_STATUS_ACTIVE);
+    }
 }
