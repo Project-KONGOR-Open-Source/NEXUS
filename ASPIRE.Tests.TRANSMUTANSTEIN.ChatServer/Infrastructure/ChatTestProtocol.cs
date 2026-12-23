@@ -211,10 +211,10 @@ internal static class ChatTestProtocol
         => [.. ParseGroupUpdateMembers(frame).Select(member => member.IsReady)];
 
     /// <summary>
-    ///     Reads each member's medals, leaderboard positions, and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
-    ///     A partial group update carries no medals or leaderboard positions, so they are <see langword="null"/> then.
+    ///     Reads each member's name, medals, leaderboard positions, and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    ///     A partial group update carries no names, medals, or leaderboard positions, so they are <see langword="null"/> then.
     /// </summary>
-    public static List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
+    public static List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
     {
         ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
 
@@ -240,10 +240,11 @@ internal static class ChatTestProtocol
 
         bool fullGroupUpdate = updateType is not ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE;
 
-        List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = [];
+        List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = [];
 
         for (int index = 0; index < memberCount; index++)
         {
+            string? accountName = null;
             Rank? normalMedal = null;
             Rank? casualMedal = null;
             int? normalLeaderboardPosition = null;
@@ -252,7 +253,9 @@ internal static class ChatTestProtocol
             if (fullGroupUpdate)
             {
                 frame.ReadInt32();  // Account ID
-                frame.ReadString(); // Account Name
+
+                accountName = frame.ReadString();
+
                 frame.ReadInt8();   // Group Slot
 
                 normalMedal = (Rank) frame.ReadInt32();
@@ -266,7 +269,7 @@ internal static class ChatTestProtocol
 
             frame.ReadInt8(); // Loading Percent
 
-            members.Add((normalMedal, casualMedal, normalLeaderboardPosition, casualLeaderboardPosition, frame.ReadBool()));
+            members.Add((accountName, normalMedal, casualMedal, normalLeaderboardPosition, casualLeaderboardPosition, frame.ReadBool()));
 
             frame.ReadBool(); // In-Game Status
 
@@ -747,6 +750,26 @@ internal static class ChatTestProtocol
 
         buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_INVITE);
         buffer.WriteString(inviteReceiverName); // Invite Receiver Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupRejectInvite(string inviterName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_REJECT_INVITE);
+        buffer.WriteString(inviterName); // Inviter Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupKick(byte teamSlot)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_KICK);
+        buffer.WriteInt8(teamSlot); // Team Slot
 
         return buffer;
     }

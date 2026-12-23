@@ -142,7 +142,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         {
             List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE, FrameTimeout);
 
-            List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
+            List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
 
             using (Assert.Multiple())
             {
@@ -197,7 +197,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
         {
             List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN_QUEUE, FrameTimeout);
 
-            List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
+            List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = ChatTestProtocol.ParseGroupUpdateMembers(frames.Last(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE).Frame);
 
             // The First Member Is Rated Immortal In The Casual Season But Has Not Completed Their Placement Matches, So They Have No Casual Position And Are Not Counted Above The Second Member
             await Assert.That(members.Select(member => (member.NormalLeaderboardPosition, member.CasualLeaderboardPosition))).IsEquivalentTo(new (int?, int?)[] { (1, -1), (2, 1) });
@@ -260,7 +260,7 @@ public sealed class SeasonMedalTests(ServiceContainerContext containerContext)
             ChatBuffer update = await ChatTestProtocol.ReadUntilCommand(client.GetStream(), ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, FrameTimeout)
                 ?? throw new InvalidOperationException("The Group Was Not Created Within The Timeout");
 
-            (Rank? normalMedal, Rank? casualMedal, _, _, _) = ChatTestProtocol.ParseGroupUpdateMembers(update).Single();
+            (_, Rank? normalMedal, Rank? casualMedal, _, _, _) = ChatTestProtocol.ParseGroupUpdateMembers(update).Single();
 
             return (normalMedal, casualMedal);
         }

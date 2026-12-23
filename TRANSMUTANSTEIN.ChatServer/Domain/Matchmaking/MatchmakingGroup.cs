@@ -911,7 +911,7 @@ public class MatchmakingGroup
             if (fullGroupUpdate)
             {
                 update.WriteInt32(member.Account.ID);                                    // Account ID
-                update.WriteString(member.Account.Name);                                 // Account Name
+                update.WriteString(member.Account.NameWithClanTag);                      // Account Name
                 update.WriteInt8(member.Slot);                                           // Group Slot
                 update.WriteInt32((int) member.NormalMedal);                             // Normal Rank Level (Campaign Level / Medal)
                 update.WriteInt32((int) member.CasualMedal);                             // Casual Rank Level (Campaign Level / Medal)

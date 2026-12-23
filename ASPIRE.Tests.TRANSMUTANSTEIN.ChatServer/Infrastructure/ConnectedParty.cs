@@ -14,14 +14,18 @@ internal sealed class ConnectedParty : IDisposable
 
     /// <summary>
     ///     Connects the given number of new players, and registers them as a group in the state in which it waits for its leader to click Play: the leader is unready, every other member is ready, and nobody has loaded.
+    ///     When <paramref name="playersAreInClans"/> is <see langword="true"/>, every player leads a clan of their own, which has to exist before they connect, because the handshake loads it.
     /// </summary>
-    public static async Task<ConnectedParty> Seed(ChatServerHost host, int memberCount, ChatProtocol.TMMType groupType = ChatProtocol.TMMType.TMM_TYPE_PVP)
+    public static async Task<ConnectedParty> Seed(ChatServerHost host, int memberCount, ChatProtocol.TMMType groupType = ChatProtocol.TMMType.TMM_TYPE_PVP, bool playersAreInClans = false)
     {
         List<ConnectedPlayer> players = [];
 
         for (int index = 0; index < memberCount; index++)
         {
             (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+            if (playersAreInClans)
+                await ChatTestData.SeedClanMember(host.Services, accountID);
 
             players.Add(new ConnectedPlayer(accountID, accountName, await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP)));
         }
