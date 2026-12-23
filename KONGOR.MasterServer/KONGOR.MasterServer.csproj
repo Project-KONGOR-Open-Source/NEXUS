@@ -24,7 +24,7 @@
 
     <ItemGroup>
         <!-- The Custom Icons Of The Seeded Accounts -->
-        <Content Include="Resources/AccountIcons/*.png" CopyToOutputDirectory="PreserveNewest" />
+        <Content Include="Resources/AccountIcons/*.cai" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 
     <ItemGroup>

@@ -10,61 +10,62 @@ public sealed class CustomAccountIconTests(KONGORIntegrationWebApplicationFactor
         => webApplicationFactory.WithSQLServerContainer().WithDistributedCacheContainer().InitialiseAsync();
 
     [Test]
-    public async Task Every_Seeded_Account_Which_Selects_A_Custom_Icon_Has_A_Picture()
+    public async Task Every_Seeded_Account_Shows_The_Picture_Of_Its_Kind()
     {
         await SeedAccounts();
 
-        List<Account> accounts = [.. (await QueryAccounts(account => true)).Where(account => account.SelectedStoreItems.Contains("ai.custom_icon:1"))];
-
-        await Assert.That(accounts.Select(account => account.Name)).Contains("KONGOR").And.Contains("MODERATOR").And.Contains("GUEST-01");
+        List<Account> accounts = await QueryAccounts(account => true);
 
         HttpClient httpClient = webApplicationFactory.CreateClient();
+
+        Dictionary<string, List<string>> accountNamesByPicture = [];
 
         using (Assert.Multiple())
         {
             foreach (Account account in accounts)
             {
-                using HttpResponseMessage response = await httpClient.GetAsync(BuildIconPath(account.ID, slotID: 1));
+                using HttpResponseMessage response = await httpClient.GetAsync(BuildIconPath(account.ID, GetSelectedSlotID(account)));
 
-                PictureInformation? picture = PictureFormat.Read(await response.Content.ReadAsByteArrayAsync());
+                byte[] content = await response.Content.ReadAsByteArrayAsync();
 
                 await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK).Because(account.Name);
-                await Assert.That(picture).IsEqualTo(new PictureInformation("image/png", 128, 128)).Because(account.Name);
+                await Assert.That(PictureFormat.Read(content)).IsEqualTo(new PictureInformation("image/png", 128, 128)).Because(account.Name);
+
+                string picture = Convert.ToHexString(SHA256.HashData(content));
+
+                if (accountNamesByPicture.TryAdd(picture, [account.Name]) is false)
+                    accountNamesByPicture[picture].Add(account.Name);
             }
         }
+
+        IEnumerable<string> guestAccountNames = Enumerable.Range(1, 50).Select(number => $"GUEST-{number:D2}");
+
+        string[] expectedGroups = [ "KONGOR, ONGOR", "GOPO", "HOST", "SERVER", "MODERATOR", string.Join(", ", guestAccountNames), "OPERATOR" ];
+
+        await Assert.That(accountNamesByPicture.Values.Select(names => string.Join(", ", names.Order(StringComparer.Ordinal)))).IsEquivalentTo(expectedGroups);
     }
 
     [Test]
-    public async Task An_Icon_Which_The_Account_Does_Not_Select_Is_Not_Found()
+    public async Task An_Icon_Is_Found_When_The_User_Owns_It_And_Not_Otherwise()
     {
         await SeedAccounts();
 
-        Account accountWithIcon = (await QueryAccounts(account => account.Name == "KONGOR")).Single();
-        Account accountWithoutIcon = (await QueryAccounts(account => account.Name == "HOST")).Single();
+        Account account = (await QueryAccounts(account => account.Name == "GOPO")).Single();
+        Account accountOfTheSameUser = (await QueryAccounts(account => account.Name == "KONGOR")).Single();
+        Account accountOfAnotherUser = (await QueryAccounts(account => account.Name == "GUEST-01")).Single();
 
         HttpClient httpClient = webApplicationFactory.CreateClient();
 
-        using HttpResponseMessage otherSlotResponse = await httpClient.GetAsync(BuildIconPath(accountWithIcon.ID, slotID: 2));
-        using HttpResponseMessage noIconResponse = await httpClient.GetAsync(BuildIconPath(accountWithoutIcon.ID, slotID: 1));
+        // The Vault Shows Every Icon Which The User Owns, Whichever Of Them The Account Selects
+        using HttpResponseMessage ownedResponse = await httpClient.GetAsync(BuildIconPath(account.ID, GetSelectedSlotID(accountOfTheSameUser)));
+        using HttpResponseMessage notOwnedResponse = await httpClient.GetAsync(BuildIconPath(account.ID, GetSelectedSlotID(accountOfAnotherUser)));
+        using HttpResponseMessage noAccountResponse = await httpClient.GetAsync(BuildIconPath(accountID: 1_002_003, GetSelectedSlotID(account)));
 
         using (Assert.Multiple())
         {
-            await Assert.That(otherSlotResponse.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
-            await Assert.That(noIconResponse.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
-        }
-    }
-
-    [Test]
-    public async Task The_Seeded_Host_Accounts_Do_Not_Select_A_Custom_Icon()
-    {
-        await SeedAccounts();
-
-        List<Account> hostAccounts = await QueryAccounts(account => account.Type == AccountType.ServerHost);
-
-        using (Assert.Multiple())
-        {
-            await Assert.That(hostAccounts).IsNotEmpty();
-            await Assert.That(hostAccounts.SelectMany(account => account.SelectedStoreItems).Where(item => item.StartsWith("ai.custom_icon"))).IsEmpty();
+            await Assert.That(ownedResponse.StatusCode).IsEqualTo(HttpStatusCode.OK);
+            await Assert.That(notOwnedResponse.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+            await Assert.That(noAccountResponse.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
         }
     }
 
@@ -82,6 +83,12 @@ public sealed class CustomAccountIconTests(KONGORIntegrationWebApplicationFactor
     private static string BuildIconPath(int accountID, int slotID)
         => $"/icons/{accountID / 1_000_000}/{accountID % 1_000_000 / 1_000}/{accountID}/{slotID}.cai";
 
+    /// <summary>
+    ///     Returns the slot of the custom icon which the account selects, or 0 when it selects none, as the game client reads it.
+    /// </summary>
+    private static int GetSelectedSlotID(Account account)
+        => account.Icon.StartsWith("ai.custom_icon:") ? int.Parse(account.Icon.Split(':').Last()) : 0;
+
     private async Task SeedAccounts()
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
@@ -90,6 +97,7 @@ public sealed class CustomAccountIconTests(KONGORIntegrationWebApplicationFactor
 
         await SeedDataHandlers.SeedUsers(databaseContext, CancellationToken.None, NullLogger.Instance);
         await SeedDataHandlers.SeedAccountsAndClans(databaseContext, CancellationToken.None, NullLogger.Instance);
+        await SeedDataHandlers.SeedOperator(databaseContext, CancellationToken.None, NullLogger.Instance);
     }
 
     private async Task<List<Account>> QueryAccounts(Expression<Func<Account, bool>> predicate)

@@ -34,7 +34,7 @@ public static class SeedDataHandlers
 
             // TODO: Add All Upgrades (Including Missing Ones From PK Version Control); Maybe Scrape The Resources Again
 
-            OwnedStoreItems = [ "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward", "ma.Mastery Boost * 5555", "ma.Super Mastery Boost * 555" ]
+            OwnedStoreItems = [ "ai.custom_icon:1", "ai.custom_icon:2", "ai.custom_icon:3", "ai.custom_icon:4", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward", "ma.Mastery Boost * 5555", "ma.Super Mastery Boost * 555" ]
         };
 
         await context.Users.AddAsync(userAdministrator, cancellationToken);
@@ -55,7 +55,7 @@ public static class SeedDataHandlers
 
             // TODO: Add All Upgrades (Including Missing Ones From PK Version Control); Maybe Scrape The Resources Again
 
-            OwnedStoreItems = ["ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward", "ma.Mastery Boost * 5555", "ma.Super Mastery Boost * 555"]
+            OwnedStoreItems = ["ai.custom_icon:5", "ai.custom_icon:6", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward", "ma.Mastery Boost * 5555", "ma.Super Mastery Boost * 555"]
         };
 
         await context.Users.AddAsync(userGuest, cancellationToken);
@@ -96,6 +96,7 @@ public static class SeedDataHandlers
 
         await context.Clans.AddRangeAsync(clans, cancellationToken);
 
+        // The Number In The Code Of A Custom Icon Is The File Name Of Its Picture, In The "Resources/AccountIcons" Folder Of The Master Server
         Account systemAccount = new ()
         {
             Name = "KONGOR",
@@ -127,16 +128,16 @@ public static class SeedDataHandlers
                 TimestampJoinedClan = DateTimeOffset.UtcNow,
                 AscensionLevel = 666,
                 AutoConnectChatChannels = [.. ChatChannels.AllDefaultChannels, clan.GetChatChannelName()],
-                SelectedStoreItems = [ "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
+                SelectedStoreItems = [ subAccountName is "GOPO" ? "ai.custom_icon:2" : "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
             };
 
             await context.AddAsync(subAccount, cancellationToken);
         }
 
         // The Host Accounts Lead The Clans Which Have No Other Members, Which Keeps The Names And The Tags Of Those Clans From Being Taken By Players
-        (string Name, Clan Clan)[] hostAccounts = [ ("HOST", clanOpenSource), ("SERVER", clanGame) ];
+        (string Name, Clan Clan, string Icon)[] hostAccounts = [ ("HOST", clanOpenSource, "ai.custom_icon:3"), ("SERVER", clanGame, "ai.custom_icon:4") ];
 
-        foreach ((string hostAccountName, Clan hostAccountClan) in hostAccounts)
+        foreach ((string hostAccountName, Clan hostAccountClan, string hostAccountIcon) in hostAccounts)
         {
             Account hostAccount = new ()
             {
@@ -149,7 +150,7 @@ public static class SeedDataHandlers
                 TimestampJoinedClan = DateTimeOffset.UtcNow,
                 AscensionLevel = 666,
                 AutoConnectChatChannels = [ ChatChannels.ServerHostsChannel ],
-                SelectedStoreItems = [ "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
+                SelectedStoreItems = [ hostAccountIcon, "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
             };
 
             await context.AddAsync(hostAccount, cancellationToken);
@@ -170,7 +171,7 @@ public static class SeedDataHandlers
                 TimestampJoinedClan = DateTimeOffset.UtcNow,
                 AscensionLevel = 0,
                 AutoConnectChatChannels = [ ChatChannels.GuestsChannel, clan.GetChatChannelName() ],
-                SelectedStoreItems = [ "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
+                SelectedStoreItems = [ iterator is 0 ? "ai.custom_icon:5" : "ai.custom_icon:6", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
             };
 
             await context.AddAsync(guestAccount, cancellationToken);
@@ -361,6 +362,7 @@ public static class SeedDataHandlers
         {
             EmailAddress = operatorEmailAddress,
             Role = roleCustodian,
+            OwnedStoreItems = [ "ai.custom_icon:7", "ai.Default Icon", "cc.white", "t.Standard" ],
             SRPPasswordSalt = "81c278a3ed03cf4549e787feac5ffe1d051029e15159b1cf0b087b4f8a85cb69",
             SRPPasswordHash = "bfad34f4dc65064dcae6e2064e12d63b299909b6c0cdb33306a91f26bb624e35",
             PBKDF2PasswordHash = "AQAAAAIAAYagAAAAECx4DCy3qYARlevpaVUJXy28QyvXDcQiJZ1KOSx547WDLBV0pdx2MX5m+Pe3xhtQAg=="
@@ -374,7 +376,8 @@ public static class SeedDataHandlers
             User = userOperator,
             Type = AccountType.ServerHost,
             IsMain = true,
-            AutoConnectChatChannels = [ ChatChannels.ServerHostsChannel ]
+            AutoConnectChatChannels = [ ChatChannels.ServerHostsChannel ],
+            SelectedStoreItems = [ "ai.custom_icon:7", "cc.white", "t.Standard" ]
         };
 
         await context.AddAsync(accountOperator, cancellationToken);

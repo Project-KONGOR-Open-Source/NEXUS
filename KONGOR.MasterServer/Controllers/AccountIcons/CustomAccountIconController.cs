@@ -7,29 +7,28 @@ namespace KONGOR.MasterServer.Controllers.AccountIcons;
 public class CustomAccountIconController(MerrickContext databaseContext) : ControllerBase
 {
     /// <summary>
-    ///     The pictures of the seeded accounts by file name, which is the account's name, or "GUEST" for every guest account.
+    ///     The pictures of the seeded accounts by slot, which is the name of the file.
     /// </summary>
-    private static readonly Dictionary<string, string> PicturePaths = Directory
-        .EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "Resources", "AccountIcons"), "*.png")
-        .ToDictionary(path => Path.GetFileNameWithoutExtension(path), StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<int, string> PicturePaths = Directory
+        .EnumerateFiles(Path.Combine(AppContext.BaseDirectory, "Resources", "AccountIcons"), "*.cai")
+        .ToDictionary(path => int.Parse(Path.GetFileNameWithoutExtension(path)));
 
     private MerrickContext MerrickContext { get; } = databaseContext;
 
     /// <summary>
-    ///     Returns the picture of a custom icon which the account selects, or 404 when the account does not select that icon.
+    ///     Returns the picture of a custom icon which the account's user owns, or 404 when the user does not own that icon.
     ///     The game client splits the account's ID into two folders in front of the ID itself, and accepts a PNG picture whatever the extension says.
     /// </summary>
     // TODO: Serve The Icons Which Players Upload, Once Players Can Upload Icons
     [HttpGet("icons/{millions:int}/{thousands:int}/{accountID:int}/{slotID:int}.cai", Name = "Custom Account Icon")]
     public async Task<IActionResult> GetCustomAccountIcon(int accountID, int slotID)
     {
-        Account? account = await MerrickContext.Accounts.AsNoTracking().SingleOrDefaultAsync(account => account.ID == accountID);
+        List<string>? ownedStoreItems = await MerrickContext.Accounts.Where(account => account.ID == accountID)
+            .Select(account => account.User.OwnedStoreItems).SingleOrDefaultAsync();
 
-        if (account is null || account.SelectedStoreItems.Contains($"ai.custom_icon:{slotID}") is false)
+        if (ownedStoreItems is null || ownedStoreItems.Contains($"ai.custom_icon:{slotID}") is false)
             return NotFound();
 
-        string pictureName = account.Type is AccountType.Guest ? "GUEST" : account.Name;
-
-        return PicturePaths.TryGetValue(pictureName, out string? picturePath) ? PhysicalFile(picturePath, "image/png") : NotFound();
+        return PicturePaths.TryGetValue(slotID, out string? picturePath) ? PhysicalFile(picturePath, "image/png") : NotFound();
     }
 }
