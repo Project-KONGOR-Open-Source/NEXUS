@@ -302,8 +302,6 @@ public class MatchmakingGroup
             return this;
         }
 
-        previousGroup?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
-
         MatchmakingGroupMember newMember = new (session)
         {
             Slot = Convert.ToByte(Members.Count + 1),
@@ -316,8 +314,10 @@ public class MatchmakingGroup
             GameModeAccess = string.Empty
         };
 
-        // The Statistics Are Loaded Before The Player Joins, So That The Group Is Checked, Changed, And Updated In One Step
+        // The Statistics Are Loaded Before The Player Leaves Their Previous Group And Joins This One, So That A Failure Changes Neither Group, And This Group Is Checked, Changed, And Updated In One Step
         await LoadMemberStatistics(merrick, [.. Members, newMember]);
+
+        previousGroup?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
         if (TryAddMember(newMember) is { } lateRefusal)
             RefuseJoin(session, lateRefusal);
