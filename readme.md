@@ -254,8 +254,8 @@ netsh int ipv4 show excludedportrange protocol=tcp
 net stop winnat
 
 # Reserve HTTP Services Ports
-netsh int ipv4 delete excludedportrange protocol=tcp startport=5550 numberofports=8 store=persistent
-netsh int ipv4 add excludedportrange protocol=tcp startport=5550 numberofports=8 store=persistent
+netsh int ipv4 delete excludedportrange protocol=tcp startport=5550 numberofports=9 store=persistent
+netsh int ipv4 add excludedportrange protocol=tcp startport=5550 numberofports=9 store=persistent
 
 # Reserve TCP Server Ports
 netsh int ipv4 delete excludedportrange protocol=tcp startport=11031 numberofports=3 store=persistent

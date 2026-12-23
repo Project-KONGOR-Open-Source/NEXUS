@@ -4,7 +4,7 @@
         "KONGOR.MasterServer Development": {
             "commandName": "Project",
             "launchBrowser": true,
-            "applicationUrl": "http://0.0.0.0:5555",
+            "applicationUrl": "http://0.0.0.0:5555;https://0.0.0.0:5558",
             "launchUrl": "swagger",
             "environmentVariables": {
                 "ASPNETCORE_ENVIRONMENT": "Development",

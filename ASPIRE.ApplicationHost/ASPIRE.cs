@@ -138,6 +138,7 @@ public class ASPIRE
         // Add Master Server Project
         builder.AddProject<KONGOR>("master-server", builder.Environment.IsProduction() ? "KONGOR.MasterServer Production" : "KONGOR.MasterServer Development")
             .WithEndpoint("http", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
+            .WithEndpoint("https", endpoint => endpoint.IsProxied = false, createIfNotExists: false) // Likewise, But Only Where The Launch Profile Has An HTTPS Address, Because In Production The Gateway Terminates TLS
             .WithReference(database, connectionName: "MERRICK").WaitFor(database) // Connect To SQL Server Database And Wait For It To Start
             .WithReference(distributedCache, connectionName: "DISTRIBUTED-CACHE").WaitFor(distributedCache) // Connect To Distributed Cache And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server

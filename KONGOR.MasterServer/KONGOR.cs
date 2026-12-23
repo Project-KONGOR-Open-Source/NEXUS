@@ -191,9 +191,9 @@ public class KONGOR
 
         /*
             Service-Wide HTTP-To-HTTPS Redirection By Means Of "application.UseHttpsRedirection()" Is Not Used Here
-            The Game Client, Match Servers, And Match Server Manager Communicate Over Plain HTTP And Do Not Follow Redirects, So A Blanket Redirect Would Only Break Them
+            The Game Client, Match Servers, And Match Server Manager Communicate Over Plain HTTP Unless They Are Told To Use HTTPS, And Do Not Follow Redirects, So A Blanket Redirect Would Only Break Them
             This Service Always Listens On HTTP And Honours The Forwarded "X-Forwarded-Proto" Scheme
-            TLS, Where It Is Used, Is Terminated By The Fronting Gateway Rather Than By This Service (That Gateway Is A Separate Host In Production, And The Local Machine In Development)
+            TLS, Where It Is Used, Is Terminated By The Fronting Gateway In Production, And By This Service With The Development Certificate In Development
         */
 
         // Add Security Headers Middleware
