@@ -69,12 +69,18 @@ public sealed class CustomAccountIconTests(KONGORIntegrationWebApplicationFactor
         }
     }
 
+    // The Gateway Ends HTTPS And Forwards The Request Over Plain HTTP, With The Scheme Which The Client Used In A Header
     [Test]
-    public async Task A_Log_In_Sends_The_Address_Which_The_Client_Used_As_The_Address_Of_The_Icons()
+    [Arguments("http://localhost", null, "http://localhost")]
+    [Arguments("https://localhost", null, "https://localhost")]
+    [Arguments("http://localhost", "https", "https://localhost")]
+    public async Task A_Log_In_Sends_The_Address_Which_The_Client_Used_As_The_Address_Of_The_Icons(string requestedAddress, string? forwardedScheme, string expectedAddress)
     {
-        SRPAuthenticationData authentication = await new SRPAuthenticationService(webApplicationFactory).AuthenticateWithSRP("icons@kongor.net", "IconViewer", "MyP@ssw0rd!");
+        webApplicationFactory.ClientOptions.BaseAddress = new Uri(requestedAddress);
 
-        await Assert.That(authentication.CustomIconAddress).IsEqualTo(webApplicationFactory.CreateClient().BaseAddress?.GetLeftPart(UriPartial.Authority));
+        SRPAuthenticationData authentication = await new SRPAuthenticationService(webApplicationFactory).AuthenticateWithSRP("icons@kongor.net", "IconViewer", "MyP@ssw0rd!", forwardedScheme: forwardedScheme);
+
+        await Assert.That(authentication.CustomIconAddress).IsEqualTo(expectedAddress);
     }
 
     /// <summary>

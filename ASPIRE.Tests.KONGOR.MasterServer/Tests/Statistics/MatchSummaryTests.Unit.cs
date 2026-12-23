@@ -32,7 +32,7 @@ public sealed class MatchSummaryTests_Unit
             MatchDataHelper.BuildParticipant(accountID: 2, accountName: "PlayerTwo", groupNumber: -1)
         ];
 
-        MatchSummary summary = new (matchStatistics, participants, matchInformation);
+        MatchSummary summary = new (matchStatistics, participants, matchInformation, requestScheme: "http");
 
         await Assert.That(summary.WinningTeam).IsEqualTo("0");
     }
@@ -50,7 +50,7 @@ public sealed class MatchSummaryTests_Unit
             MatchDataHelper.BuildParticipant(accountID: 2, accountName: "Loser", groupNumber: -1, loss: 1)
         ];
 
-        MatchSummary summary = new (matchStatistics, participants, matchInformation);
+        MatchSummary summary = new (matchStatistics, participants, matchInformation, requestScheme: "http");
 
         await Assert.That(summary.WinningTeam).IsEqualTo("1");
     }

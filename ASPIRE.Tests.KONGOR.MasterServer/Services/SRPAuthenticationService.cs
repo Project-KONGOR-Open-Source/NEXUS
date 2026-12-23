@@ -73,17 +73,17 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
     /// <summary>
     ///     Creates an account and then performs the complete SRP authentication flow against it.
     /// </summary>
-    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null)
+    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null, string? forwardedScheme = null)
     {
         (Account account, string _) = await CreateAccountWithSRPCredentials(emailAddress, accountName, password);
 
-        return await PerformFullAuthentication(account, password, userAgent, systemInformation, systemInformationHashes);
+        return await PerformFullAuthentication(account, password, userAgent, systemInformation, systemInformationHashes, forwardedScheme);
     }
 
     /// <summary>
     ///     Performs the complete SRP authentication flow without creating an account first.
     /// </summary>
-    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null)
+    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null, string? forwardedScheme = null)
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 
@@ -100,6 +100,9 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
 
         // The Game Client's User Agent, At The Distributions' Version, Unless A Test Names Another
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", userAgent ?? $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
+
+        if (forwardedScheme is not null)
+            httpClient.DefaultRequestHeaders.Add("X-Forwarded-Proto", forwardedScheme);
 
         SrpParameters parameters = SrpParameters.Create<System.Security.Cryptography.SHA256>
             (SRPAuthenticationSessionDataStageOne.SafePrimeNumber, SRPAuthenticationSessionDataStageOne.MultiplicativeGroupGenerator);

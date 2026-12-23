@@ -757,7 +757,7 @@ public partial class ClientRequesterController
         if (matchInformation is null)
             return new NotFoundObjectResult("Match Information Not Found");
 
-        MatchSummary matchSummary = new (matchStatistics, allPlayerStatistics, matchInformation);
+        MatchSummary matchSummary = new (matchStatistics, allPlayerStatistics, matchInformation, Request.Scheme);
 
         List<int> otherPlayerAccountIDs = [.. allPlayerStatistics.Select(statistics => statistics.AccountID).Where(id => id != account.ID)];
 
