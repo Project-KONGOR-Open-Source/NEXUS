@@ -19,7 +19,12 @@ public static class ServiceExtensions
         builder.Services.ConfigureHttpClientDefaults(http =>
         {
             // Turn on resilience by default
-            http.AddStandardResilienceHandler();
+            http.AddStandardResilienceHandler(options =>
+            {
+                // A Service Which Refuses One Client Its Requests Still Serves The Others, So The Refusal Is Passed On At Once Rather Than Being Repeated Or Counted As An Outage
+                options.Retry.ShouldHandle = arguments => ValueTask.FromResult(IsOutage(arguments.Outcome));
+                options.CircuitBreaker.ShouldHandle = arguments => ValueTask.FromResult(IsOutage(arguments.Outcome));
+            });
 
             // Turn on service discovery by default
             http.AddServiceDiscovery();
@@ -33,6 +38,9 @@ public static class ServiceExtensions
 
         return builder;
     }
+
+    private static bool IsOutage(Outcome<HttpResponseMessage> outcome)
+        => HttpClientResiliencePredicates.IsTransient(outcome) && outcome.Result?.StatusCode is not HttpStatusCode.TooManyRequests;
 
     public static TBuilder ConfigureOpenTelemetry<TBuilder>(this TBuilder builder) where TBuilder : IHostApplicationBuilder
     {

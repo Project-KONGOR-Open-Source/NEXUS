@@ -7,7 +7,7 @@ namespace ASPIRE.Common.Extensions.Services;
 public static class RateLimiterExtensions
 {
     /// <summary>
-    ///     Limits the requests of each client, and then the requests of all clients together, across every endpoint which is not exempt.
+    ///     Limits the requests of each client, and then the requests of all clients together, across every endpoint, including the health checks, which anyone can request too.
     /// </summary>
     /// <param name="options">The rate limiter's options.</param>
     /// <param name="requestsPerMinutePerClient">How many requests one client may send in a minute.</param>
