@@ -179,11 +179,7 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        (_, int inviterID, string inviterName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
-
-        await ChatTestData.SeedClanMember(host.Services, inviterID);
-
-        ConnectedPlayer inviter = new (inviterID, inviterName, await host.ConnectAndAuthenticateClientAsync(inviterID, inviterName, inviterCookie, "127.0.0.1"));
+        ConnectedPlayer inviter = await ConnectClanLeader(host);
         ConnectedPlayer invitee = (await ConnectPlayers(host, count: 1)).Single();
 
         try
@@ -221,20 +217,12 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        (_, int inviterID, string inviterName, string inviterCookie) = await ChatTestData.SeedPlayer(host);
-
-        await ChatTestData.SeedClanMember(host.Services, inviterID);
-
-        ConnectedPlayer inviter = new (inviterID, inviterName, await host.ConnectAndAuthenticateClientAsync(inviterID, inviterName, inviterCookie, "127.0.0.1"));
+        ConnectedPlayer inviter = await ConnectClanLeader(host);
         ConnectedPlayer invitee = (await ConnectPlayers(host, count: 1)).Single();
 
         try
         {
-            await ChatTestProtocol.WriteFrame(inviter.Stream, ChatTestProtocol.BuildClanInvite(invitee.AccountName));
-
-            await Assert.That(await ChatTestProtocol.ReadUntilCommand(invitee.Stream, ChatProtocol.Command.CHAT_CMD_CLAN_ADD_MEMBER, FrameTimeout)).IsNotNull();
-
-            await AcceptInvites([invitee]);
+            await JoinClan(inviter, invitee);
 
             await Assert.That(await ChatTestProtocol.ReadUntilCommand(inviter.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout)).IsNotNull();
 
@@ -251,6 +239,197 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         {
             Disconnect([inviter, invitee]);
         }
+    }
+
+    [Test]
+    public async Task A_Player_Who_Joins_A_Clan_Is_Told_Which_Clan_They_Joined()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        ConnectedPlayer inviter = await ConnectClanLeader(host);
+        ConnectedPlayer invitee = (await ConnectPlayers(host, count: 1)).Single();
+
+        try
+        {
+            await JoinClan(inviter, invitee);
+
+            ChatBuffer? notification = await ChatTestProtocol.ReadUntilCommand(invitee.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout);
+
+            await AssertTellsPlayerTheirClan(notification, invitee, inviter.Session.Account.Clan);
+        }
+
+        finally
+        {
+            Disconnect([inviter, invitee]);
+        }
+    }
+
+    [Test]
+    public async Task The_Other_Members_Of_A_Clan_Know_A_New_Member_Before_They_Are_Told_Who_Joined()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        ConnectedPlayer inviter = await ConnectClanLeader(host);
+        ConnectedPlayer invitee = (await ConnectPlayers(host, count: 1)).Single();
+
+        try
+        {
+            // The Game Client Joins The Channel Of Its Player's Clan After It Connects
+            await ChatTestProtocol.WriteFrame(inviter.Stream, ChatTestProtocol.BuildJoinChannel($"{inviter.Session.Account.Clan?.GetChatChannelName()}"));
+
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(inviter.Stream, ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL, FrameTimeout)).IsNotNull();
+
+            await JoinClan(inviter, invitee);
+
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(inviter.Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout);
+
+            (ushort lastCommand, ChatBuffer notification) = frames.Last();
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(lastCommand).IsEqualTo(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
+                await Assert.That(notification.ReadInt32()).IsEqualTo(invitee.AccountID);
+
+                // The Game Client Takes Anything Behind The Account's ID For The Next Command, And Disconnects If There Is No Such Command
+                await Assert.That(notification.Size - notification.Offset).IsEqualTo(0);
+
+                await Assert.That(frames.SelectMany(ReadPlayersInChannel)).Contains(invitee.AccountID);
+            }
+        }
+
+        finally
+        {
+            Disconnect([inviter, invitee]);
+        }
+    }
+
+    [Test]
+    public async Task The_Founders_Of_A_Clan_Know_Each_Other_Before_They_Are_Told_Which_Clan_They_Joined()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, count: 5);
+
+        try
+        {
+            await RequestClan(players[0], NewClanTag(), [.. players.Skip(1).Select(player => player.AccountName)]);
+            await WaitForInvites(players.Skip(1));
+            await AcceptInvites(players.Skip(1));
+
+            foreach (ConnectedPlayer player in players)
+            {
+                bool isFounder = player == players[0];
+
+                List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(player.Stream,
+                    isFounder ? ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_COMPLETE : ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout);
+
+                ChatBuffer notification = frames.Last().Frame;
+
+                // The Founder Gets Both Commands In One Frame
+                if (isFounder)
+                    await Assert.That((ushort) notification.ReadInt16()).IsEqualTo(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
+
+                await AssertTellsPlayerTheirClan(notification, player, players[0].Session.Account.Clan);
+
+                await Assert.That(frames.SelectMany(ReadPlayersInChannel).Distinct()).IsEquivalentTo(players.Select(founder => founder.AccountID));
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    /// <summary>
+    ///     Reads the notification in the shape in which the game client reads the one about its own player ("CChatManager::HandleNewClanMember").
+    /// </summary>
+    private static async Task AssertTellsPlayerTheirClan(ChatBuffer? notification, ConnectedPlayer player, Clan? clan)
+    {
+        await Assert.That(notification).IsNotNull();
+        await Assert.That(clan).IsNotNull();
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(notification?.ReadInt32()).IsEqualTo(player.AccountID);
+            await Assert.That(notification?.ReadInt32()).IsEqualTo(clan?.ID);
+            await Assert.That(notification?.ReadString()).IsEqualTo(clan?.Name);
+            await Assert.That(notification?.ReadString()).IsEqualTo(clan?.Tag);
+            await Assert.That(notification?.Size - notification?.Offset).IsEqualTo(0);
+        }
+    }
+
+    /// <summary>
+    ///     Reads the account IDs of the players whom a frame makes known to the game client, because they are in a channel which its player joins, or join one which its player is in.
+    /// </summary>
+    private static List<int> ReadPlayersInChannel((ushort Command, ChatBuffer Frame) frame)
+    {
+        List<int> accountIDs = [];
+
+        if (frame.Command is ChatProtocol.Command.CHAT_CMD_JOINED_CHANNEL)
+        {
+            frame.Frame.ReadInt32();  // Channel ID
+            frame.Frame.ReadString(); // Member Account Name
+
+            accountIDs.Add(frame.Frame.ReadInt32());
+        }
+
+        if (frame.Command is ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL)
+        {
+            frame.Frame.ReadString(); // Channel Name
+            frame.Frame.ReadInt32();  // Channel ID
+            frame.Frame.ReadInt8();   // Channel Flags
+            frame.Frame.ReadString(); // Channel Topic
+
+            int administratorCount = frame.Frame.ReadInt32();
+
+            for (int index = 0; index < administratorCount; index++)
+            {
+                frame.Frame.ReadInt32(); // Administrator Account ID
+                frame.Frame.ReadInt8();  // Channel Administrator Level
+            }
+
+            int memberCount = frame.Frame.ReadInt32();
+
+            for (int index = 0; index < memberCount; index++)
+            {
+                frame.Frame.ReadString(); // Member Account Name
+
+                accountIDs.Add(frame.Frame.ReadInt32());
+
+                frame.Frame.ReadInt8();   // Connection Status
+                frame.Frame.ReadInt8();   // Channel Administrator Level
+                frame.Frame.ReadString(); // Chat Symbol
+                frame.Frame.ReadString(); // Name Colour
+                frame.Frame.ReadString(); // Account Icon
+                frame.Frame.ReadInt32();  // Ascension Level
+            }
+        }
+
+        return accountIDs;
+    }
+
+    /// <summary>
+    ///     Connects a new player who leads a clan, which has to exist before they connect, because the handshake loads it.
+    /// </summary>
+    private static async Task<ConnectedPlayer> ConnectClanLeader(ChatServerHost host)
+    {
+        (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        await ChatTestData.SeedClanMember(host.Services, accountID);
+
+        return new ConnectedPlayer(accountID, accountName, await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, "127.0.0.1"));
+    }
+
+    /// <summary>
+    ///     Invites the invitee to the inviter's clan, and accepts the invite.
+    /// </summary>
+    private static async Task JoinClan(ConnectedPlayer inviter, ConnectedPlayer invitee)
+    {
+        await ChatTestProtocol.WriteFrame(inviter.Stream, ChatTestProtocol.BuildClanInvite(invitee.AccountName));
+
+        await WaitForInvites([invitee]);
+        await AcceptInvites([invitee]);
     }
 
     private static async Task<List<ConnectedPlayer>> ConnectPlayers(ChatServerHost host, int count)

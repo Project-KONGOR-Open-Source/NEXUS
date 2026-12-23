@@ -56,25 +56,33 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         session.Account.Clan = clan;
         session.Account.ClanTier = ClanTier.Member;
 
-        // Broadcast New Member To All Online Clan Members
+        // Join The New Member To The Clan Chat Channel, As Is Done For The Founding Members On Clan Creation
+        // This Comes Before The Notifications, Because A Game Client Ignores A New Clan Member Whom It Does Not Know Yet, And The Channel Is What Makes Them Known
+        ChatChannel clanChannel = ChatChannel.GetOrCreate(session, clan.GetChatChannelName());
+
+        clanChannel.Join(session);
+
+        // Tell The New Member Which Clan They Joined
+        ChatBuffer joinedClan = new ();
+
+        WriteJoinedClan(joinedClan, session.Account.ID, clan);
+
+        session.Send(joinedClan);
+
+        // Tell The Other Online Clan Members Who Joined
+        // The Game Client Reads Only The Account ID Here, And Takes Anything After It For The Next Command
         ChatBuffer broadcast = new ();
 
         broadcast.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
         broadcast.WriteInt32(session.Account.ID);
-        broadcast.WriteString(session.Account.Name);
 
-        foreach (Account clanMember in clan.Members)
+        foreach (Account clanMember in clan.Members.Where(member => member.ID != session.Account.ID))
         {
             ClientChatSession? memberSession = Context.ClientChatSessions.Values
                 .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
 
             memberSession?.Send(broadcast);
         }
-
-        // Join The New Member To The Clan Chat Channel, As Is Done For The Founding Members On Clan Creation
-        ChatChannel clanChannel = ChatChannel.GetOrCreate(session, clan.GetChatChannelName());
-
-        clanChannel.Join(session);
     }
 
     /// <summary>
@@ -161,68 +169,46 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
             return;
         }
 
-        // Update In-Memory Sessions And Send Notifications
+        // Update In-Memory Sessions
+        List<ClientChatSession> foundingSessions = [.. Context.ClientChatSessions.Values
+            .Where(chatSession => chatSession.Account.ID == creation.FounderAccountID || creation.TargetAccountIDs.Contains(chatSession.Account.ID))];
 
-        // Founder
-        ClientChatSession? founderSession = Context.ClientChatSessions.Values
-            .SingleOrDefault(chatSession => chatSession.Account.ID == creation.FounderAccountID);
-
-        if (founderSession is not null)
+        foreach (ClientChatSession foundingSession in foundingSessions)
         {
-            founderSession.Account.Clan = newClan;
-            founderSession.Account.ClanTier = ClanTier.Leader;
-
-            ChatBuffer complete = new ();
-
-            complete.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_COMPLETE);
-            complete.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
-            complete.WriteInt32(creation.FounderAccountID);
-            complete.WriteInt32(newClan.ID);
-            complete.WriteString(newClan.Name);
-            complete.WriteString(newClan.Tag);
-
-            founderSession.Send(complete);
-        }
-
-        // Founding Members
-        for (int index = 0; index < creation.TargetAccountIDs.Length; index++)
-        {
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == creation.TargetAccountIDs[index]);
-
-            if (memberSession is null)
-                continue;
-
-            memberSession.Account.Clan = newClan;
-            memberSession.Account.ClanTier = ClanTier.Officer;
-
-            ChatBuffer memberNotification = new ();
-
-            memberNotification.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
-            memberNotification.WriteInt32(creation.TargetAccountIDs[index]);
-            memberNotification.WriteInt32(newClan.ID);
-            memberNotification.WriteString(newClan.Name);
-            memberNotification.WriteString(newClan.Tag);
-
-            memberSession.Send(memberNotification);
+            foundingSession.Account.Clan = newClan;
+            foundingSession.Account.ClanTier = foundingSession.Account.ID == creation.FounderAccountID ? ClanTier.Leader : ClanTier.Officer;
         }
 
         // Join The Clan Channel
-        ChatChannel clanChannel = ChatChannel.GetOrCreate(
-            founderSession ?? Context.ClientChatSessions.Values.Single(chatSession => chatSession.Account.ID == creation.TargetAccountIDs[0]),
-            newClan.GetChatChannelName());
+        // This Comes Before The Notifications, So That Every Game Client Knows The Other Founding Members When It Requests The Clan's Members, And Does Not List Them As Offline
+        foreach (ClientChatSession foundingSession in foundingSessions)
+            ChatChannel.GetOrCreate(foundingSession, newClan.GetChatChannelName()).Join(foundingSession);
 
-        if (founderSession is not null)
-            clanChannel.Join(founderSession);
-
-        for (int index = 0; index < creation.TargetAccountIDs.Length; index++)
+        // Send Notifications
+        foreach (ClientChatSession foundingSession in foundingSessions)
         {
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == creation.TargetAccountIDs[index]);
+            ChatBuffer notification = new ();
 
-            if (memberSession is not null)
-                clanChannel.Join(memberSession);
+            if (foundingSession.Account.ID == creation.FounderAccountID)
+                notification.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_COMPLETE);
+
+            WriteJoinedClan(notification, foundingSession.Account.ID, newClan);
+
+            foundingSession.Send(notification);
         }
+    }
+
+    /// <summary>
+    ///     Writes the notification which tells a player that they have joined the clan.
+    ///     The game client then requests the clan's members from the master server.
+    /// </summary>
+    private static void WriteJoinedClan(ChatBuffer buffer, int accountID, Clan clan)
+    {
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER);
+        buffer.WriteInt32(accountID);  // Account ID
+        buffer.WriteInt32(clan.ID);    // Clan ID
+        buffer.WriteString(clan.Name); // Clan Name
+        buffer.WriteString(clan.Tag);  // Clan Tag
     }
 
     /// <summary>
