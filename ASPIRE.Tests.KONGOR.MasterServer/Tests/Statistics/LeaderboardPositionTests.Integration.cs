@@ -66,6 +66,16 @@ public sealed class LeaderboardPositionTests_Integration(KONGORIntegrationWebApp
     }
 
     [Test]
+    public async Task A_Disabled_Account_Is_Not_Counted()
+    {
+        await SeedStatistics("Leaderboard1", AccountStatisticsType.Matchmaking, 2100, CompletedPlacementMatches, AccountType.Disabled);
+
+        AccountStatistics statistics = await SeedStatistics("Leaderboard2", AccountStatisticsType.Matchmaking, 1950, CompletedPlacementMatches);
+
+        await Assert.That(await GetLeaderboardPosition(statistics)).IsEqualTo(1);
+    }
+
+    [Test]
     [Arguments(AccountStatisticsType.Public)]
     [Arguments(AccountStatisticsType.MidWars)]
     public async Task A_Player_Of_A_Game_Type_Without_A_Season_Has_No_Position(AccountStatisticsType type)
@@ -77,9 +87,9 @@ public sealed class LeaderboardPositionTests_Integration(KONGORIntegrationWebApp
     }
 
     /// <summary>
-    ///     Seeds an account whose statistics row of the given type has the given rating and placement match results, and returns that row.
+    ///     Seeds an account of the given account type whose statistics row of the given type has the given rating and placement match results, and returns that row.
     /// </summary>
-    private async Task<AccountStatistics> SeedStatistics(string accountName, AccountStatisticsType type, double skillRating, string? placementMatchesData)
+    private async Task<AccountStatistics> SeedStatistics(string accountName, AccountStatisticsType type, double skillRating, string? placementMatchesData, AccountType accountType = AccountType.Legacy)
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 
@@ -96,7 +106,7 @@ public sealed class LeaderboardPositionTests_Integration(KONGORIntegrationWebApp
             PBKDF2PasswordHash = new string('0', 84)
         };
 
-        Account account = new () { Name = accountName, User = user, IsMain = true };
+        Account account = new () { Name = accountName, Type = accountType, User = user, IsMain = true };
 
         user.Accounts.Add(account);
 
