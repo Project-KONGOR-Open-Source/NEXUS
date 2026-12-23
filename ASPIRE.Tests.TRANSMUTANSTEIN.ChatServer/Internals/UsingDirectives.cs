@@ -8,6 +8,8 @@ global using ASPIRE.Tests.Utilities.Logging;
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Infrastructure;
 global using ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Utilities.Matchmaking;
 
+global using KONGOR.MasterServer.Configuration;
+global using KONGOR.MasterServer.Configuration.Matchmaking;
 global using KONGOR.MasterServer.Extensions.Cache;
 global using KONGOR.MasterServer.Handlers.SRP;
 global using KONGOR.MasterServer.Helpers.Stats;
