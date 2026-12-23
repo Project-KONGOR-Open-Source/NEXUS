@@ -582,6 +582,17 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildMatchIDResult(ChatProtocol.MatchIDResult result)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_MATCH_ID_RESULT);
+        buffer.WriteInt8((byte) result); // Result
+        buffer.WriteInt32(500);          // Request Time In Milliseconds
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildWhisper(string targetName, string message)
     {
         ChatBuffer buffer = new ();
@@ -670,6 +681,33 @@ internal static class ChatTestProtocol
         buffer.WriteInt8(0);                  // Match Fidelity
         buffer.WriteInt8(1);                  // Bot Difficulty
         buffer.WriteBool(false);              // Randomise Bots
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupTypeChange(ChatProtocol.TMMType groupType)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_CHANGE_GROUP_TYPE);
+        buffer.WriteInt8((byte) groupType);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGameOptionUpdate()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GAME_OPTION_UPDATE);
+        buffer.WriteInt8((byte) ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL); // Game Type
+        buffer.WriteString("caldavar");                                                  // Map Name
+        buffer.WriteString("ap");                                                        // Game Modes
+        buffer.WriteString("USE");                                                       // Game Regions
+        buffer.WriteBool(true);                                                          // Ranked
+        buffer.WriteInt8(0);                                                             // Match Fidelity
+        buffer.WriteInt8(1);                                                             // Bot Difficulty
+        buffer.WriteBool(false);                                                         // Randomise Bots
 
         return buffer;
     }

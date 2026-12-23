@@ -14,6 +14,14 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
 
         if (matchServer is null)
         {
+            // A Match Server Which Shuts Down Sends A Last IDLE Or SLEEPING Status, Which Its "shutdown" Request To The Master Server Can Overtake, So That Its Registration Is Already Gone
+            if (requestData.ServerID == session.Metadata?.ServerID && requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_IDLE or ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING)
+            {
+                Log.Information(@"The Status Update ""{Status}"" Of Match Server ID ""{MatchServerID}"" Was Ignored, Because Its Registration Was Already Gone, As It Can Be When A Match Server Shuts Down", requestData.Status, requestData.ServerID);
+
+                return;
+            }
+
             string? remoteEndPoint = session.RemoteEndPoint?.ToString();
 
             Log.Error(@"[BUG] Received Status Update For Unknown Match Server ID ""{MatchServerID}""" + Environment.NewLine + @"RemoteEndPoint: ""{RemoteEndPoint}"", Name: ""{MatchServerName}"", Address: ""{MatchServerAddress}:{MatchServerPort}"", HostName: ""{MatchServerHostName}"", MatchID: ""{MatchID}"", SlaveID: ""{SlaveID}"", Status: {Status}",
