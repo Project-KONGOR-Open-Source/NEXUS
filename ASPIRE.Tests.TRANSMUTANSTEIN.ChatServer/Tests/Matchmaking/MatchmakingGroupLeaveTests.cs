@@ -40,4 +40,36 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
                 await Assert.That(await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, FrameTimeout)).IsNotNull();
         }
     }
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Leader_Who_Moves_To_Another_Group_Is_Not_Told_That_They_Left_Their_Own(bool createsGroup)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+        using ConnectedParty otherParty = await ConnectedParty.Seed(host, memberCount: 1);
+
+        ConnectedPlayer leader = party.Players[0];
+
+        await ChatTestProtocol.WriteFrame(leader.Stream, createsGroup
+            ? ChatTestProtocol.BuildGroupCreate(ChatProtocol.TMMType.TMM_TYPE_PVP)
+            : ChatTestProtocol.BuildGroupJoin(otherParty.Players[0].AccountName));
+
+        await ChatTestProtocol.WriteFrame(leader.Stream, ChatTestProtocol.BuildPing());
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(leader.Stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, FrameTimeout);
+
+        List<ChatProtocol.TMMUpdateType> updates = [.. frames
+            .Where(frame => frame.Command is ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE)
+            .Select(frame => (ChatProtocol.TMMUpdateType) frame.Frame.ReadInt8())];
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(updates).IsNotEmpty();
+            await Assert.That(updates).DoesNotContain(ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP);
+            await Assert.That(MatchmakingService.GetMatchmakingGroup(leader.AccountID)).IsNotEqualTo(party.Group);
+        }
+    }
 }

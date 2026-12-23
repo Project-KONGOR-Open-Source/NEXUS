@@ -201,7 +201,7 @@ public class MatchmakingGroup
 
         if (existingGroup is not null)
         {
-            existingGroup.RemoveMember(session.Account.ID);
+            existingGroup.RemoveMember(session.Account.ID, notifyRemovedMember: false);
         }
 
         MatchmakingGroupMember member = new (session)
@@ -302,7 +302,7 @@ public class MatchmakingGroup
             return this;
         }
 
-        previousGroup?.RemoveMember(session.Account.ID);
+        previousGroup?.RemoveMember(session.Account.ID, notifyRemovedMember: false);
 
         MatchmakingGroupMember newMember = new (session)
         {
