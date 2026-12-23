@@ -23,11 +23,19 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
             string clanTag = NewClanTag();
 
             await RequestClan(players[0], clanTag, [.. players.Skip(1).Select(player => player.AccountName)]);
+            await WaitForInvites(players.Skip(1));
             await AcceptInvites(players.Skip(1));
 
             ChatBuffer? complete = await ChatTestProtocol.ReadUntilCommand(players[0].Stream, ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_COMPLETE, FrameTimeout);
 
             await Assert.That(complete).IsNotNull();
+
+            // The Last Members Accept At The Same Time, And Only One Of Them May Create The Clan, Because A Second Attempt Fails And Tells The Founder So
+            await ChatTestProtocol.WriteFrame(players[0].Stream, ChatTestProtocol.BuildPing());
+
+            List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(players[0].Stream, ChatProtocol.Bidirectional.NET_CHAT_PONG, FrameTimeout);
+
+            await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_CLAN)).IsFalse();
 
             List<Account> members = await ReadClanMembers(host, clanTag);
 
@@ -91,7 +99,7 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
             string clanTag = NewClanTag();
 
             await RequestClan(players[0], clanTag, [.. players.Skip(1).Select(player => player.AccountName)]);
-            await ChatTestProtocol.ReadUntilCommand(players[1].Stream, ChatProtocol.Command.CHAT_CMD_CLAN_ADD_MEMBER, FrameTimeout);
+            await WaitForInvites(players.Skip(1));
 
             await ChatTestData.SeedClanMember(host.Services, players[playerIndex].AccountID);
 
@@ -107,6 +115,57 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
                 await Assert.That(await ReadClanMembers(host, clanTag)).IsEmpty();
                 await Assert.That((await ReadAccount(host, players[playerIndex].AccountID)).ClanTier).IsEqualTo(ClanTier.Leader);
             }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    [Arguments(true,  ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_NAME)]
+    [Arguments(false, ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_TAG)]
+    public async Task The_Founder_Is_Told_If_Another_Clan_Takes_The_Name_Or_The_Tag_At_The_Same_Time(bool takesName, ushort expectedFailure)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, count: 5);
+
+        try
+        {
+            (_, int otherFounderID, _, _) = await ChatTestData.SeedPlayer(host);
+
+            string clanTag = NewClanTag();
+
+            await RequestClan(players[0], clanTag, [.. players.Skip(1).Select(player => player.AccountName)]);
+
+            await WaitForInvites(players.Skip(1));
+
+            await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+            MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+            await databaseContext.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
+            {
+                await using IDbContextTransaction transaction = await databaseContext.Database.BeginTransactionAsync();
+
+                Account otherFounder = await databaseContext.Accounts.SingleAsync(account => account.ID == otherFounderID);
+
+                otherFounder.Clan = new Clan { Name = takesName ? $"Clan {clanTag}" : $"Other {clanTag}", Tag = takesName ? NewClanTag() : clanTag };
+                otherFounder.ClanTier = ClanTier.Leader;
+
+                await databaseContext.SaveChangesAsync();
+
+                await AcceptInvites(players.Skip(1));
+
+                await Assert.That(await databaseContext.WaitUntilBlocking(FrameTimeout)).IsTrue();
+
+                await transaction.CommitAsync();
+            });
+
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(players[0].Stream, expectedFailure, FrameTimeout)).IsNotNull();
+            await Assert.That((await ReadAccount(host, players[0].AccountID)).Clan).IsNull();
         }
 
         finally
@@ -214,13 +273,24 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
             player.Client.Dispose();
     }
 
+    private static int _clanTagCount;
+
     /// <summary>
     ///     A tag which no other clan of the shared database has, because its characters are outside the ones which seeded clans use.
     /// </summary>
-    private static string NewClanTag() => Random.Shared.Next(0, 10_000).ToString("D4");
+    private static string NewClanTag() => Interlocked.Increment(ref _clanTagCount).ToString("D4");
 
     private static async Task RequestClan(ConnectedPlayer founder, string clanTag, string[] memberNames)
         => await ChatTestProtocol.WriteFrame(founder.Stream, ChatTestProtocol.BuildClanCreate($"Clan {clanTag}", clanTag, memberNames));
+
+    /// <summary>
+    ///     Waits until every player has been invited, because the chat server ignores a player who accepts before the clan has been requested.
+    /// </summary>
+    private static async Task WaitForInvites(IEnumerable<ConnectedPlayer> players)
+    {
+        foreach (ConnectedPlayer player in players)
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(player.Stream, ChatProtocol.Command.CHAT_CMD_CLAN_ADD_MEMBER, FrameTimeout)).IsNotNull();
+    }
 
     private static async Task AcceptInvites(IEnumerable<ConnectedPlayer> players)
     {

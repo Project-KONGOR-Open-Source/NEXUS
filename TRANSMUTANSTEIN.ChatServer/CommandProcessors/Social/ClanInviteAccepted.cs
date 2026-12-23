@@ -147,10 +147,11 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
     /// </summary>
     private async Task CreateClan(PendingClanCreation creation)
     {
-        // Remove The Pending Creation
-        PendingClan.Creations.TryRemove(creation.FounderAccountID, out _);
+        // The Last Members Can Accept At The Same Moment, And Only The One Who Removes The Pending Creation Creates The Clan
+        if (PendingClan.Creations.TryRemove(creation.FounderAccountID, out _) is false)
+            return;
 
-        (Clan? newClan, ChatBuffer? failure) = await merrick.ChangeClanMembers(clanID: null, [creation.FounderAccountID, .. creation.TargetAccountIDs], () => AddClan(creation));
+        (Clan? newClan, ChatBuffer? failure) = await SaveClan(creation);
 
         if (newClan is null)
         {
@@ -225,6 +226,25 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
     }
 
     /// <summary>
+    ///     Saves the clan which <see cref="AddClan"/> adds.
+    ///     Another clan can take the name or the tag after they were found free, and a unique index then refuses the clan, so it is added again, which finds what was taken.
+    /// </summary>
+    private async Task<(Clan? NewClan, ChatBuffer? Failure)> SaveClan(PendingClanCreation creation)
+    {
+        int[] foundingAccountIDs = [creation.FounderAccountID, .. creation.TargetAccountIDs];
+
+        try
+        {
+            return await merrick.ChangeClanMembers(clanID: null, foundingAccountIDs, () => AddClan(creation));
+        }
+
+        catch (DbUpdateException exception) when (exception.InnerException is SqlException { Number: 2601 or 2627 })
+        {
+            return await merrick.ChangeClanMembers(clanID: null, foundingAccountIDs, () => AddClan(creation));
+        }
+    }
+
+    /// <summary>
     ///     Adds the clan with its founder as its leader and the other founding members as its officers without saving, unless one of them has joined a clan since the clan was requested, or its name or tag is taken.
     /// </summary>
     /// <returns>
@@ -235,6 +255,7 @@ public class ClanInviteAccepted(MerrickContext merrick) : IAsynchronousCommandPr
         List<Account> foundingAccounts = await merrick.Accounts
             .Include(account => account.Clan)
             .Where(account => account.ID == creation.FounderAccountID || creation.TargetAccountIDs.Contains(account.ID))
+            .OrderBy(account => account.ID)
             .ToListAsync();
 
         Account? accountInClan = foundingAccounts.FirstOrDefault(account => account.Clan is not null);
