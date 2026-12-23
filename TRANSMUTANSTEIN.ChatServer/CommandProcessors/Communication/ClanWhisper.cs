@@ -18,7 +18,8 @@ public class ClanWhisper(FloodPreventionService floodPreventionService) : ISynch
         if (floodPreventionService.CheckAndHandleFloodPrevention(session) is false)
             return;
 
-        if (session.Account.Clan is null)
+        // The Clan Is Read Once, Because Another Player's Notification Can Clear It Meanwhile
+        if (session.Account.Clan is not { } clan)
         {
             ChatBuffer failure = new ();
 
@@ -40,7 +41,7 @@ public class ClanWhisper(FloodPreventionService floodPreventionService) : ISynch
         clanWhisper.WriteInt32(session.Account.ID); // Sender's Account ID
         clanWhisper.WriteString(truncatedMessage);  // Message Content
 
-        foreach (ClientChatSession memberSession in Context.GetClanSessions(session.Account.Clan.ID))
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(clan.ID))
         {
             // Skip Self
             if (memberSession.Account.ID == session.Account.ID)
