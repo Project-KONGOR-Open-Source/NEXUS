@@ -66,31 +66,10 @@ public static class SeedDataHandlers
             userAdministrator.EmailAddress, userGuest.EmailAddress);
     }
 
-    public static async Task SeedClans(MerrickContext context, CancellationToken cancellationToken, ILogger logger)
-    {
-        if (await context.Clans.AnyAsync(cancellationToken))
-        {
-            logger.LogDebug("Skipped Seeding Clans: Clans Have Already Been Seeded");
-
-            return;
-        }
-
-        IEnumerable<Clan> clans =
-        [
-            new Clan { Name = "KONGOR", Tag = "K" },
-            new Clan { Name = "Project KONGOR", Tag = "PK" },
-            new Clan { Name = "Project KONGOR Open-Source", Tag = "PKOS" },
-            new Clan { Name = "Heroes Of Newerth", Tag = "HON" }
-        ];
-
-        await context.Clans.AddRangeAsync(clans, cancellationToken);
-        await context.SaveChangesAsync(cancellationToken);
-
-        logger.LogInformation(@"Seeded {ClanCount} Clans: {ClanNames}",
-            clans.Count(), string.Join(", ", clans.Select(clan => clan.Name)));
-    }
-
-    public static async Task SeedAccounts(MerrickContext context, CancellationToken cancellationToken, ILogger logger)
+    /// <summary>
+    ///     Seeds the accounts together with the clans which they lead, because a clan cannot be saved without a leader.
+    /// </summary>
+    public static async Task SeedAccountsAndClans(MerrickContext context, CancellationToken cancellationToken, ILogger logger)
     {
         if (await context.Accounts.AnyAsync(cancellationToken))
         {
@@ -106,15 +85,16 @@ public static class SeedDataHandlers
             return;
         }
 
-        if (await context.Clans.NoneAsync(cancellationToken))
-        {
-            logger.LogDebug("Skipped Seeding Accounts: Clans Have Not Yet Been Seeded");
-
-            return;
-        }
-
         User user = await context.Users.FirstAsync(cancellationToken);
-        Clan clan = await context.Clans.FirstAsync(cancellationToken);
+
+        Clan clan = new () { Name = "KONGOR", Tag = "K" };
+        Clan clanGuest = new () { Name = "Project KONGOR", Tag = "PK" };
+        Clan clanOpenSource = new () { Name = "Project KONGOR Open-Source", Tag = "PKOS" };
+        Clan clanGame = new () { Name = "Heroes Of Newerth", Tag = "HON" };
+
+        List<Clan> clans = [ clan, clanGuest, clanOpenSource, clanGame ];
+
+        await context.Clans.AddRangeAsync(clans, cancellationToken);
 
         Account systemAccount = new ()
         {
@@ -153,9 +133,10 @@ public static class SeedDataHandlers
             await context.AddAsync(subAccount, cancellationToken);
         }
 
-        string[] hostAccountNames = [ "HOST", "SERVER" ];
+        // The Host Accounts Lead The Clans Which Have No Other Members, Which Keeps The Names And The Tags Of Those Clans From Being Taken By Players
+        (string Name, Clan Clan)[] hostAccounts = [ ("HOST", clanOpenSource), ("SERVER", clanGame) ];
 
-        foreach (string hostAccountName in hostAccountNames)
+        foreach ((string hostAccountName, Clan hostAccountClan) in hostAccounts)
         {
             Account hostAccount = new ()
             {
@@ -163,9 +144,9 @@ public static class SeedDataHandlers
                 User = user,
                 Type = AccountType.ServerHost,
                 IsMain = false,
-                Clan = null,
-                ClanTier = ClanTier.None,
-                TimestampJoinedClan = null,
+                Clan = hostAccountClan,
+                ClanTier = ClanTier.Leader,
+                TimestampJoinedClan = DateTimeOffset.UtcNow,
                 AscensionLevel = 666,
                 AutoConnectChatChannels = [ ChatChannels.ServerHostsChannel ],
                 SelectedStoreItems = [ "ai.custom_icon:1", "av.Flamboyant", "c.cat_courier", "cc.frostburnlogo", "cr.Punk Creep", "cs.frostburnlogo", "m.Super-Taunt", "sc.paragon_circle_upgrade", "t.Dumpster_Taunt", "te.Punk TP", "w.8bit_ward" ]
@@ -175,7 +156,6 @@ public static class SeedDataHandlers
         }
 
         User userGuest = await context.Users.Skip(1).FirstAsync(cancellationToken);
-        Clan clanGuest = await context.Clans.Skip(1).FirstAsync(cancellationToken);
 
         for (int iterator = 0; iterator < 50 + 1; iterator++)
         {
@@ -201,6 +181,8 @@ public static class SeedDataHandlers
         int seededAccountCount = await context.Accounts.CountAsync(cancellationToken);
 
         logger.LogInformation(@"Seeded {AccountCount} Accounts Across System, Sub-, Host, And Guest Account Types", seededAccountCount);
+
+        logger.LogInformation(@"Seeded {ClanCount} Clans: {ClanNames}", clans.Count, string.Join(", ", clans.Select(seededClan => seededClan.Name)));
 
         // Raise The Skill Rating Of The Non-Guest Staff Accounts To Legendary II, Complete The Placement Matches Of Their Matchmaking Statistics, And Record Immortal As Their Highest Medal So They Appear Ranked During Testing
 

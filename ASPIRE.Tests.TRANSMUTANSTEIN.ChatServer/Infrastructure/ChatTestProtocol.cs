@@ -751,6 +751,39 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildClanCreate(string clanName, string clanTag, string[] memberNames)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_REQUEST);
+        buffer.WriteString(clanName); // Clan Name
+        buffer.WriteString(clanTag);  // Clan Tag
+
+        foreach (string memberName in memberNames)
+            buffer.WriteString(memberName); // Founding Member Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanInvite(string inviteReceiverName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_ADD_MEMBER);
+        buffer.WriteString(inviteReceiverName); // Invite Receiver Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanInviteAccepted()
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_ADD_ACCEPTED);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildGroupJoinQueue()
     {
         ChatBuffer buffer = new ();

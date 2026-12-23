@@ -53,8 +53,7 @@ public sealed class StaffAccountSeedTests_Integration(KONGORIntegrationWebApplic
         MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
 
         await SeedDataHandlers.SeedUsers(databaseContext, CancellationToken.None, NullLogger.Instance);
-        await SeedDataHandlers.SeedClans(databaseContext, CancellationToken.None, NullLogger.Instance);
-        await SeedDataHandlers.SeedAccounts(databaseContext, CancellationToken.None, NullLogger.Instance);
+        await SeedDataHandlers.SeedAccountsAndClans(databaseContext, CancellationToken.None, NullLogger.Instance);
 
         return await databaseContext.AccountStatistics.Where(statistics => statistics.Account.Type == AccountType.Staff).ToListAsync();
     }

@@ -37,8 +37,7 @@ public class DatabaseInitializer(IServiceProvider serviceProvider, ILogger<Datab
         logger.LogInformation("Seeding Database");
 
         await SeedDataHandlers.SeedUsers(context, cancellationToken, logger);
-        await SeedDataHandlers.SeedClans(context, cancellationToken, logger);
-        await SeedDataHandlers.SeedAccounts(context, cancellationToken, logger);
+        await SeedDataHandlers.SeedAccountsAndClans(context, cancellationToken, logger);
         await SeedDataHandlers.SeedOperator(context, cancellationToken, logger);
         await SeedDataHandlers.SeedHeroGuides(context, cancellationToken, logger);
     }

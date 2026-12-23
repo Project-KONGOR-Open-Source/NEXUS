@@ -84,7 +84,7 @@ internal static class ChatTestData
     }
 
     /// <summary>
-    ///     Puts the account in a new clan with a unique tag of four capital letters, and returns the account's name with that tag, as "Account.NameWithClanTag" writes it.
+    ///     Makes the account the leader of a new clan with a unique tag of four capital letters, and returns the account's name with that tag, as "Account.NameWithClanTag" writes it.
     /// </summary>
     public static async Task<string> SeedClanMember(IServiceProvider services, int accountID)
     {
@@ -102,6 +102,7 @@ internal static class ChatTestData
         Account account = await databaseContext.Accounts.SingleAsync(candidate => candidate.ID == accountID);
 
         account.Clan = new Clan { Name = $"Clan {tag}", Tag = tag };
+        account.ClanTier = ClanTier.Leader;
 
         await databaseContext.SaveChangesAsync();
 

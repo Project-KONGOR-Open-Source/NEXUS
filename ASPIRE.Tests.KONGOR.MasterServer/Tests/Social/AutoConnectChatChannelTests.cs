@@ -80,7 +80,7 @@ public sealed class AutoConnectChatChannelTests(KONGORIntegrationWebApplicationF
     {
         (string cookie, int accountID) = await SeedSession("channel.default.add@kongor.com", "ChannelDefault");
 
-        await UpdateAccount(accountID, account => account.Clan = new Clan { Name = "Own Clan", Tag = "OWN" });
+        await UpdateAccount(accountID, account => (account.Clan, account.ClanTier) = (new Clan { Name = "Own Clan", Tag = "OWN" }, ClanTier.Leader));
 
         IDictionary<object, object> body = await PostAndDeserialise("add_room", cookie, channelName);
 
@@ -187,7 +187,7 @@ public sealed class AutoConnectChatChannelTests(KONGORIntegrationWebApplicationF
     {
         (string cookie, int accountID) = await SeedSession("channel.default.remove@kongor.com", "ChannelKeep");
 
-        await UpdateAccount(accountID, account => account.Clan = new Clan { Name = "Own Clan", Tag = "OWN" });
+        await UpdateAccount(accountID, account => (account.Clan, account.ClanTier) = (new Clan { Name = "Own Clan", Tag = "OWN" }, ClanTier.Leader));
 
         IDictionary<object, object> body = await PostAndDeserialise("remove_room", cookie, channelName);
 

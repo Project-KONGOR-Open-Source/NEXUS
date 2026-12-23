@@ -37,6 +37,14 @@ public class ClanCreate : ISynchronousCommandProcessor<ClientChatSession>
             return;
         }
 
+        // The Founder And The 4 Additional Founding Members Must All Be Different Accounts
+        if (requestData.MemberNames.Append(session.Account.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() is not RequiredAdditionalFoundingMembers + 1)
+        {
+            SendFailure(session, ChatProtocol.Command.CHAT_CMD_CLAN_CREATE_FAIL_DUPE);
+
+            return;
+        }
+
         // Resolve All 4 Additional Founding Members
         List<ClientChatSession> memberSessions = [];
 

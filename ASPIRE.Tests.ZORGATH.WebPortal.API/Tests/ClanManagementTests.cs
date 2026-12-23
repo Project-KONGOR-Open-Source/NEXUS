@@ -40,6 +40,11 @@ public sealed class ClanManagementTests(ZORGATHIntegrationWebApplicationFactory 
         JWTAuthenticationData authentication = await new JWTAuthenticationService(webApplicationFactory)
             .CreateAuthenticatedUser("clan.member@kongor.com", "ClanMember", "SecurePassword123!");
 
+        JWTAuthenticationData leaderAuthentication = await new JWTAuthenticationService(webApplicationFactory)
+            .CreateAuthenticatedUser("member.clan.leader@kongor.com", "MbrClanLeader", "SecurePassword123!");
+
+        await PlaceAccountInClan(leaderAuthentication.AccountName, ClanTier.Leader, "Member Clan", "MBR");
+
         int accountID = await PlaceAccountInClan(authentication.AccountName, ClanTier.Member, "Member Clan", "MBR");
 
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
@@ -76,7 +81,7 @@ public sealed class ClanManagementTests(ZORGATHIntegrationWebApplicationFactory 
 
         Account account = await databaseContext.Accounts.SingleAsync(record => record.Name.Equals(accountName));
 
-        account.Clan = new Clan { Name = clanName, Tag = clanTag };
+        account.Clan = await databaseContext.Clans.SingleOrDefaultAsync(clan => clan.Tag == clanTag) ?? new Clan { Name = clanName, Tag = clanTag };
         account.ClanTier = tier;
 
         await databaseContext.SaveChangesAsync();

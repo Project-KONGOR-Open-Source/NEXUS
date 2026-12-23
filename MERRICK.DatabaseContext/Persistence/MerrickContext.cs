@@ -17,6 +17,8 @@ public sealed class MerrickContext : DbContext
 
     public const string MatchIDSequence = "MatchIDs";
 
+    public const string AccountClanForeignKey = "ClanID";
+
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<AccountStatistics> AccountStatistics => Set<AccountStatistics>();
     public DbSet<Clan> Clans => Set<Clan>();
@@ -150,6 +152,14 @@ public sealed class MerrickContext : DbContext
             value => JsonSerializer.Deserialize<List<string>>(value, new JsonSerializerOptions()) ?? new List<string>(),
             StringListValueComparer
         );
+
+        // The Index Below Holds Only Leaders, So It Cannot Serve The Queries For The Members Of A Clan As The One Which It Would Otherwise Replace Does
+        builder.HasIndex(AccountClanForeignKey);
+
+        // A Clan Has At Most One Leader, And The "ClanLeadershipInterceptor" Sees To It That It Has At Least One
+        builder.HasIndex(AccountClanForeignKey, nameof(Account.ClanTier))
+            .IsUnique()
+            .HasFilter($"[{nameof(Account.ClanTier)}] = {(int) ClanTier.Leader}");
 
         builder.OwnsMany(account => account.BannedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
         builder.OwnsMany(account => account.FriendedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
