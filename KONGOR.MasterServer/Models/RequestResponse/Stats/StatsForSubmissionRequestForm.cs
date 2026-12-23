@@ -524,10 +524,14 @@ public static class StatsForSubmissionRequestFormExtensions
 
     /// <summary>
     ///     Returns the number of players in the player's matchmaking group, or 1 when the player has no group.
-    ///     The chat server numbers the groups of a match from 0, across both teams, and the match server sends -1 for a player whom no matchmaking group brought into the match.
+    ///     The chat server numbers the groups of a match from 0, across both teams, and the match server sends -1 for a player who is not on its roster.
+    ///     The match server keeps the roster of its last matchmaking match, so the group numbers of any other kind of match mean nothing.
     /// </summary>
-    public static int GetGroupSize(this StatsForSubmissionRequestForm form, int playerIndex)
+    public static int GetGroupSize(this StatsForSubmissionRequestForm form, int playerIndex, MatchInformation? matchInformation)
     {
+        if (matchInformation is not null && MatchTypeExtensions.IsMatchmakingType(matchInformation.MatchType) is false)
+            return 1;
+
         int groupNumber = form.PlayerStats[playerIndex].Values.Single().GroupNumber;
 
         return groupNumber < 0 ? 1 : form.PlayerStats.Values.Count(player => player.Values.Single().GroupNumber == groupNumber);

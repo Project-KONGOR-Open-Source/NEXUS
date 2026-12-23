@@ -71,7 +71,9 @@ public sealed class StatisticsResubmissionTests(KONGORIntegrationWebApplicationF
     }
 
     [Test]
-    public async Task Every_Player_Is_Rewarded_By_The_Size_Of_Their_Group()
+    [Arguments(MatchType.AM_MATCHMAKING, new int[] { 2, 1, 3 })]
+    [Arguments(MatchType.AM_PUBLIC,      new int[] { 1, 1, 1 })]
+    public async Task Every_Player_Is_Rewarded_By_The_Size_Of_Their_Group(MatchType matchType, int[] rewardedGroupSizes)
     {
         const string hostAccountName = "GROUPS-HOST";
         const string hostPassword = "HOST-PASSWORD";
@@ -80,13 +82,13 @@ public sealed class StatisticsResubmissionTests(KONGORIntegrationWebApplicationF
 
         await service.CreateAccountWithSRPCredentials("groups-host@kongor.test", hostAccountName, hostPassword);
 
-        MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(MatchType.AM_MATCHMAKING);
+        MatchInformation matchInformation = MatchDataHelper.BuildMatchInformation(matchType);
 
         await DistributedCache.SetMatchInformation(matchInformation);
 
         Dictionary<string, string> resubmission = StatisticsSubmissionTestsHelper.BuildResubmission(hostAccountName, hostPassword, matchInformation.ServerID, matchInformation.MatchID);
 
-        // The Chat Server Numbers The Groups Of A Match From 0, Whatever Their Sizes
+        // The Chat Server Numbers The Groups Of A Match From 0, Whatever Their Sizes, And A Match Server Which Goes On To Host A Public Match Still Sends The Numbers Of Its Last Matchmaking Match
         int[] groupSizes = [ 2, 1, 3 ];
 
         List<(int AccountID, int GroupSize)> players = [];
@@ -99,7 +101,7 @@ public sealed class StatisticsResubmissionTests(KONGORIntegrationWebApplicationF
 
                 StatisticsSubmissionTestsHelper.AddLosingPlayer(resubmission, position: players.Count, player.Name, leaver: false, groupNumber: groupNumber);
 
-                players.Add((player.ID, groupSizes[groupNumber]));
+                players.Add((player.ID, rewardedGroupSizes[groupNumber]));
             }
         }
 
@@ -121,7 +123,7 @@ public sealed class StatisticsResubmissionTests(KONGORIntegrationWebApplicationF
             {
                 User user = await databaseContext.Accounts.Where(account => account.ID == accountID).Select(account => account.User).SingleAsync();
 
-                await Assert.That(user.SilverCoins).IsEqualTo(rewardsByGroupSize[groupSize].SilverCoins + JSONConfiguration.EconomyConfiguration.EventRewards.PostSignupBonus.SilverCoins).Because($"The Group Has {groupSize} Members");
+                await Assert.That(user.SilverCoins).IsEqualTo(rewardsByGroupSize[groupSize].SilverCoins + JSONConfiguration.EconomyConfiguration.EventRewards.PostSignupBonus.SilverCoins).Because($"The Player Is Rewarded For A Group Of {groupSize}");
             }
         }
     }
