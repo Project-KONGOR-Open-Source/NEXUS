@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.Handlers.Ascension;
 
 /// <summary>
-///     Tests for the Ascension controller, which the game reaches at the address it is given with "-ascensionserver": the match server checks each new match there, and the game client asks for the player's role.
+///     Tests for the Ascension controller, which the game reaches at the address it is given with "-ascensionserver": the match server checks each new match there, and the game client asks for the player's role and, while its watch window is open, for the day's season matches.
 /// </summary>
 public sealed class AscensionTests(KONGORIntegrationWebApplicationFactory webApplicationFactory)
 {
@@ -49,5 +49,19 @@ public sealed class AscensionTests(KONGORIntegrationWebApplicationFactory webApp
             await Assert.That(body.GetProperty("error_code").GetInt32()).IsEqualTo(100);
             await Assert.That(body.GetProperty("role").GetString()).IsEqualTo("0");
         }
+    }
+
+    [Test]
+    public async Task Refreshing_Todays_Season_Matches_Tells_The_Watch_Window_To_Stop_Asking()
+    {
+        using HttpClient client = webApplicationFactory.CreateClient();
+
+        using HttpResponseMessage response = await client.GetAsync("/?r=season/refreshtodaymatch");
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.OK);
+
+        JsonElement body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        await Assert.That(body.GetProperty("error_code").GetInt32()).IsEqualTo(801);
     }
 }

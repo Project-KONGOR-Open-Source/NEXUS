@@ -25,6 +25,7 @@ public class AscensionController : ControllerBase
             "api/game/matchresult"                     => ReceiveMatchResult(),
             "api/game/matchstats"                      => ReceiveMatchStatistics(),
             "api/MasterServer/RecordSpectateStartTime" => RecordSpectateStartTime(),
+            "season/refreshtodaymatch"                 => RefreshTodaysMatches(),
             _                                          => throw new NotImplementedException($@"Unsupported Ascension Controller Route ""{route}""")
         };
     }
@@ -119,5 +120,19 @@ public class AscensionController : ControllerBase
         // TODO: Implement Spectate Start Time Recording
 
         return Ok(new { error_code = 100 });
+    }
+
+    /// <summary>
+    ///     Answers the watch window's request for the state of today's season matches, which it repeats while it is open.
+    /// </summary>
+    /// <remarks>
+    ///     Season matches are the arranged matches of the player tour, not matchmaking matches.
+    ///     Error code 801 makes the window stop asking until it is opened again.
+    /// </remarks>
+    private IActionResult RefreshTodaysMatches()
+    {
+        // INFO: No Match Is A Season Match, So There Is Nothing To Refresh
+
+        return Ok(new { error_code = 801 });
     }
 }
