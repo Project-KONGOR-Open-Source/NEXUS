@@ -6,6 +6,8 @@
 
     <ItemGroup>
         <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" Version="11.0.0" />
+        <!-- No Code Uses This Package Directly; It Is Referenced So That The Vulnerable Version Which Other Packages Bring In Is Replaced -->
+        <PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="2.3.15" />
         <PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
         <PackageReference Include="StackExchange.Redis" Version="3.4.5" />
         <PackageReference Include="Testcontainers" Version="4.16.0" />

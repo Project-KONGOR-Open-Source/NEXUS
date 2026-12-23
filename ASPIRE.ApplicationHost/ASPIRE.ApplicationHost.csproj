@@ -19,8 +19,9 @@
         <PackageReference Include="Aspire.Hosting.Seq" Version="13.6.5" />
         <PackageReference Include="Aspire.Hosting.SqlServer" Version="13.6.5" />
         <PackageReference Include="Aspire.Hosting.Valkey" Version="13.6.5" />
-        <!-- No Code Uses This Package Directly; It Is Referenced So That The Vulnerable Version Which Other Packages Bring In Is Replaced -->
+        <!-- No Code Uses These Packages Directly; They Are Referenced So That The Vulnerable Versions Which Other Packages Bring In Are Replaced -->
         <PackageReference Include="Microsoft.Bcl.Cryptography" Version="11.0.1" />
+        <PackageReference Include="YamlDotNet" Version="18.1.2" />
     </ItemGroup>
 
     <ItemGroup>
