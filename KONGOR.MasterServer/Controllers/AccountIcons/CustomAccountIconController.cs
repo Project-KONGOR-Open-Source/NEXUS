@@ -23,10 +23,7 @@ public class CustomAccountIconController(MerrickContext databaseContext) : Contr
     [HttpGet("icons/{millions:int}/{thousands:int}/{accountID:int}/{slotID:int}.cai", Name = "Custom Account Icon")]
     public async Task<IActionResult> GetCustomAccountIcon(int accountID, int slotID)
     {
-        var account = await MerrickContext.Accounts
-            .Where(account => account.ID == accountID)
-            .Select(account => new { account.Name, account.Type, account.SelectedStoreItems })
-            .SingleOrDefaultAsync();
+        Account? account = await MerrickContext.Accounts.AsNoTracking().SingleOrDefaultAsync(account => account.ID == accountID);
 
         if (account is null || account.SelectedStoreItems.Contains($"ai.custom_icon:{slotID}") is false)
             return NotFound();

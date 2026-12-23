@@ -65,7 +65,7 @@ public sealed class ClanLeadershipInterceptor : SaveChangesInterceptor
     }
 
     private static IQueryable<Account> FindSavedLeader(MerrickContext context, ClanWithoutKnownLeader clan)
-        => context.Accounts.Where(account => account.Clan!.ID == clan.ID && account.ClanTier == ClanTier.Leader && clan.ChangedAccountIDs.Contains(account.ID) == false);
+        => context.Accounts.Where(account => EF.Property<int?>(account, MerrickContext.AccountClanForeignKey) == clan.ID && account.ClanTier == ClanTier.Leader && clan.ChangedAccountIDs.Contains(account.ID) == false);
 
     private static PropertyEntry<Account, int?> GetClanID(EntityEntry<Account> entry)
         => entry.Property<int?>(MerrickContext.AccountClanForeignKey);
