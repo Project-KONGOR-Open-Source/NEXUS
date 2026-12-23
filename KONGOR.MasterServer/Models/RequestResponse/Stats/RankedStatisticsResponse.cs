@@ -879,13 +879,13 @@ public class RankedStatisticsResponse(Account account, AccountStatistics statist
     ///     Total campaign games played in the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_games_played")]
-    public string CurrentSeasonCampaignGamesPlayed { get; init; } = "0"; // TODO: Implement Data Tracking
+    public string CurrentSeasonCampaignGamesPlayed { get; init; } = aggregates.CampaignGamesPlayed.ToString();
 
     /// <summary>
     ///     Total disconnections in campaign games from the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_discos")]
-    public string CurrentSeasonCampaignDisconnections { get; init; } = "0"; // TODO: Implement Data Tracking
+    public string CurrentSeasonCampaignDisconnections { get; init; } = aggregates.CampaignDisconnections.ToString();
 
     /// <summary>
     ///     Total campaign mode wins.
@@ -927,13 +927,13 @@ public class RankedStatisticsResponse(Account account, AccountStatistics statist
     ///     Total casual campaign games played in the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_cs_games_played")]
-    public string CurrentSeasonCasualGamesPlayed { get; init; } = "0"; // TODO: Implement Data Tracking
+    public string CurrentSeasonCasualGamesPlayed { get; init; } = aggregates.CampaignCasualGamesPlayed.ToString();
 
     /// <summary>
     ///     Total disconnections in casual campaign games from the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_cs_discos")]
-    public string CurrentSeasonCasualDisconnections { get; init; } = "0"; // TODO: Implement Data Tracking
+    public string CurrentSeasonCasualDisconnections { get; init; } = aggregates.CampaignCasualDisconnections.ToString();
 
     /// <summary>
     ///     Total casual campaign mode wins.

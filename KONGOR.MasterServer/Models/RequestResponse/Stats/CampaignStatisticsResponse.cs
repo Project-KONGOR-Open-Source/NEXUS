@@ -745,25 +745,25 @@ public class CampaignStatisticsResponse(Account account, AccountStatistics stati
     ///     Total casual campaign games played in the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_cs_games_played")]
-    public string CurrentSeasonCasualGamesPlayed { get; init; } = "0"; // TODO: Implement Season History
+    public string CurrentSeasonCasualGamesPlayed { get; init; } = aggregates.CampaignCasualGamesPlayed.ToString();
 
     /// <summary>
     ///     Total disconnections in casual campaign games from the current season.
     /// </summary>
     [PHPProperty("curr_season_cam_cs_discos")]
-    public string CurrentSeasonCasualDisconnections { get; init; } = "0"; // TODO: Implement Season History
+    public string CurrentSeasonCasualDisconnections { get; init; } = aggregates.CampaignCasualDisconnections.ToString();
 
     /// <summary>
     ///     Total casual campaign mode wins.
     /// </summary>
     [PHPProperty("cam_cs_wins")]
-    public string CampaignCasualWins { get; init; } = "0"; // TODO: Implement Season History
+    public string CampaignCasualWins { get; init; } = aggregates.CampaignCasualWins.ToString();
 
     /// <summary>
     ///     Total casual campaign mode losses.
     /// </summary>
     [PHPProperty("cam_cs_losses")]
-    public string CampaignCasualLosses { get; init; } = "0"; // TODO: Implement Season History
+    public string CampaignCasualLosses { get; init; } = aggregates.CampaignCasualLosses.ToString();
 
     /// <summary>
     ///     Campaign reward data including medal levels and achievement status.
