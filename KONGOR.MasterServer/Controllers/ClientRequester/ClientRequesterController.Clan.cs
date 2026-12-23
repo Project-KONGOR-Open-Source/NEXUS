@@ -3,6 +3,30 @@ namespace KONGOR.MasterServer.Controllers.ClientRequester;
 public partial class ClientRequesterController
 {
     /// <summary>
+    ///     Handles the "clan_list" client requester command, which the game client sends once its player has joined a clan, to fill its clan list with the clan's members.
+    ///     The request does not need a session cookie, so the answer only holds what every player sees in the game.
+    /// </summary>
+    private async Task<IActionResult> GetClanMembers()
+    {
+        List<Account> members = int.TryParse(Request.Form["clan_id"], out int clanID)
+            ? await MerrickContext.Accounts.AsNoTracking().Where(account => account.Clan != null && account.Clan.ID == clanID).ToListAsync()
+            : [];
+
+        // The Game Client Leaves Its Clan List As It Is When The Answer Holds An Error
+        if (members.Count is 0)
+            return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "error", "No Clan Members Found" } }));
+
+        List<Dictionary<string, string>> roster = [.. members.Select(member => new Dictionary<string, string>
+        {
+            { "rank", member.ClanTierName },
+            { "nickname", member.Name },
+            { "account_id", member.ID.ToString() }
+        })];
+
+        return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "clan_roster", roster } }));
+    }
+
+    /// <summary>
     ///     Handles the "set_rank" client requester command, which promotes, demotes, or removes a clan member.
     ///     This is the authoritative persistence point for clan rank changes: the game client only notifies the chat server (so it can broadcast the change to online clan members) after this endpoint reports success.
     /// </summary>

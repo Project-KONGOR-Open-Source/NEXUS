@@ -29,8 +29,8 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     {
         string? function = Request.Query["f"].SingleOrDefault() ?? Request.Form["f"].SingleOrDefault();
 
-        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup Without A Session Cookie Because The Original API Did Not Authenticate It
-        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick";
+        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup And The Request For A Clan's Members Without A Session Cookie Because The Original API Did Not Authenticate Them
+        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick" and not "clan_list";
         bool accountSessionCookieIsValid = (await DistributedCache.ValidateAccountSessionCookie(Request.Form["cookie"].ToString() ?? "NULL")).IsValid;
 
         if (endpointRequiresCookieValidation.Equals(true) && accountSessionCookieIsValid.Equals(false))
@@ -132,6 +132,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             "clear_rooms"                   => await ClearAutoConnectChatChannels(),
 
             // clans
+            "clan_list"                     => await GetClanMembers(),
             "set_rank"                      => await SetClanRank(),
 
             // notifications
