@@ -112,7 +112,7 @@ public static class SeedDataHandlers
 
         await context.AddAsync(systemAccount, cancellationToken);
 
-        string[] subAccountNames = [ /* [K] */ "ONGOR", "GOPO", "Xen0byte" ];
+        string[] subAccountNames = [ /* [K] */ "ONGOR", "GOPO" ];
 
         foreach (string subAccountName in subAccountNames)
         {
