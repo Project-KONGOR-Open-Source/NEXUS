@@ -61,6 +61,28 @@ public sealed class ReleaseCatalogueTests
     }
 
     [Test]
+    public async Task The_Latest_Release_Is_The_Newest_One()
+    {
+        const string address = "https://portal.example.com/release-notes#latest";
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(ReleaseCatalogue.Find(Releases, address)).IsEqualTo(Releases[0]);
+            await Assert.That(ReleaseCatalogue.OpenedAtFirst(Releases, address)).IsEquivalentTo(new[] { Releases[0] });
+        }
+    }
+
+    [Test]
+    [Arguments("https://portal.example.com/release-notes#latest", "5.27.10.1")]
+    [Arguments("https://portal.example.com/release-notes#5.27.10.1", "5.27.10.1")]
+    [Arguments("https://portal.example.com/release-notes#5.27.10.1-client-bug-fixes", "5.27.10.1-client-bug-fixes")]
+    public async Task The_Page_Scrolls_To_An_Element_Which_It_Has(string address, string elementID)
+    {
+        // No Element Is Called "latest", So The Page Must Scroll To The Release Itself
+        await Assert.That(ReleaseCatalogue.GetElementID(Releases[0], address)).IsEqualTo(elementID);
+    }
+
+    [Test]
     public async Task The_Portal_Has_Release_Notes_And_No_Version_Twice()
     {
         using (Assert.Multiple())

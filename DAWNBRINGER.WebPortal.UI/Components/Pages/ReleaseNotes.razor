@@ -90,7 +90,7 @@
 
         OpenReleases.Add(release);
 
-        ScrollTarget = ReleaseCatalogue.GetFragment(address);
+        ScrollTarget = ReleaseCatalogue.GetElementID(release, address);
     }
 
     private void SetExpanded(Release release, bool expanded)

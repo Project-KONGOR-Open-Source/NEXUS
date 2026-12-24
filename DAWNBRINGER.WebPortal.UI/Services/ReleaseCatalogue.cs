@@ -7,6 +7,11 @@ namespace DAWNBRINGER.WebPortal.UI.Services;
 public static class ReleaseCatalogue
 {
     /// <summary>
+    ///     The fragment which names the newest release, whichever that is, so that a link to it never grows old.
+    /// </summary>
+    private const string LatestFragment = "latest";
+
+    /// <summary>
     ///     Every release which has notes on the portal, newest first.
     /// </summary>
     public static IReadOnlyList<Release> Releases { get; } = Discover(typeof(ReleaseCatalogue).Assembly.GetTypes());
@@ -26,11 +31,14 @@ public static class ReleaseCatalogue
     }
 
     /// <summary>
-    ///     Finds the release which the fragment of an address names, either by its version alone or by one of its sections, whose names begin with the version.
+    ///     Finds the release which the fragment of an address names: by its version alone, by one of its sections, whose names begin with the version, or as the latest one.
     /// </summary>
-    public static Release? Find(IEnumerable<Release> releases, string address)
+    public static Release? Find(IReadOnlyList<Release> releases, string address)
     {
         string fragment = GetFragment(address);
+
+        if (fragment is LatestFragment)
+            return releases.FirstOrDefault();
 
         return releases.SingleOrDefault(release => fragment == release.Version || fragment.StartsWith($"{release.Version}-", StringComparison.Ordinal));
     }
@@ -42,8 +50,14 @@ public static class ReleaseCatalogue
         => Find(releases, address) is { } release ? [release] : releases.Take(1);
 
     /// <summary>
+    ///     Gets the identity of the element which an address names within its release, which is the release itself for the latest one, because no element carries that name.
+    /// </summary>
+    public static string GetElementID(Release release, string address)
+        => GetFragment(address) is string fragment and not LatestFragment ? fragment : release.Version;
+
+    /// <summary>
     ///     Gets the fragment of an address, without its leading character.
     /// </summary>
-    public static string GetFragment(string address)
+    private static string GetFragment(string address)
         => Uri.UnescapeDataString(new Uri(address).Fragment.TrimStart('#'));
 }
