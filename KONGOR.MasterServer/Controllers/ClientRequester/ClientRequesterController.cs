@@ -72,7 +72,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
 
     /// <summary>
     ///     Serialises the context of the current request (function, query string, form data, remote endpoint, and user agent) for diagnostic logging.
-    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie or a live SRP exchange, either of which could otherwise be replayed by anybody with access to the logs.
+    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie, a live SRP exchange, or a password, any of which could otherwise be used by anybody with access to the logs.
     /// </summary>
     private string SerialiseRequestContext()
     {
@@ -89,11 +89,11 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     }
 
     /// <summary>
-    ///     Masks the value of a request parameter if it carries credential material: the session cookie, or the SRP exchange parameters "A" and "proof".
+    ///     Masks the value of a request parameter if it carries credential material: the session cookie, the SRP exchange parameters "A" and "proof", or a password or its hash, under any of the names which the client, the match server, and the match server manager give it.
     ///     Empty values are preserved, so that a missing credential remains distinguishable from a masked one.
     /// </summary>
     private static string MaskCredentialBearingParameterValue(string parameterName, string parameterValue)
-        => parameterName is ("cookie" or "A" or "proof") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
+        => parameterName is ("cookie" or "A" or "proof" or "password" or "pass" or "old_password" or "new_password" or "confirm_password") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
 
     private async Task<IActionResult> HandleClientRequest()
     {

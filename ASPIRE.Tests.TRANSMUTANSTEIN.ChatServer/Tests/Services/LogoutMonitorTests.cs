@@ -82,4 +82,41 @@ public sealed class LogoutMonitorTests(ServiceContainerContext containerContext)
 
         await Assert.That(closed).IsTrue();
     }
+
+    /// <summary>
+    ///     The first payload is a session cookie on its own, whose first letter makes the JSON reader take it for the literal "false", and the reader's exception quotes the literal which it could not read.
+    /// </summary>
+    [Test]
+    [Arguments(@"f{0}")]
+    [Arguments(@"{{""AccountName"":""Player"",""SessionCookie"":""{0}""")]
+    [Arguments(@"{{""SessionCookie"":""{0}""}}")]
+    [Arguments(@"{{""AccountName"":null,""SessionCookie"":""{0}""}}")]
+    public async Task A_Malformed_Logout_Leaves_The_Session_Cookie_Out_Of_The_Log(string payloadFormat)
+    {
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        RecordingLogSink log = new ();
+
+        using SerilogLoggerFactory loggerFactory = new (new Serilog.LoggerConfiguration().WriteTo.Sink(log).CreateLogger(), dispose: true);
+
+        IConnectionMultiplexer distributedCache = host.Services.GetRequiredService<IConnectionMultiplexer>();
+
+        LogoutMonitor monitor = new (distributedCache, loggerFactory.CreateLogger<LogoutMonitor>());
+
+        await monitor.StartAsync(CancellationToken.None);
+
+        await distributedCache.GetSubscriber().PublishAsync(RedisChannel.Literal(DistributedCacheExtensions.AccountLogoutChannel), string.Format(payloadFormat, cookie));
+
+        bool warned = await ChatTestProtocol.WaitUntil(() => log.Entries.Any(entry => entry.Level is LogEventLevel.Warning), CloseTimeout);
+
+        await monitor.StopAsync(CancellationToken.None);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(warned).IsTrue();
+            await Assert.That(log.Texts.Any(text => text.Contains(cookie))).IsFalse();
+        }
+    }
 }

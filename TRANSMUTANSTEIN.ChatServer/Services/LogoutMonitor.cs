@@ -43,7 +43,9 @@ public class LogoutMonitor(IConnectionMultiplexer distributedCacheProvider, ILog
 
         catch (JsonException exception)
         {
-            logger.LogWarning(exception, @"Received Malformed Payload ""{Payload}"" On Account Logout Event Channel ""{Channel}""", channelMessage.Message.ToString(), DistributedCacheExtensions.AccountLogoutChannel);
+            // Neither The Payload Nor The Exception Is Logged, Because The Payload Can Hold A Session Cookie Which Is Still Valid, And The Exception Can Quote The Payload
+            logger.LogWarning(@"Received A Payload On Account Logout Event Channel ""{Channel}"" Which Is Not The JSON Of An Account Logout, And Whose Reading Stopped At Byte {Position}",
+                DistributedCacheExtensions.AccountLogoutChannel, exception.BytePositionInLine);
 
             return;
         }
@@ -58,7 +60,8 @@ public class LogoutMonitor(IConnectionMultiplexer distributedCacheProvider, ILog
         // The "required" Modifier Does Not Reject An Explicit Null, Which Would Make The Session Lookup Throw Outside The Guarded Deserialisation
         if (logout.AccountName is null || logout.SessionCookie is null)
         {
-            logger.LogWarning(@"Received Malformed Payload ""{Payload}"" On Account Logout Event Channel ""{Channel}""", channelMessage.Message.ToString(), DistributedCacheExtensions.AccountLogoutChannel);
+            logger.LogWarning(@"Received An Account Logout On Account Logout Event Channel ""{Channel}"" Whose ""{Member}"" Is NULL",
+                DistributedCacheExtensions.AccountLogoutChannel, logout.AccountName is null ? nameof(AccountLogout.AccountName) : nameof(AccountLogout.SessionCookie));
 
             return;
         }

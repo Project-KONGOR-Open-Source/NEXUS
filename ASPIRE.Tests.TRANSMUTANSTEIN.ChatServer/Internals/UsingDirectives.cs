@@ -38,6 +38,7 @@ global using PhpSerializerNET;
 
 global using Serilog.Core;
 global using Serilog.Events;
+global using Serilog.Extensions.Logging;
 
 global using StackExchange.Redis;
 
