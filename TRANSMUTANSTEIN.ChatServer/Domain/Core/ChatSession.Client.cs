@@ -532,15 +532,15 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
-    ///     Checks if the specified account is a friend or clan member of this client.
+    ///     Checks if the player of the specified session is a friend or clan member of this client.
     ///     Used to mark the friends and clan members of each recipient in a matchmaking group's update.
     /// </summary>
-    /// <param name="accountID">The account ID to check.</param>
-    /// <returns><see langword="true"/> if the account is a friend or clan member, <see langword="false"/> otherwise.</returns>
-    public bool IsFriendOrClanMember(int accountID)
+    /// <param name="chatSession">The chat session of the player to check.</param>
+    /// <returns><see langword="true"/> if the player is a friend or clan member, <see langword="false"/> otherwise.</returns>
+    public bool IsFriendOrClanMember(ClientChatSession chatSession)
     {
-        bool isFriend = Account.FriendedPeers.Any(friend => friend.ID == accountID);
-        bool isClanMember = Account.Clan is { } clan && Context.GetClanSessions(clan.ID).Any(chatSession => chatSession.Account.ID == accountID);
+        bool isFriend = Account.FriendedPeers.Any(friend => friend.ID == chatSession.Account.ID);
+        bool isClanMember = Account.Clan is { } clan && chatSession.Account.Clan?.ID == clan.ID;
 
         return isFriend || isClanMember;
     }

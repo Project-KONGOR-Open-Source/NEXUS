@@ -14,7 +14,9 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
     private static readonly TimeSpan FrameTimeout = TimeSpan.FromSeconds(10);
 
     [Test]
-    public async Task An_Update_Lists_As_Many_Members_As_It_Counts_While_A_Member_Leaves()
+    [Arguments(ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE)]
+    [Arguments(ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE)]
+    public async Task An_Update_Lists_As_Many_Members_As_It_Counts_While_A_Member_Leaves(ChatProtocol.TMMUpdateType updateType)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -40,7 +42,7 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
         try
         {
             for (int update = 0; update < 1000; update++)
-                party.Group.MulticastUpdate(leader.AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE);
+                party.Group.MulticastUpdate(leader.AccountID, updateType);
         }
 
         finally
@@ -58,8 +60,12 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
             if (frame is null)
                 return;
 
-            // The Game Client Takes Anything Behind The Last Member For The Next Command, And Disconnects If There Is No Such Command
-            await Assert.That(ChatTestProtocol.ParseGroupUpdateMembers(frame)).IsNotEmpty();
+            int memberCount = updateType is ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE
+                ? ChatTestProtocol.ParseGroupUpdateFriends(frame).Count
+                : ChatTestProtocol.ParseGroupUpdateMembers(frame).Count;
+
+            // The Game Client Takes Anything Behind The Last Entry For The Next Command, And Disconnects If There Is No Such Command
+            await Assert.That(memberCount).IsBetween(leaderAlone.Count, everyMember.Count);
             await Assert.That(frame.Size - frame.Offset).IsEqualTo(0);
         }
     }

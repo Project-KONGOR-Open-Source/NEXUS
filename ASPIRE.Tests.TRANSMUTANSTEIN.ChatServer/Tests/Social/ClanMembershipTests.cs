@@ -622,33 +622,40 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     [Test]
-    public async Task Only_The_Present_Members_Of_The_Clan_Count_As_Clan_Members()
+    public async Task A_Full_Group_Update_Marks_The_Friends_And_The_Present_Clan_Members_Of_Its_Recipient()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
+        Dictionary<string, ConnectedPlayer> players = await ConnectPlayerWithPeers(host);
+
+        MatchmakingGroup group = MatchmakingTestBuilder.BuildGroup([players["Player"].Session, players["Friend"].Session, players["Clan Member"].Session, players["Stranger"].Session],
+            MatchmakingTestBuilder.Information(gameType: ChatProtocol.TMMGameType.TMM_GAME_TYPE_CAMPAIGN_NORMAL));
 
         try
         {
-            using (Assert.Multiple())
-            {
-                await Assert.That(players[0].Session.IsFriendOrClanMember(players[1].AccountID)).IsTrue();
-                await Assert.That(players[2].Session.IsFriendOrClanMember(players[1].AccountID)).IsTrue();
-            }
+            await AssertMarks(group, players, recipient: "Player", "Friend");
+            await AssertMarks(group, players, recipient: "Friend", "Player");
+            await AssertMarks(group, players, recipient: "Stranger");
 
-            await RemoveFromClan(host, players[0], players[1]);
+            await JoinClan(players["Clan Member"], players["Player"]);
 
-            using (Assert.Multiple())
-            {
-                await Assert.That(players[0].Session.IsFriendOrClanMember(players[1].AccountID)).IsFalse();
-                await Assert.That(players[2].Session.IsFriendOrClanMember(players[1].AccountID)).IsFalse();
-                await Assert.That(players[1].Session.IsFriendOrClanMember(players[2].AccountID)).IsFalse();
-            }
+            await Assert.That(await ChatTestProtocol.ReadUntilCommand(players["Player"].Stream, ChatProtocol.Command.CHAT_CMD_NEW_CLAN_MEMBER, FrameTimeout)).IsNotNull();
+
+            // A Player Who Is In A Clan Is Among Its Members
+            await AssertMarks(group, players, recipient: "Player", "Player", "Friend", "Clan Member");
+            await AssertMarks(group, players, recipient: "Clan Member", "Player", "Clan Member");
+            await AssertMarks(group, players, recipient: "Stranger");
+
+            await RemoveFromClan(host, players["Clan Member"], players["Player"]);
+
+            await AssertMarks(group, players, recipient: "Player", "Friend");
+            await AssertMarks(group, players, recipient: "Clan Member", "Clan Member");
         }
 
         finally
         {
-            Disconnect(players);
+            LeaveGroup(players["Player"], players["Group Member"]);
+            Disconnect(players.Values);
         }
     }
 
@@ -945,6 +952,23 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     /// </summary>
     private static async Task<List<int>> ReadRenamedPlayers(ConnectedPlayer player)
         => [.. (await ReadPendingFrames(player)).Where(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_NAME_CHANGE).Select(frame => frame.Frame.ReadInt32())];
+
+    /// <summary>
+    ///     Sends the group to its members, and checks that the recipient is told of exactly the expected ones that they are their friends or clan members.
+    /// </summary>
+    private static async Task AssertMarks(MatchmakingGroup group, Dictionary<string, ConnectedPlayer> players, string recipient, params string[] expectedPlayers)
+    {
+        await ReadPendingFrames(players[recipient]);
+
+        group.MulticastUpdate(players[recipient].AccountID, ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE);
+
+        ChatBuffer update = await ChatTestProtocol.ReadUntilCommand(players[recipient].Stream, ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE, FrameTimeout)
+            ?? throw new InvalidOperationException(@$"Account ""{players[recipient].AccountName}"" Got No Group Update Within The Timeout");
+
+        IEnumerable<string> markedNames = ChatTestProtocol.ParseGroupUpdateFriends(update).Where(member => member.Value).Select(member => member.Key);
+
+        await Assert.That(markedNames).IsEquivalentTo(expectedPlayers.Select(player => players[player].Session.Account.NameWithClanTag));
+    }
 
     /// <summary>
     ///     Invites the invitee to the inviter's clan, and accepts the invite.

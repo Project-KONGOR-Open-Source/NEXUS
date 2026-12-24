@@ -343,6 +343,16 @@ internal static class ChatTestProtocol
     }
 
     /// <summary>
+    ///     Reads whether the recipient of a full group update is told that a member is their friend or clan member, by the member's name, from an update which is positioned immediately after its command bytes.
+    /// </summary>
+    public static Dictionary<string, bool> ParseGroupUpdateFriends(ChatBuffer frame)
+    {
+        List<string> accountNames = [.. ParseGroupUpdateMembers(frame).Select(member => member.AccountName).OfType<string>()];
+
+        return accountNames.ToDictionary(accountName => accountName, _ => frame.ReadBool());
+    }
+
+    /// <summary>
     ///     Reads every frame which arrives within the period, and returns the messages of the match lock's notices and the random integers of the "AUTO_MATCH_CONNECT" frames among them, so that frames of either kind are counted however they interleave.
     ///     Notices from other senders are left out, because the chat server also sends notices about chat channels.
     /// </summary>

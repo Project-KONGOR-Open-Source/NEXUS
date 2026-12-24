@@ -945,7 +945,7 @@ public class MatchmakingGroup
 
                     foreach (MatchmakingGroupMember member in members)
                     {
-                        bool isFriend = recipient.Session.IsFriendOrClanMember(member.Account.ID);
+                        bool isFriend = recipient.Session.IsFriendOrClanMember(member.Session);
 
                         update.WriteBool(isFriend);
                     }
