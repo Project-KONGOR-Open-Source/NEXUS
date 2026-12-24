@@ -70,6 +70,51 @@ public sealed class MessageOfTheDayPage_Unit
         await Assert.That(html).DoesNotContain("inset:");
     }
 
+    [Test]
+    public async Task The_Release_Notes_Are_The_First_Permanent_Item()
+    {
+        List<MessageOfTheDayItem> visible = MessageOfTheDayPage.Visible(JSONConfiguration.MessageOfTheDayConfiguration.Items, DateTimeOffset.UtcNow);
+
+        await Assert.That(visible[0].Title).IsEqualTo("Release Notes");
+    }
+
+    [Test]
+    [Arguments("https://portal.example.com")]
+    [Arguments("https://portal.example.com/")]
+    public async Task A_Link_To_The_Web_Portal_Gets_Its_Address(string portalURL)
+    {
+        MessageOfTheDayItem item = NewItem("Release Notes", Now, expires: null) with { Body = LinkingBody };
+
+        await Assert.That(MessageOfTheDayPage.LinkToPortal(item, portalURL).Body)
+            .IsEqualTo(@"<p>A body.</p><p><a href=""https://portal.example.com/release-notes"">Read The Release Notes</a></p><p>Thank you.</p>");
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments(" ")]
+    public async Task A_Paragraph_With_A_Link_To_The_Web_Portal_Is_Left_Out_Without_Its_Address(string? portalURL)
+    {
+        MessageOfTheDayItem item = NewItem("Release Notes", Now, expires: null) with { Body = LinkingBody };
+
+        await Assert.That(MessageOfTheDayPage.LinkToPortal(item, portalURL).Body).IsEqualTo("<p>A body.</p><p>Thank you.</p>");
+    }
+
+    [Test]
+    public async Task No_Permanent_Item_Shows_The_Placeholder_With_Or_Without_The_Address_Of_The_Web_Portal()
+    {
+        using (Assert.Multiple())
+        {
+            foreach (MessageOfTheDayItem item in JSONConfiguration.MessageOfTheDayConfiguration.Items)
+            {
+                await Assert.That(MessageOfTheDayPage.LinkToPortal(item, "https://portal.example.com").Body).DoesNotContain("{");
+                await Assert.That(MessageOfTheDayPage.LinkToPortal(item, portalURL: null).Body).DoesNotContain("{");
+            }
+        }
+    }
+
+    private const string LinkingBody = @"<p>A body.</p><p><a href=""{PORTAL}/release-notes"">Read The Release Notes</a></p><p>Thank you.</p>";
+
     private static MessageOfTheDayItem NewItem(string title, DateTimeOffset published, DateTimeOffset? expires)
         => new (Guid.CreateVersion7(), title, "a subtitle", "<p>A body.</p>", Convert.ToBase64String([0x89, 0x50, 0x4E, 0x47]), published, expires);
 }

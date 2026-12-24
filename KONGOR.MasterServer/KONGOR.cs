@@ -181,8 +181,13 @@ public class KONGOR
             RequestPath = "/fonts"
         });
 
+        OperationalConfiguration operationalConfiguration = application.Services.GetRequiredService<IOptions<OperationalConfiguration>>().Value;
+
         // Serve CDN Files From A Local Directory, When Configured
-        LocalCDNFileHandler.Use(application, application.Services.GetRequiredService<IOptions<OperationalConfiguration>>().Value.CDN);
+        LocalCDNFileHandler.Use(application, operationalConfiguration.CDN);
+
+        if (string.IsNullOrWhiteSpace(operationalConfiguration.PortalURL))
+            application.Logger.LogWarning(@"The Setting ""{Section}:{Setting}"" Is Not Set, So The Message Of The Day Does Not Link To The Web Portal", OperationalConfiguration.ConfigurationSection, nameof(OperationalConfiguration.PortalURL));
 
         // Enable Rate Limiting (Before Other Processing)
         application.UseRateLimiter();

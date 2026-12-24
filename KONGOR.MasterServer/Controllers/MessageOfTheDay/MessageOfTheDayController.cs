@@ -5,10 +5,11 @@ namespace KONGOR.MasterServer.Controllers.MessageOfTheDay;
 ///     The items are the permanent ones from the master server's configuration together with the events administrators keep in the distributed cache.
 /// </summary>
 [ApiController]
-public class MessageOfTheDayController(IDatabase distributedCache, IMemoryCache memoryCache) : ControllerBase
+public class MessageOfTheDayController(IDatabase distributedCache, IMemoryCache memoryCache, IOptions<OperationalConfiguration> configuration) : ControllerBase
 {
     private IDatabase DistributedCache { get; } = distributedCache;
     private IMemoryCache MemoryCache { get; } = memoryCache;
+    private OperationalConfiguration Configuration { get; } = configuration.Value;
 
     private const string PageMemoryCacheKey = "MESSAGE-OF-THE-DAY-PAGE";
 
@@ -29,7 +30,9 @@ public class MessageOfTheDayController(IDatabase distributedCache, IMemoryCache 
         {
             entry.AbsoluteExpirationRelativeToNow = PageLifetime;
 
-            List<MessageOfTheDayItem> items = MessageOfTheDayPage.Visible([.. JSONConfiguration.MessageOfTheDayConfiguration.Items, .. await DistributedCache.GetMessageOfTheDayEvents()], DateTimeOffset.UtcNow);
+            IEnumerable<MessageOfTheDayItem> permanentItems = JSONConfiguration.MessageOfTheDayConfiguration.Items.Select(item => MessageOfTheDayPage.LinkToPortal(item, Configuration.PortalURL));
+
+            List<MessageOfTheDayItem> items = MessageOfTheDayPage.Visible([.. permanentItems, .. await DistributedCache.GetMessageOfTheDayEvents()], DateTimeOffset.UtcNow);
 
             return MessageOfTheDayPage.Render(items);
         });

@@ -34,6 +34,26 @@ public sealed class MessageOfTheDayPageTests(KONGORIntegrationWebApplicationFact
     }
 
     [Test]
+    public async Task The_Release_Notes_Link_To_The_Web_Portal()
+    {
+        string body = await GetReleaseNotesBody(portalURL: "https://portal.example.com");
+
+        await Assert.That(body).Contains(@"<a href=""https://portal.example.com/release-notes#");
+    }
+
+    [Test]
+    public async Task The_Release_Notes_Have_No_Link_If_The_Address_Of_The_Web_Portal_Is_Not_Set()
+    {
+        string body = await GetReleaseNotesBody(portalURL: null);
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(body).IsNotEmpty();
+            await Assert.That(body).DoesNotContain("<a ");
+        }
+    }
+
+    [Test]
     public async Task The_Page_Is_Built_Once_And_Served_From_Memory_For_A_While()
     {
         using HttpClient client = webApplicationFactory.CreateClient();
@@ -105,6 +125,18 @@ public sealed class MessageOfTheDayPageTests(KONGORIntegrationWebApplicationFact
         using HttpResponseMessage response = await client.GetAsync($"/motd/pictures/{Guid.CreateVersion7()}?version=000000000000");
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NotFound);
+    }
+
+    private async Task<string> GetReleaseNotesBody(string? portalURL)
+    {
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.PostConfigure<OperationalConfiguration>(configuration => configuration.PortalURL = portalURL)));
+
+        using HttpClient client = factory.CreateClient();
+
+        string html = await client.GetStringAsync("/motd");
+
+        return EmbeddedItems(html).Single(item => item["title"]?.GetValue<string>() is "Release Notes")["body"]?.GetValue<string>() ?? string.Empty;
     }
 
     private static IEnumerable<JsonNode> EmbeddedItems(string html)
