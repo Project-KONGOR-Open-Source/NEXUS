@@ -245,6 +245,21 @@ h1:focus {
     animation-iteration-count: infinite;
 }
 
+/* --- Lists Of Steps ---------------------------------------- */
+
+.steps {
+    padding-left: 1.25rem;
+    line-height: 1.65;
+}
+
+.steps li {
+    margin-bottom: 0.75rem;
+}
+
+.steps li::marker {
+    color: var(--kongor-primary);
+}
+
 /* --- Release Notes ----------------------------------------- */
 
 /* The blur of the glass cards is left out here, because a release can be many screens tall. */
@@ -347,6 +362,7 @@ h1:focus {
     color: var(--kongor-primary);
 }
 
+.steps code,
 .release-text code {
     padding: 0.1em 0.35em;
     border-radius: 4px;

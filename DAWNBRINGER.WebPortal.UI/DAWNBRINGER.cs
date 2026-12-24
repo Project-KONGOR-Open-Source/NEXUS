@@ -46,6 +46,18 @@ public class DAWNBRINGER
             client.BaseAddress = new Uri("https+http://web-portal-api");
         });
 
+        // Configure Named HTTP Client For The Releases Of The Launchers, Which GitHub Publishes
+        builder.Services.AddHttpClient(LauncherReleaseService.HTTPClientName, client =>
+        {
+            client.BaseAddress = new Uri("https://api.github.com/repos/Project-KONGOR-Open-Source/");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("DAWNBRINGER"); // GitHub Refuses Requests Which Do Not Name A User Agent
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+
+        // Keep The Newest Releases Of The Launchers For All Visitors
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<LauncherReleaseService>();
+
         // Add Authentication And Authorization Services
         builder.Services.AddAuthentication();
         builder.Services.AddAuthorization();
