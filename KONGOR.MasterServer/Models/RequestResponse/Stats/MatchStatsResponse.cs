@@ -173,7 +173,7 @@ public class MatchStatsResponse
     public bool Zero => true;
 }
 
-public class MatchSummary(MatchStatistics matchStatistics, List<MatchParticipantStatistics> matchParticipantStatistics, MatchInformation matchInformation)
+public class MatchSummary(MatchStatistics matchStatistics, List<MatchParticipantStatistics> matchParticipantStatistics, MatchInformation matchInformation, string requestScheme)
 {
     /// <summary>
     ///     The unique identifier for the match.
@@ -620,7 +620,7 @@ public class MatchSummary(MatchStatistics matchStatistics, List<MatchParticipant
     ///     The URL for the match replay file.
     /// </summary>
     [PHPProperty("url")]
-    public string URL => $"http://{FileHost}/replays/{ServerID}/M{MatchID}.honreplay";
+    public string URL => $"{requestScheme}://{FileHost}/replays/{ServerID}/M{MatchID}.honreplay";
 
     /// <summary>
     ///     The size of the match replay file (human-readable format or bytes as string).
@@ -638,7 +638,7 @@ public class MatchSummary(MatchStatistics matchStatistics, List<MatchParticipant
     ///     The S3 download URL for the match replay file.
     /// </summary>
     [PHPProperty("s3_url")]
-    public string S3URL => $"http://{FileHost}/replays/{ServerID}/M{MatchID}.honreplay";
+    public string S3URL => $"{requestScheme}://{FileHost}/replays/{ServerID}/M{MatchID}.honreplay";
 
     /// <summary>
     ///     The winning team ("1" for Legion, "2" for Hellbourne).
