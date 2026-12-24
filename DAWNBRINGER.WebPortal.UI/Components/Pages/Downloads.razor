@@ -45,11 +45,11 @@
                                     </MudText>
                                     <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Class="mt-2 flex-wrap">
                                         <MudButton Href="@download.URL" Target="@GetTarget(download)" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button"
-                                                   StartIcon="@Icons.Material.Filled.Download" aria-label="@($"Download {launcher.Name} For {platform.Name}")">
+                                                   StartIcon="@Icons.Material.Filled.Download" aria-label="@GetLabel($"Download {launcher.Name} For {platform.Name}", download)">
                                             @GetLabel("Download", download)
                                         </MudButton>
                                         <MudLink Href="@downloadForARM64.URL" Target="@GetTarget(downloadForARM64)" Typo="Typo.body2"
-                                                 aria-label="@($"ARM64: Download {launcher.Name} For {platform.Name}")">
+                                                 aria-label="@GetLabel($"ARM64: Download {launcher.Name} For {platform.Name}", downloadForARM64)">
                                             @GetLabel("ARM64", downloadForARM64)
                                         </MudLink>
                                     </MudStack>
