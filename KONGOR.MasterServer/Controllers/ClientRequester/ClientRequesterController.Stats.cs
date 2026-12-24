@@ -446,7 +446,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"No Session Found For Cookie ""{cookie}""");
+            return Unauthorized("No Session Found For The Cookie");
 
         Account? account = await MerrickContext.Accounts
             .SingleOrDefaultAsync(account => account.Name.Equals(accountName));
@@ -902,7 +902,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)
@@ -943,7 +943,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)

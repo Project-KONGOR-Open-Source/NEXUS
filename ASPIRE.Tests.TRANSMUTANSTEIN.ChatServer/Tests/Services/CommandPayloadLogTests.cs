@@ -49,6 +49,35 @@ public sealed class CommandPayloadLogTests(ServiceContainerContext containerCont
         await AssertSecretIsNotLogged(log);
     }
 
+    [Test]
+    [Arguments(typeof(ClientHandshake))]
+    [Arguments(typeof(ServerHandshake))]
+    [Arguments(typeof(ServerManagerHandshake))]
+    public async Task A_Log_In_Whose_Session_Cookie_Is_Refused_Leaves_It_Out_Of_The_Log(Type commandType)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using TcpClient client = commandType.Name switch
+        {
+            nameof(ServerHandshake)        => await host.ConnectMatchServerAsync(),
+            nameof(ServerManagerHandshake) => await host.ConnectMatchServerManagerAsync(),
+            _                              => await host.ConnectClientAsync()
+        };
+
+        RecordingLogSink log = RecordingLogSink.Start();
+
+        await ChatTestProtocol.WriteFrame(client.GetStream(), commandType.Name switch
+        {
+            nameof(ServerHandshake)        => ChatTestProtocol.BuildServerHandshake(1, Secret),
+            nameof(ServerManagerHandshake) => ChatTestProtocol.BuildServerManagerHandshake(1, Secret),
+            _                              => ChatTestProtocol.BuildClientHandshake(1, Secret, "127.0.0.1", Secret)
+        });
+
+        await Assert.That(await ChatTestProtocol.WaitUntil(() => log.Entries.Any(entry => entry.Level is LogEventLevel.Warning), LogTimeout)).IsTrue();
+
+        await AssertSecretIsNotLogged(log);
+    }
+
     /// <summary>
     ///     The session cookie is a part of the key under which the distributed cache keeps the log-in, and the exceptions of the cache's client name the key of the command which failed, unless they are told not to.
     /// </summary>

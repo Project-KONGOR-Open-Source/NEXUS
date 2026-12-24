@@ -10,7 +10,7 @@ public partial class StatisticsRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(form.Session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{form.Session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         // Snapshot The Match Information From The Distributed Cache Before Removing It
         // From This Point Forward, The Database Snapshot Is The Single Source Of Truth

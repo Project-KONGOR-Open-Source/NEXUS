@@ -33,7 +33,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         // Validate Server Manager Cookie Against Distributed Cache
         if (manager is null)
         {
-            Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Cookie ""{MatchServerManagerCookie}"" Is Invalid", requestData.ServerManagerID, requestData.SessionCookie);
+            Log.Warning(@"The Session Cookie Of Match Server Manager ID ""{MatchServerManagerID}"" Is Invalid", requestData.ServerManagerID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
@@ -45,7 +45,7 @@ public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickCont
         // Validate Server Manager ID Match
         if (manager.ID != requestData.ServerManagerID)
         {
-            Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Does Not Match The Server Manager ID With Session Cookie ""{MatchServerManagerCookie}""", requestData.ServerManagerID, requestData.SessionCookie);
+            Log.Warning(@"Match Server Manager ID ""{MatchServerManagerID}"" Does Not Match The Server Manager ID Of Its Session Cookie", requestData.ServerManagerID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)

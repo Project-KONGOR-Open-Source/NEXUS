@@ -55,7 +55,7 @@ public partial class ClientRequesterController
         (bool isValid, string? requesterAccountName) = await DistributedCache.ValidateAccountSessionCookie(cookie);
 
         if (isValid.Equals(false) || requesterAccountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         string? error = await MerrickContext.ChangeClanMembers(clanID, joiningAccountIDs: [], () => ChangeClanRank(requesterAccountName, targetID, clanID, rank));
 

@@ -44,8 +44,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         // Ensure Session Cookie Exists In Cache
         if (cachedAccountName is null)
         {
-            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie ""{SessionCookie}"" Not Found In Cache",
-                requestData.AccountID, requestData.SessionCookie);
+            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie Not Found In Cache", requestData.AccountID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)

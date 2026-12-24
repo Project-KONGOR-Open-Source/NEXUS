@@ -463,7 +463,7 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         // TODO: Validate And Consume The One-Time Account Key Once The Server List Registers It For Look-Up
 

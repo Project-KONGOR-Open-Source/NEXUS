@@ -32,10 +32,10 @@ public class UserConfigurationBackupController(MerrickContext databaseContext, I
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Configuration Backup Enrollment Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Configuration Backup Enrollment Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         Account account = await MerrickContext.Accounts
@@ -73,8 +73,8 @@ public class UserConfigurationBackupController(MerrickContext databaseContext, I
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Configuration Backup Store Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Configuration Backup Store Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
             return Unauthorized(PhpSerialization.Serialize(new ConfigurationBackupResponse { Success = false, Messages = "Invalid Session Cookie" }));
         }
@@ -123,10 +123,10 @@ public class UserConfigurationBackupController(MerrickContext databaseContext, I
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Configuration Backup Status Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Configuration Backup Status Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         Account account = await MerrickContext.Accounts
@@ -156,8 +156,8 @@ public class UserConfigurationBackupController(MerrickContext databaseContext, I
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Configuration Backup Retrieve Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Configuration Backup Retrieve Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
             return Unauthorized(PhpSerialization.Serialize(new ConfigurationBackupResponse { Success = false, Messages = missingArchiveMessage }));
         }

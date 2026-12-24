@@ -22,9 +22,9 @@ public partial class ClientRequesterController
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning($@"IP Address ""{Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN"}"" Attempted To Remove Friend With Invalid Cookie ""{cookie}""");
+            Logger.LogWarning($@"IP Address ""{Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN"}"" Attempted To Remove Friend With Invalid Cookie");
 
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         // Load Requester's Account
