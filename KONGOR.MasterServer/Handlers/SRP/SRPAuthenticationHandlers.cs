@@ -33,7 +33,7 @@ public static class SRPAuthenticationHandlers
             CustomIconSlotID = SetCustomIconSlotID(parameters.Account),
             CurrentSeason = SeasonInformation.CurrentSeasonIndex.ToString(),
             MuteExpiration = 0, // TODO: Implement Account Muting As Part Of The Karma System
-            FriendAccountList = SetFriendAccountList(parameters.Account),
+            FriendAccountList = SetFriendAccountList(parameters.Account, parameters.FriendClanTags),
             IgnoredAccountsList = SetIgnoredAccountsList(parameters.Account),
             BannedAccountsList = SetBannedAccountsList(parameters.Account),
             ClanRoster = SetClanRoster(parameters.ClanRoster),
@@ -91,6 +91,7 @@ public static class SRPAuthenticationHandlers
     public class StageTwoResponseParameters()
     {
         public required Account Account { get; set; }
+        public required Dictionary<int, string> FriendClanTags { get; set; }
         public required Dictionary<AccountStatisticsType, AccountStatistics> Statistics { get; set; }
         public required List<Account> ClanRoster { get; set; }
         public required string ServerProof { get; set; }
@@ -133,9 +134,9 @@ public static class SRPAuthenticationHandlers
         return [.. account.GetDefaultChatChannels(), .. savedChannels];
     }
 
-    private static Dictionary<string, Dictionary<string, FriendAccount>> SetFriendAccountList(Account account)
+    private static Dictionary<string, Dictionary<string, FriendAccount>> SetFriendAccountList(Account account, Dictionary<int, string> friendClanTags)
         => new () { { account.ID.ToString(), account.FriendedPeers.ToDictionary(friend => friend.ID.ToString(),
-            friend => new FriendAccount { ID = friend.ID.ToString(), Name = friend.Name, Group = friend.FriendGroup, ClanTag = friend.ClanTag ?? string.Empty } ) } };
+            friend => new FriendAccount { ID = friend.ID.ToString(), Name = friend.Name, Group = friend.FriendGroup, ClanTag = friendClanTags.GetValueOrDefault(friend.ID, string.Empty) } ) } };
 
     private static Dictionary<string, List<IgnoredAccount>> SetIgnoredAccountsList(Account account)
         => new () { { account.ID.ToString(), account.IgnoredPeers

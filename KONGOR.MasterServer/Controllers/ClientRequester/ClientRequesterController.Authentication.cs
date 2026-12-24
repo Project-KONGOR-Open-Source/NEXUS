@@ -229,9 +229,18 @@ public partial class ClientRequesterController
         if (statisticsByType.ContainsKey(AccountStatisticsType.MatchmakingCasual) is false)
             Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, account.ID);
 
+        List<int> friendIDs = [.. account.FriendedPeers.Select(friend => friend.ID)];
+
+        // The Tag Which Is Saved With A Friend Is The One Which They Had When The Friendship Was Made
+        Dictionary<int, string> friendClanTags = await MerrickContext.Accounts
+            .Where(friend => friendIDs.Contains(friend.ID) && friend.Clan != null)
+            .Select(friend => new { friend.ID, friend.Clan!.Tag })
+            .ToDictionaryAsync(friend => friend.ID, friend => friend.Tag);
+
         SRPAuthenticationHandlers.StageTwoResponseParameters parameters = new ()
         {
             Account = account,
+            FriendClanTags = friendClanTags,
             Statistics = statisticsByType,
             ClanRoster = account.Clan?.Members ?? [],
             ServerProof = serverProof,

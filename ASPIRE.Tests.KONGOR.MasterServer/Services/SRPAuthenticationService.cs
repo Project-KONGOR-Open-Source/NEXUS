@@ -193,6 +193,7 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
         string email = stageTwoData["email"] as string ?? throw new NullReferenceException("Email Is NULL");
         List<string>? chatChannels = (stageTwoData["chatrooms"] as IEnumerable<object>)?.Cast<string>().ToList();
         IDictionary<object, object>? accountInformation = (stageTwoData["infos"] as IEnumerable<object>)?.Cast<IDictionary<object, object>>().Single();
+        IDictionary<object, object>? friends = (stageTwoData["buddy_list"] as IDictionary<object, object>)?.Values.Single() as IDictionary<object, object>;
 
         return new SRPAuthenticationData
         {
@@ -204,7 +205,8 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
             Email = email,
             ChatChannels = chatChannels,
             CustomIconAddress = stageTwoData["icb_url"] as string,
-            AccountInformation = accountInformation
+            AccountInformation = accountInformation,
+            Friends = friends
         };
     }
 
