@@ -46,7 +46,8 @@ public class AccountsController(MerrickContext databaseContext, ILogger<Accounts
 
         if (Enum.TryParse(authorisationToken.Data, out AccountType requestedAccountType).Equals(false))
         {
-            Logger.LogError(@"[BUG] Authorisation Token ""{Token}"" Has Unparseable Account Type Data ""{Data}""", token, authorisationToken.Data);
+            // The Data Is Not Logged, Because A Token For Another Purpose Can Be Used Here By Mistake, And The Data Of A Password Token Holds The Hashes Of The New Password
+            Logger.LogError(@"[BUG] The Data Of Authorisation Token ID {TokenID}, Whose Purpose Is ""{TokenPurpose}"", Is No Account Type", authorisationToken.ID, authorisationToken.Purpose);
 
             return UnprocessableEntity($@"Authorisation Token ""{token}"" Has An Invalid Account Type");
         }

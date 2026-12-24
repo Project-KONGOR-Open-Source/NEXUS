@@ -37,7 +37,7 @@ public partial class ClientRequesterController
                     .SingleOrDefaultAsync(account => account.Name.Equals(accountName));
 
                 if (account is null)
-                    Logger.LogError(@"[BUG] No Account Could Be Found For Account Name ""{AccountName}"" With Session Cookie ""{SessionCookie}""", accountName, cookie);
+                    Logger.LogError(@"[BUG] No Account Could Be Found For Account Name ""{AccountName}"" Of A Valid Session Cookie", accountName);
             }
 
             if (account is not null)
@@ -54,8 +54,8 @@ public partial class ClientRequesterController
 
         catch (Exception exception)
         {
-            Logger.LogError(exception, @"Serving The Server List Of Account ""{AccountName}"" With Session Cookie ""{SessionCookie}"" As If It Had No Match Lock, Because Its Match Lock Could Not Be Evaluated",
-                account?.NameWithClanTag ?? "UNKNOWN", cookie);
+            Logger.LogError(exception, @"Serving The Server List Of Account ""{AccountName}"" As If It Had No Match Lock, Because Its Match Lock Could Not Be Evaluated",
+                account?.NameWithClanTag ?? "UNKNOWN");
         }
 
         if (account is not null && refusingLock is not null)

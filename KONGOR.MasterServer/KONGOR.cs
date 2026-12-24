@@ -50,7 +50,8 @@ public class KONGOR
         });
 
         // Add Distributed Cache; The Connection String Maps To The "distributed-cache" Resource Defined In ASPIRE.ApplicationHost
-        builder.AddRedisClient("DISTRIBUTED-CACHE");
+        // The Exceptions Of Its Client Name No Keys, Because A Session Cookie Is A Part Of Some Keys, And The Exceptions Are Logged
+        builder.AddRedisClient("DISTRIBUTED-CACHE", configureOptions: options => options.IncludeDetailInExceptions = false);
 
         // Register IDatabase From IConnectionMultiplexer
         builder.Services.AddSingleton<IDatabase>(serviceProvider => serviceProvider.GetRequiredService<IConnectionMultiplexer>().GetDatabase());

@@ -690,6 +690,35 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         }
     }
 
+    /// <summary>
+    ///     The session cookie of a registration is valid as long as the registration, and whoever reads it in the log could act as the match server.
+    /// </summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Registration_Is_Logged_Without_Its_Session_Cookie(bool isManager)
+    {
+        await InitialiseIn("Development");
+
+        RecordingLoggerFactory log = new ();
+
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILoggerFactory>(log)));
+
+        HttpResponseMessage response = isManager
+            ? await AuthenticateManager(DedicatedHostAccountName, factory: factory)
+            : await AuthenticateServer($"{DedicatedHostAccountName}:1", factory: factory);
+
+        string cookie = Convert.ToString((await DeserialisePHPResponse(response))["session"]) ?? string.Empty;
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(cookie).IsNotEmpty();
+            await Assert.That(log.Messages.Any(message => message.Contains("Was Registered At"))).IsTrue();
+            await Assert.That(log.Messages.Any(message => message.Contains(cookie))).IsFalse();
+        }
+    }
+
     [Test]
     public async Task Two_Match_Servers_Which_Share_A_Login_In_Different_Letter_Cases_Are_Warned_About()
     {
@@ -1162,9 +1191,9 @@ public sealed partial class HostingAuthenticationTests(KONGORIntegrationWebAppli
         await EnsureAccountExists(NonHostAccountName, "non-host@kongor.test", AccountType.Normal);
     }
 
-    private async Task<HttpResponseMessage> AuthenticateManager(string login, string? userAgent = null)
+    private async Task<HttpResponseMessage> AuthenticateManager(string login, string? userAgent = null, WebApplicationFactory<KONGORAssemblyMarker>? factory = null)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = (factory ?? webApplicationFactory).CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", userAgent ?? $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 

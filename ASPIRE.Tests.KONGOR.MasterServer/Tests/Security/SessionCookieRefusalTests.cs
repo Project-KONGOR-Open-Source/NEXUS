@@ -2,7 +2,7 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.Security;
 
 /// <summary>
 ///     Tests that the refusal of a session cookie does not repeat it, because the game's client and match server print the refusals which they receive, and a session cookie which one endpoint refuses can be valid for another one.
-///     The game reads no refusal's text, so nothing depends on the wording.
+///     The game reads no refusal's text, but the parity harness in the HON repository compares that of "start_game" word for word, so its baselines have to follow a change of the wording.
 /// </summary>
 public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFactory webApplicationFactory)
 {
@@ -35,15 +35,18 @@ public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFac
     {
         string cookie = Guid.CreateVersion7().ToString();
 
-        RecordingLogger<SessionCookieRefusalTests> logger = StartRecording();
+        RecordingLoggerFactory log = new ();
 
-        string answer = await (await SendRequest(endpoint, cookie)).Content.ReadAsStringAsync();
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILoggerFactory>(log)));
+
+        string answer = await (await SendRequest(factory, endpoint, cookie)).Content.ReadAsStringAsync();
 
         using (Assert.Multiple())
         {
             await Assert.That(answer).IsNotEmpty();
             await Assert.That(answer).DoesNotContain(cookie);
-            await Assert.That(logger.Entries.Any(entry => entry.Message.Contains(cookie))).IsFalse();
+            await Assert.That(log.Messages.Any(message => message.Contains(cookie))).IsFalse();
         }
     }
 
@@ -55,7 +58,7 @@ public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFac
     {
         string cookie = Guid.CreateVersion7().ToString();
 
-        HttpResponseMessage response = await SendRequest("client_requester.php?f=get_upgrades", cookie);
+        HttpResponseMessage response = await SendRequest(webApplicationFactory, "client_requester.php?f=get_upgrades", cookie);
 
         using (Assert.Multiple())
         {
@@ -71,36 +74,27 @@ public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFac
 
         string cookie = login.Cookie ?? throw new InvalidOperationException("The Login Returned No Session Cookie");
 
-        RecordingLogger<SessionCookieRefusalTests> logger = StartRecording();
+        RecordingLoggerFactory log = new ();
 
-        HttpResponseMessage response = await SendRequest($"message/list/{login.Account.ID + 1}", cookie);
+        await using WebApplicationFactory<KONGORAssemblyMarker> factory = webApplicationFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+            services.AddSingleton<ILoggerFactory>(log)));
+
+        HttpResponseMessage response = await SendRequest(factory, $"message/list/{login.Account.ID + 1}", cookie);
 
         using (Assert.Multiple())
         {
             await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.Unauthorized);
             await Assert.That(await response.Content.ReadAsStringAsync()).DoesNotContain(cookie);
-            await Assert.That(logger.Entries.Any(entry => entry.Message.Contains(cookie))).IsFalse();
+            await Assert.That(log.Messages.Any(message => message.Contains(cookie))).IsFalse();
         }
-    }
-
-    /// <summary>
-    ///     Records everything which the master server logs from now on.
-    /// </summary>
-    private RecordingLogger<SessionCookieRefusalTests> StartRecording()
-    {
-        RecordingLogger<SessionCookieRefusalTests> logger = new ();
-
-        webApplicationFactory.Services.GetRequiredService<ILoggerFactory>().AddProvider(new RecordingLoggerProvider(logger));
-
-        return logger;
     }
 
     /// <summary>
     ///     Sends everything which any of the endpoints asks for before it looks at the session cookie, so that the session cookie is the only reason for the refusal.
     /// </summary>
-    private async Task<HttpResponseMessage> SendRequest(string endpoint, string cookie)
+    private static async Task<HttpResponseMessage> SendRequest(WebApplicationFactory<KONGORAssemblyMarker> factory, string endpoint, string cookie)
     {
-        HttpClient httpClient = webApplicationFactory.CreateClient();
+        HttpClient httpClient = factory.CreateClient();
 
         httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
 
@@ -142,12 +136,5 @@ public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFac
         }
 
         return await httpClient.PostAsync(endpoint, new FormUrlEncodedContent(formData));
-    }
-
-    private sealed class RecordingLoggerProvider(ILogger logger) : ILoggerProvider
-    {
-        public ILogger CreateLogger(string categoryName) => logger;
-
-        public void Dispose() { }
     }
 }

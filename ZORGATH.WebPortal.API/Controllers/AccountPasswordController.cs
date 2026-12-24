@@ -96,7 +96,7 @@ public class AccountPasswordController(MerrickContext databaseContext, ILogger<A
 
         if (tokenData is null)
         {
-            Logger.LogError(@"[BUG] Failed To Deserialise Account Password Token Data For Token ""{Token}""", payload.Token);
+            Logger.LogError(@"[BUG] Failed To Deserialise The Data Of Account Password Token ID {TokenID}", token.ID);
 
             return UnprocessableEntity("Failed To Process Account Password Reset Token");
         }
@@ -219,7 +219,7 @@ public class AccountPasswordController(MerrickContext databaseContext, ILogger<A
 
         if (tokenData is null)
         {
-            Logger.LogError(@"[BUG] Failed To Deserialise Account Password Token Data For Token ""{Token}""", payload.Token);
+            Logger.LogError(@"[BUG] Failed To Deserialise The Data Of Account Password Token ID {TokenID}", token.ID);
 
             return UnprocessableEntity("Failed To Process Account Password Update Token");
         }
