@@ -21,7 +21,7 @@
 <ReleaseSection Title="Before You Start">
     <ReleaseSection Title="For Players">
         <ol>
-            <li><strong>Install the game into a new, empty directory.</strong> Version 5 of the game needs WILLOWMAKER Version 3.0.0, the launcher. Download it from the <a href="/downloads">Downloads page</a>, and extract it into a new, empty directory.</li>
+            <li><strong>Update the launcher.</strong> Start WILLOWMAKER, and accept the update to Version 3.0.0, which this version of the game needs. If you are new, download WILLOWMAKER from the <a href="/downloads">Downloads page</a>, and extract it into an empty directory.</li>
             <li>
                 <strong>Copy what you want to keep.</strong> The game has a new user directory for your settings, replays, and logs, and does not move anything by itself. Copy what you need before you press "Play Heroes Of Newerth", and create the new directory if it is not there yet.
                 <ul>
@@ -31,23 +31,24 @@
                     <li>For your settings and key bindings, copy the rest of the old <code>client</code> directory as well. Settings with a new default change to it once, and what you choose after that stays.</li>
                 </ul>
             </li>
-            <li><strong>Press "Play Heroes Of Newerth".</strong> WILLOWMAKER then downloads the whole game. The first start prepares the graphics for your computer, so the menus and the first load of each map take longer, and the first match can freeze briefly. Play a practice game before your first real match. Later starts are quick again. Once the new installation works, you can delete the old one.</li>
-            <li><strong>Keep your own mods and maps in <code>KONGOR/extensions</code></strong> in the game's directory. The launcher never touches what lies there, but it removes other files which do not belong to the game. Before you delete the old installation, copy your own mods and maps out of it.</li>
+            <li><strong>Press "Play Heroes Of Newerth".</strong> WILLOWMAKER then updates the game, or downloads all of it if you are new. The first start prepares the graphics for your computer, so the menus and the first load of each map take longer, and the first match can appear stuck for a few seconds while the new shaders recompile. Play a practice game before your first real match. Later starts are quick again.</li>
+            <li><strong>Keep your own mods and maps in <code>KONGOR/extensions</code></strong> in the game's directory. The launcher never touches what lies there, but it removes other files which do not belong to the game.</li>
             <li><strong>If the game does not run smoothly,</strong> move the Graphics slider in the options, under Display, to High, Medium, or Low. The game now starts with its best settings.</li>
-            <li><strong>Check your system.</strong> The game runs on 64-bit Windows and 64-bit Linux, and macOS and 32-bit systems are no longer supported. On Linux, it needs OpenGL, X11 or XWayland, and the GNU C Library Version 2.35 or newer, which Ubuntu 22.04 has.</li>
+            <li><strong>Check your system.</strong> The game runs on 64-bit Windows and 64-bit Linux, and macOS and 32-bit systems are no longer supported. On Linux, it needs OpenGL, X11 or XWayland, and the GNU C Library Version 2.35 or newer, which Ubuntu 22.04 and above have.</li>
         </ol>
     </ReleaseSection>
 
     <ReleaseSection Title="For Match Server Hosts">
         <ol>
-            <li><strong>Install the match server into a new, empty directory.</strong> COMPEL Version 2.1.0, the match server launcher, cannot host matches for this version. Let the running matches finish, and stop COMPEL with Ctrl+C. Do not close its window, because the old match servers then keep running on Windows. Download COMPEL Version 3.0.0 from the <a href="/downloads">Downloads page</a>, and extract it into a new, empty directory.</li>
+            <li><strong>Stop COMPEL, the match server launcher.</strong> Let the running matches finish, and press Ctrl+C. Do not close its window, because the match servers then keep running on Windows.</li>
             <li>
-                <strong>Enter your settings in the new <code>COMPEL.json</code>.</strong> You can also copy your old file over it, but then rename two settings in it. COMPEL ignores their old names without a message, which switches remote management off.
+                <strong>Rename two settings in your <code>COMPEL.json</code>.</strong> COMPEL Version 3.0.0 ignores their old names without a message, which switches remote management off.
                 <ul>
                     <li><code>ControlPlaneAuthenticationToken</code> is now <code>ManagementInterfaceAuthenticationToken</code>.</li>
                     <li><code>ControlPlanePort</code> is now <code>ManagementInterfacePort</code>.</li>
                 </ul>
             </li>
+            <li><strong>Start COMPEL in a terminal, and press U to update it to Version 3.0.0,</strong> which this version of the game needs. It keeps your settings, and then updates the match server by itself.</li>
             <li><strong>Install what COMPEL lists</strong> at its first start, if anything is missing. On Windows, the match server needs a current Microsoft Visual C++ Redistributable (x64). On Linux, it needs the GNU C Library Version 2.35 or newer, the GCC runtime library, Ncurses, and Terminfo.</li>
             <li><strong>Look for logs and replays in their new place:</strong> <code>HON</code> in the host account's profile on Windows, and <code>.HON</code> in the home directory on Linux. In it, <code>server</code> belongs to the match servers, and <code>server-manager</code> to the match server manager. Nothing is moved from the old place.</li>
             <li><strong>On Linux, check <code>RuntimeArtefactsPath</code>.</strong> It was ignored before, and is followed now.</li>
@@ -455,7 +456,7 @@
     <ReleaseSection Title="Updates">
         <ul>
             <li>
-                <strong>Settings.</strong> A setting which is missing from your <code>COMPEL.json</code> uses its default. The <code>COMPEL.json</code> which comes with COMPEL Version 3.0.0 has all of the settings, each with its description.
+                <strong>Settings.</strong> A setting which is missing from your <code>COMPEL.json</code> uses its default. An update keeps your own file. The one in the download of COMPEL Version 3.0.0 has all of the settings, each with its description.
                 <ul>
                     <li><code>Gateway</code> is only the address at which players reach your match servers. Before, <code>localhost</code> also meant a local master server, which <code>MasterServer</code> now names.</li>
                     <li><code>RuntimeArtefactsPath</code>, the place of logs and replays, works on Linux as well.</li>
