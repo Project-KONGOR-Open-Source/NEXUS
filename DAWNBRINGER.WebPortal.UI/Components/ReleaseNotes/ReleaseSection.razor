@@ -1,0 +1,53 @@
+<MudText id="@ID" Typo="HeadingStyle" HtmlTag="@($"h{HeadingLevel}")" Class="release-heading">@Title</MudText>
+
+<CascadingValue Value="this" IsFixed="true">
+    @ChildContent
+</CascadingValue>
+
+@if (Parent is null)
+{
+    <a href="@($"/release-notes#{Article.Release.Version}")" class="release-return">Back To The Contents</a>
+}
+
+@code {
+    [CascadingParameter]
+    private ReleaseArticle Article { get; set; } = null!;
+
+    [CascadingParameter]
+    private ReleaseSection? Parent { get; set; }
+
+    [Parameter, EditorRequired]
+    public required string Title { get; set; }
+
+    [Parameter]
+    public RenderFragment? ChildContent { get; set; }
+
+    /// <summary>
+    ///     The sections inside this one, which add themselves when they are rendered.
+    /// </summary>
+    public List<ReleaseSection> Sections { get; } = [];
+
+    /// <summary>
+    ///     The identity of the heading, which begins with the version, so that the same section of two releases does not share one.
+    /// </summary>
+    public string ID => $"{Parent?.ID ?? Article.Release.Version}-{Title.ToLowerInvariant().Replace(' ', '-')}";
+
+    public string Address => $"/release-notes#{ID}";
+
+    // The Page Has The First Level Of Heading, And The Release Has The Second
+    private int HeadingLevel => Parent is null ? 3 : Parent.HeadingLevel + 1;
+
+    private Typo HeadingStyle => HeadingLevel switch
+    {
+        3 => Typo.h5,
+        4 => Typo.h6,
+        _ => Typo.subtitle2
+    };
+
+    protected override void OnInitialized()
+    {
+        (Parent?.Sections ?? Article.Sections).Add(this);
+
+        Article.RefreshContents();
+    }
+}

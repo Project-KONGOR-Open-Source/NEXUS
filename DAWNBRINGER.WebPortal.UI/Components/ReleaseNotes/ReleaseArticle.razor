@@ -1,0 +1,43 @@
+<article class="release-article">
+    <nav class="release-contents" aria-label="@($"Contents Of Version {Release.Version}")">
+        <ul>
+            @foreach (ReleaseSection section in Sections)
+            {
+                <li>
+                    <a href="@section.Address" class="release-contents-link">@section.Title</a>
+
+                    @if (section.Sections.Count > 0)
+                    {
+                        <ul>
+                            @foreach (ReleaseSection subsection in section.Sections)
+                            {
+                                <li><a href="@subsection.Address" class="release-contents-link">@subsection.Title</a></li>
+                            }
+                        </ul>
+                    }
+                </li>
+            }
+        </ul>
+    </nav>
+
+    <div class="release-text">
+        <CascadingValue Value="this" IsFixed="true">
+            <DynamicComponent Type="Release.Component" />
+        </CascadingValue>
+    </div>
+</article>
+
+@code {
+    [Parameter, EditorRequired]
+    public required Release Release { get; set; }
+
+    /// <summary>
+    ///     The sections of the notes, which add themselves when they are rendered, so that the contents never have to be written by hand.
+    /// </summary>
+    public List<ReleaseSection> Sections { get; } = [];
+
+    /// <summary>
+    ///     Renders the contents again after a section has been added.
+    /// </summary>
+    public void RefreshContents() => StateHasChanged();
+}

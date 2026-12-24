@@ -1,0 +1,106 @@
+@page "/release-notes"
+
+@using global::DAWNBRINGER.WebPortal.UI.Components.ReleaseNotes
+
+@implements IDisposable
+
+@inject IJSRuntime JSRuntime
+@inject NavigationManager NavigationManager
+
+<PageTitle>Release Notes - Project KONGOR</PageTitle>
+
+<MudContainer MaxWidth="MaxWidth.Large" Class="px-4 px-sm-6 pt-8">
+
+    @* Page Header *@
+    <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="mb-6 animate-fade-in">
+        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+            <MudIcon Icon="@Icons.Material.Filled.HistoryEdu" Size="Size.Large" Color="Color.Primary" />
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="section-header">Release Notes</MudText>
+        </MudStack>
+        <MudText Typo="Typo.body1" Align="Align.Center" Color="Color.Secondary" Style="max-width: 600px;">
+            What is new in each version of Heroes Of Newerth, its launchers, and the online services.
+        </MudText>
+    </MudStack>
+
+    @* Releases, Newest First *@
+    <MudExpansionPanels MultiExpansion="true" Elevation="0" Outlined="false" Class="release-panels">
+        @foreach (Release release in ReleaseCatalogue.Releases)
+        {
+            <MudExpansionPanel @key="release" id="@release.Version" Class="release-panel" KeepContentAlive="false"
+                               Expanded="OpenReleases.Contains(release)" ExpandedChanged="expanded => SetExpanded(release, expanded)">
+                <TitleContent>
+                    <MudText Typo="Typo.h5" HtmlTag="h2">Version @release.Version</MudText>
+                    <MudText Typo="Typo.body2" Color="Color.Secondary">@release.Date.ToString("d MMMM yyyy", CultureInfo.InvariantCulture)</MudText>
+                </TitleContent>
+                <ChildContent>
+                    <ReleaseArticle Release="release" />
+                </ChildContent>
+            </MudExpansionPanel>
+        }
+    </MudExpansionPanels>
+
+</MudContainer>
+
+@code {
+    private HashSet<Release> OpenReleases { get; } = [];
+
+    /// <summary>
+    ///     The identity of the element to scroll to once it has been rendered, or <see langword="null"/> if there is nothing to scroll to.
+    /// </summary>
+    private string? ScrollTarget { get; set; }
+
+    protected override void OnInitialized()
+    {
+        OpenReleases.UnionWith(ReleaseCatalogue.OpenedAtFirst(ReleaseCatalogue.Releases, NavigationManager.Uri));
+
+        ShowAddressedRelease(NavigationManager.Uri);
+
+        NavigationManager.LocationChanged += HandleLocationChanged;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (ScrollTarget is { } target)
+        {
+            ScrollTarget = null;
+
+            try
+            {
+                await JSRuntime.InvokeVoidAsync("Scroll.toElement", target);
+            }
+
+            catch (JSException)
+            {
+                // The Release Is Open Either Way, So The Reader Can Still Find It
+            }
+        }
+    }
+
+    private void HandleLocationChanged(object? sender, LocationChangedEventArgs arguments)
+    {
+        ShowAddressedRelease(arguments.Location);
+
+        StateHasChanged();
+    }
+
+    private void ShowAddressedRelease(string address)
+    {
+        if (ReleaseCatalogue.Find(ReleaseCatalogue.Releases, address) is not { } release)
+            return;
+
+        OpenReleases.Add(release);
+
+        ScrollTarget = ReleaseCatalogue.GetFragment(address);
+    }
+
+    private void SetExpanded(Release release, bool expanded)
+    {
+        if (expanded)
+            OpenReleases.Add(release);
+
+        else
+            OpenReleases.Remove(release);
+    }
+
+    public void Dispose() => NavigationManager.LocationChanged -= HandleLocationChanged;
+}
