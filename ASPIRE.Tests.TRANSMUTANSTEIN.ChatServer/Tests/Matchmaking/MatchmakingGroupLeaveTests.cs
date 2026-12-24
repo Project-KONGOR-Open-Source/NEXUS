@@ -181,6 +181,39 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
     }
 
     [Test]
+    [Arguments(ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE)]
+    [Arguments(ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE)]
+    public async Task An_Update_For_A_Group_Which_Everybody_Has_Left_Is_Sent_To_Nobody(ChatProtocol.TMMUpdateType updateType)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+
+        ConnectedPlayer leaver = party.Players[0];
+
+        MatchmakingService.LeaveGroup(leaver.AccountID);
+
+        // A Player Who Rejects An Invite Finds The Inviter's Group Before The Inviter Leaves It, And Sends The Update Afterwards
+        await Assert.That(() => party.Group.MulticastUpdate(leaver.AccountID, updateType)).ThrowsNothing();
+
+        await Assert.That(await ShowsGroup(leaver)).IsFalse();
+    }
+
+    [Test]
+    public async Task An_Update_For_A_Group_Which_Has_Members_But_No_Leader_Fails()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
+
+        party.Group.Leader.IsLeader = false;
+
+        await Assert.That(() => party.Group.MulticastUpdate(party.Players[0].AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE)).Throws<InvalidOperationException>();
+
+        party.Group.Members[0].IsLeader = true;
+    }
+
+    [Test]
     public async Task An_Update_Which_Is_Sent_While_The_Leader_Leaves_Finds_A_Leader()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);

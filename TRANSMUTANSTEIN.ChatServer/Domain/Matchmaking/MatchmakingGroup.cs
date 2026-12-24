@@ -882,6 +882,10 @@ public class MatchmakingGroup
             // The List Is Read Once, Because The Game Client Disconnects If The Group's Size Differs From The Entries Which Follow It
             List<MatchmakingGroupMember> members = Members;
 
+            // The Last Member Can Have Left Since The Caller Found The Group, While A Group Which Has Members But No Leader Is A Fault, Which "Leader" Reports
+            if (members.Count is 0)
+                return;
+
             ChatBuffer update = BeginUpdate(emitterAccountID, updateType, members.Count, AverageTMR, Leader.Account.ID);
 
             bool fullGroupUpdate = updateType switch
