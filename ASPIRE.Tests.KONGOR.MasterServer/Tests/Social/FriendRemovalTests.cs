@@ -31,7 +31,7 @@ public sealed class FriendRemovalTests(KONGORIntegrationWebApplicationFactory we
         using (Assert.Multiple())
         {
             await Assert.That(body["remove_buddy"]).IsEqualTo("OK");
-            await Assert.That(body.ContainsKey("notification")).IsEqualTo(requesterHasFriend || friendHasRequester);
+            await Assert.That(body.ContainsKey("notification")).IsTrue();
             await Assert.That(await ReadFriendIDs(requesterID)).IsEquivalentTo([otherFriendID]);
             await Assert.That(await ReadFriendIDs(friendID)).IsEquivalentTo([otherFriendID]);
         }

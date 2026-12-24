@@ -33,14 +33,11 @@ public partial class ClientRequesterController
 
         int sidesWithFriendship = await MerrickContext.RemoveFriendship(requesterAccount.ID, friendID);
 
-        // Neither Account Has The Other As A Friend
+        // Two Players Can Remove Each Other At The Same Time, And A Player Can Remove A Friend Again Whose First Removal Never Reached The Chat Server
         if (sidesWithFriendship is 0)
         {
-            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Attempted To Remove Non-Existent Friend With ID {FriendID}",
+            Logger.LogInformation(@"Account ""{AccountName}"" (ID: {AccountID}) Removed Friend With ID {FriendID}, But Neither Of The Two Accounts Had The Other As A Friend",
                 requesterAccount.Name, requesterAccount.ID, friendID);
-
-            // Return Success Even If Friend Not Found, For Idempotency
-            return Ok(PhpSerialization.Serialize(new Dictionary<string, string> { { "remove_buddy", "OK" } }));
         }
 
         // Every Friendship Is Saved On Both Sides Together, So One Which Only One Of The Two Accounts Had Is A Fault, Although It Is Removed Like Any Other
@@ -51,6 +48,7 @@ public partial class ClientRequesterController
         }
 
         // If Notification Data Is Present In The Response, The Game Client Then Sends A CHAT_CMD_NOTIFY_BUDDY_REMOVE Request To The Chat Server
+        // It Is Always Present, Because The Chat Server Then Gives Both Sessions The Friends Which Are Saved, Whether Or Not This Removal Was The One Which Ended The Friendship
         Dictionary<string, object> response = new ()
         {
             { "remove_buddy", "OK" },
