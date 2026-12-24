@@ -446,9 +446,9 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
         // Send Disconnection Notification To Online Peers (Friends And Clan Members)
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_DISCONNECTED);
 
-        // Remove The Chat Session From The Chat Sessions Collection
-        if (Context.ClientChatSessions.TryRemove(Account.Name, out ClientChatSession? _) is false)
-            Log.Error(@"Failed To Remove Chat Session For Account Name ""{AccountName}""", Account.Name);
+        // Remove The Chat Session From The Chat Sessions Collection, But Only If The Entry Still Maps To This Exact Session, Because The Account Can Have Logged In Again Meanwhile
+        if (Context.ClientChatSessions.TryRemove(new KeyValuePair<string, ClientChatSession>(Account.Name, this)) is false)
+            Log.Debug(@"Chat Session For Account Name ""{AccountName}"" Was Already Superseded", Account.Name);
 
         // Record The Last-Active Timestamp; The Account Entity Was Loaded On A Long-Disposed Handshake Context, So Issue A Direct Update Via A Fresh Scope
         // Fire-And-Forget Because The Cleanup Path Is Synchronous And This Telemetry Write Must Not Block The Disconnect
