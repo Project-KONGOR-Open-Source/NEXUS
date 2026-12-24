@@ -20,7 +20,7 @@
 <ReleaseSection Title="Before You Start">
     <ReleaseSection Title="For Players">
         <ol>
-            <li><strong>Update WILLOWMAKER, the launcher.</strong> Version 5 of the game needs WILLOWMAKER Version 3.0.0. Start it as usual, and choose "Update" when it offers the new version.</li>
+            <li><strong>Install the game into a new, empty directory.</strong> Version 5 of the game needs WILLOWMAKER Version 3.0.0, the launcher. Download it from the <a href="/downloads">Downloads page</a>, and extract it into a new, empty directory. Do not update the launcher in the old directory.</li>
             <li>
                 <strong>Copy what you want to keep.</strong> The game has a new user directory for your settings, replays, and logs, and does not move anything by itself. Copy what you need before you press "Play Heroes Of Newerth", and create the new directory if it is not there yet.
                 <ul>
@@ -30,7 +30,7 @@
                     <li>For your settings and key bindings, copy the rest of the old <code>client</code> directory as well. Settings with a new default change to it once, and what you choose after that stays.</li>
                 </ul>
             </li>
-            <li><strong>Press "Play Heroes Of Newerth".</strong> WILLOWMAKER accepts your existing installation of Version 4.10.1, and updates it in place. The first start prepares the graphics for your computer, so the menus and the first load of each map take longer, and the first match can freeze briefly. Play a practice game before your first real match. Later starts are quick again.</li>
+            <li><strong>Press "Play Heroes Of Newerth".</strong> WILLOWMAKER then downloads the whole game. The first start prepares the graphics for your computer, so the menus and the first load of each map take longer, and the first match can freeze briefly. Play a practice game before your first real match. Later starts are quick again. Once the new installation works, you can delete the old one.</li>
             <li><strong>Keep your own mods and maps in <code>KONGOR/extensions</code></strong> in the game's directory. The launcher never touches what lies there, but it removes other files which do not belong to the game.</li>
             <li><strong>If the game does not run smoothly,</strong> move the Graphics slider in the options, under Display, to High, Medium, or Low. The game now starts with its best settings.</li>
             <li><strong>Check your system.</strong> The game runs on 64-bit Windows and 64-bit Linux, and macOS and 32-bit systems are no longer supported. On Linux, it needs OpenGL, X11 or XWayland, and the GNU C Library Version 2.35 or newer, which Ubuntu 22.04 has.</li>
@@ -39,9 +39,9 @@
 
     <ReleaseSection Title="For Match Server Hosts">
         <ol>
-            <li><strong>Update COMPEL, the match server launcher.</strong> COMPEL Version 2.1.0 cannot host matches for this version. Let the running matches finish, stop COMPEL, start it again, and accept the update to Version 3.0.0. It accepts your existing installation, and updates it in place.</li>
+            <li><strong>Install the match server into a new, empty directory.</strong> COMPEL Version 2.1.0, the match server launcher, cannot host matches for this version. Let the running matches finish, and stop COMPEL with Ctrl+C. Do not close its window, because the old match servers then keep running on Windows. Download COMPEL Version 3.0.0 from the <a href="/downloads">Downloads page</a>, and extract it into a new, empty directory.</li>
             <li>
-                <strong>Rename two settings in <code>COMPEL.json</code>.</strong> An update never changes this file, and COMPEL ignores the old names without a message, which switches remote management off.
+                <strong>Enter your settings in the new <code>COMPEL.json</code>.</strong> You can also copy your old file over it, but then rename two settings in it. COMPEL ignores their old names without a message, which switches remote management off.
                 <ul>
                     <li><code>ControlPlaneAuthenticationToken</code> is now <code>ManagementInterfaceAuthenticationToken</code>.</li>
                     <li><code>ControlPlanePort</code> is now <code>ManagementInterfacePort</code>.</li>
@@ -334,6 +334,8 @@
         <ul>
             <li>Fixed the launcher staying open on Linux after it had started the game.</li>
             <li>Fixed programs which come with the game not being allowed to run on Linux after an update.</li>
+            <li>Fixed the launcher failing to update itself on Windows when the path of its directory, or the name of the Windows user, had an apostrophe in it.</li>
+            <li>Fixed the launcher sometimes refusing to run after its first download had been interrupted. It now carries on with the download at the next start.</li>
         </ul>
     </ReleaseSection>
 </ReleaseSection>
@@ -473,6 +475,7 @@
             <li>Fixed returning players and spectators being refused when many connections came from one shared local or relay address.</li>
             <li>Fixed match servers running on after COMPEL's window was closed on Windows.</li>
             <li>Fixed COMPEL starting the match server manager again and again without saying why it had ended.</li>
+            <li>Fixed COMPEL sometimes refusing to run after its first download had been interrupted. It now carries on with the download at the next start.</li>
         </ul>
     </ReleaseSection>
 </ReleaseSection>
