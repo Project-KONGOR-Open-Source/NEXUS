@@ -121,6 +121,18 @@ public sealed class MessageOfTheDayPage_Unit
         }
     }
 
+    [Test]
+    [Arguments("Development")]
+    [Arguments("Production")]
+    public async Task The_Shipped_Settings_Have_The_Complete_Address_Of_The_Web_Portal(string environment)
+    {
+        IConfiguration configuration = new ConfigurationBuilder().AddJsonFile(Path.Combine(AppContext.BaseDirectory, $"appsettings.{environment}.json"), optional: false).Build();
+
+        string? portalURL = configuration.GetSection(OperationalConfiguration.ConfigurationSection)[nameof(OperationalConfiguration.PortalURL)];
+
+        await Assert.That(Uri.TryCreate(portalURL, UriKind.Absolute, out Uri? address) && address.Scheme == Uri.UriSchemeHttps).IsTrue();
+    }
+
     private const string LinkingBody = @"<p>A body.</p><p><a href=""{PORTAL}/release-notes"">Read The Release Notes</a></p><p>Thank you.</p>";
 
     private static MessageOfTheDayItem NewItem(string title, DateTimeOffset published, DateTimeOffset? expires)
