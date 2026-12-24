@@ -1,17 +1,18 @@
+@* With This Target, The Browser Follows The Links Within The Page Itself, So That The Keyboard Moves Along And The Page Hears Of The New Address *@
 <article class="release-article">
     <nav class="release-contents" aria-label="@($"Contents Of Version {Release.Version}")">
         <ul>
             @foreach (ReleaseSection section in Sections)
             {
                 <li>
-                    <a href="@section.Address" class="release-contents-link">@section.Title</a>
+                    <a href="@section.Address" target="_top" class="release-contents-link">@section.Title</a>
 
                     @if (section.Sections.Count > 0)
                     {
                         <ul>
                             @foreach (ReleaseSection subsection in section.Sections)
                             {
-                                <li><a href="@subsection.Address" class="release-contents-link">@subsection.Title</a></li>
+                                <li><a href="@subsection.Address" target="_top" class="release-contents-link">@subsection.Title</a></li>
                             }
                         </ul>
                     }

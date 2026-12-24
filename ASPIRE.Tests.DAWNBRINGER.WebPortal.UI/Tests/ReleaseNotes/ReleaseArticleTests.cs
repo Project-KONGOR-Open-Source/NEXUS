@@ -39,6 +39,19 @@ public sealed partial class ReleaseArticleTests
         }
     }
 
+    [Test]
+    [MethodDataSource(nameof(Releases))]
+    public async Task The_Browser_Itself_Follows_Every_Link_Within_The_Page(Release release)
+    {
+        string[] links = [.. PageLinkPattern().Matches(await Render(release)).Select(link => link.Value)];
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(links).IsNotEmpty();
+            await Assert.That(links.Where(link => link.Contains(@"target=""_top""") is false)).IsEmpty();
+        }
+    }
+
     private static async Task<string> Render(Release release)
     {
         await using ServiceProvider services = new ServiceCollection().AddLogging().BuildServiceProvider();
@@ -51,6 +64,9 @@ public sealed partial class ReleaseArticleTests
     [GeneratedRegex(@"<h(?<level>[1-6])[^>]*?id=""(?<identifier>[^""]+)""")]
     private static partial Regex HeadingPattern();
 
-    [GeneratedRegex(@"<a href=""/release-notes#(?<identifier>[^""]+)"" class=""release-contents-link""")]
+    [GeneratedRegex(@"<a href=""/release-notes#(?<identifier>[^""]+)""[^>]* class=""release-contents-link""")]
     private static partial Regex ContentsLinkPattern();
+
+    [GeneratedRegex(@"<a [^>]*href=""/release-notes#[^>]*>")]
+    private static partial Regex PageLinkPattern();
 }
