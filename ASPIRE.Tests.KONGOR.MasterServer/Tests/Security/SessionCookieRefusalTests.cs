@@ -2,7 +2,6 @@ namespace ASPIRE.Tests.KONGOR.MasterServer.Tests.Security;
 
 /// <summary>
 ///     Tests that the refusal of a session cookie does not repeat it, because the game's client and match server print the refusals which they receive, and a session cookie which one endpoint refuses can be valid for another one.
-///     The game reads no refusal's text, but the parity harness in the HON repository compares that of "start_game" word for word, so its baselines have to follow a change of the wording.
 /// </summary>
 public sealed class SessionCookieRefusalTests(KONGORIntegrationWebApplicationFactory webApplicationFactory)
 {

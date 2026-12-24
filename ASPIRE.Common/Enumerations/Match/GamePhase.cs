@@ -1,7 +1,7 @@
 namespace ASPIRE.Common.Enumerations.Match;
 
 /// <summary>
-///     The phases of a match, as the match server reports them, with the names and values of the engine's "EGamePhase" in "HON.Shared/game_shared_types.h".
+///     The phases of a match, as the match server reports them, with the names and values which it uses.
 /// </summary>
 public enum GamePhase
 {
