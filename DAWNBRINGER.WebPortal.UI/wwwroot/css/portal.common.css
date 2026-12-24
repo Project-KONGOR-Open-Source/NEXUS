@@ -382,6 +382,11 @@ h1:focus {
     color: var(--kongor-primary);
 }
 
+.release-text h5 {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
 .release-return {
     font-size: 0.875rem;
 }
