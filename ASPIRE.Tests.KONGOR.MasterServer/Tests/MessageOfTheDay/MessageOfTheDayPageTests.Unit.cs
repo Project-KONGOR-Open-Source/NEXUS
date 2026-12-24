@@ -79,6 +79,14 @@ public sealed class MessageOfTheDayPage_Unit
     }
 
     [Test]
+    public async Task The_Release_Notes_Name_No_Version_And_No_Date_So_That_They_Never_Grow_Old()
+    {
+        MessageOfTheDayItem releaseNotes = JSONConfiguration.MessageOfTheDayConfiguration.Items.Single(item => item.Title is "Release Notes");
+
+        await Assert.That($"{releaseNotes.Subtitle} {releaseNotes.Body}".Any(char.IsDigit)).IsFalse();
+    }
+
+    [Test]
     [Arguments("https://portal.example.com")]
     [Arguments("https://portal.example.com/")]
     public async Task A_Link_To_The_Web_Portal_Gets_Its_Address(string portalURL)

@@ -34,11 +34,11 @@ public sealed class MessageOfTheDayPageTests(KONGORIntegrationWebApplicationFact
     }
 
     [Test]
-    public async Task The_Release_Notes_Link_To_The_Web_Portal()
+    public async Task The_Release_Notes_Link_To_The_Latest_Ones_On_The_Web_Portal()
     {
         string body = await GetReleaseNotesBody(portalURL: "https://portal.example.com");
 
-        await Assert.That(body).Contains(@"<a href=""https://portal.example.com/release-notes#");
+        await Assert.That(body).Contains(@"<a href=""https://portal.example.com/release-notes#latest"">");
     }
 
     [Test]
