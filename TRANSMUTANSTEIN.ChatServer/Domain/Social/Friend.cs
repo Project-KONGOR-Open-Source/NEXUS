@@ -233,9 +233,25 @@ public class Friend
         // Persist Changes To The Database
         await merrick.SaveChangesAsync();
 
+        UpdateSession(one);
+        UpdateSession(two);
+
         // Remove Any Pending Requests From The Distributed Cache Store
         await distributedCacheStore.RemoveFriendRequest(one.ID, two.ID);
         await distributedCacheStore.RemoveFriendRequest(two.ID, one.ID);
+    }
+
+    /// <summary>
+    ///     Gives the session of the account, if its player is online, the friends which are saved for the account, because a session otherwise keeps the friends which its player had when they logged in.
+    ///     The list is replaced, so that a session which is reading it never enumerates a list which changes under it.
+    /// </summary>
+    public static void UpdateSession(Account savedAccount)
+    {
+        ClientChatSession? session = Context.ClientChatSessions.Values
+            .SingleOrDefault(chatSession => chatSession.Account.ID == savedAccount.ID);
+
+        if (session is not null)
+            session.Account.FriendedPeers = [.. savedAccount.FriendedPeers];
     }
 
     /// <summary>

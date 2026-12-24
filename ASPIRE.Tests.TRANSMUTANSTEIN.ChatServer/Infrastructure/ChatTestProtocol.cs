@@ -672,6 +672,38 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildFriendAdd(string friendName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_REQUEST_BUDDY_ADD);
+        buffer.WriteString(friendName);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildFriendApprove(string friendName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_REQUEST_BUDDY_APPROVE);
+        buffer.WriteString(friendName);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildFriendRemoveNotify(int friendAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_NOTIFY_BUDDY_REMOVE);
+        buffer.WriteInt32(friendAccountID);
+        buffer.WriteInt32(0); // ID Of The Notification For The Remover
+        buffer.WriteInt32(0); // ID Of The Notification For The Removed Friend
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildJoinChannel(string channelName)
     {
         ChatBuffer buffer = new ();
