@@ -1,6 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.ServerManagerToChatServer.NET_CHAT_SM_CONNECT)]
+[CarriesSecret]
 public class ServerManagerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerManagerChatSession>
 {
     public async Task Process(MatchServerManagerChatSession session, ChatBuffer buffer)

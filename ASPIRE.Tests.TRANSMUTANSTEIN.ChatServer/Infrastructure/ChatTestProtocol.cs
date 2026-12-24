@@ -721,6 +721,28 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildJoinChannelWithPassword(string channelName, string password)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_JOIN_CHANNEL_PASSWORD);
+        buffer.WriteString(channelName);
+        buffer.WriteString(password);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildSetChannelPassword(int channelID, string password)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CHANNEL_SET_PASSWORD);
+        buffer.WriteInt32(channelID);
+        buffer.WriteString(password);
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildChannelMessage(string message, int channelID)
     {
         ChatBuffer buffer = new ();
