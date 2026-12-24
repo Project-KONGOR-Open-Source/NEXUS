@@ -13,9 +13,10 @@ public class ChatChannel
     public ConcurrentDictionary<string, ChatChannelMember> Members { get; set; } = [];
 
     /// <summary>
-    ///     Set of account IDs banned from this channel.
+    ///     Account IDs banned from this channel.
+    ///     Only the keys count, because there is no concurrent set, and the channel's administrators can ban and unban players at the same time.
     /// </summary>
-    public HashSet<int> BannedAccountIDs { get; set; } = [];
+    public ConcurrentDictionary<int, byte> BannedAccountIDs { get; set; } = [];
 
     /// <summary>
     ///     Account IDs silenced in this channel, each mapped to the instant at which its silence expires.
@@ -222,7 +223,7 @@ public class ChatChannel
 
                 // A Member Already In One Of The Remaining Channels Only Needs To Leave This One, While Any Other Member Is Moved Into The First Remaining Channel Which Will Take Them
                 ChatChannel? targetChannel = targetChannels.FirstOrDefault(channel => channel.Members.ContainsKey(session.Account.Name))
-                    ?? targetChannels.FirstOrDefault(channel => channel.IsFull is false && channel.BannedAccountIDs.Contains(session.Account.ID) is false);
+                    ?? targetChannels.FirstOrDefault(channel => channel.IsFull is false && channel.BannedAccountIDs.ContainsKey(session.Account.ID) is false);
 
                 // A Member Who Cannot Be Moved Stays Where They Are, Which Keeps Their Channel Open
                 if (targetChannel is null)
@@ -331,7 +332,7 @@ public class ChatChannel
         }
 
         // Reject Join Request If Client Is Banned From The Channel
-        if (BannedAccountIDs.Contains(session.Account.ID))
+        if (BannedAccountIDs.ContainsKey(session.Account.ID))
         {
             ChatBuffer banned = new ();
 
@@ -853,7 +854,7 @@ public class ChatChannel
             return;
 
         // Already Banned
-        if (BannedAccountIDs.Add(targetSession.Account.ID) is false)
+        if (BannedAccountIDs.TryAdd(targetSession.Account.ID, 0) is false)
             return;
 
         // Remove From Channel If Present
@@ -892,7 +893,7 @@ public class ChatChannel
         if (targetSession is null)
             return;
 
-        if (BannedAccountIDs.Remove(targetSession.Account.ID) is false)
+        if (BannedAccountIDs.TryRemove(targetSession.Account.ID, out _) is false)
             return;
 
         ChatBuffer broadcast = new ();
