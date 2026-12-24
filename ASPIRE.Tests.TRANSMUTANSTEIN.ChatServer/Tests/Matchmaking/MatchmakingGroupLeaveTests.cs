@@ -200,17 +200,43 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
     }
 
     [Test]
+    public async Task A_Group_Which_Everybody_Has_Left_Does_Not_Join_The_Queue()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 1);
+
+        MatchmakingService.LeaveGroup(party.Players[0].AccountID);
+
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        // The Last Member Can Leave While Their Report That They Have Loaded Is Being Carried Out
+        await party.Group.JoinQueue(scope.ServiceProvider.GetRequiredService<MerrickContext>(), scope.ServiceProvider.GetRequiredService<MatchLockService>());
+
+        await Assert.That(party.Group.QueueStartTime).IsNull();
+    }
+
+    [Test]
     public async Task An_Update_For_A_Group_Which_Has_Members_But_No_Leader_Fails()
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
         using ConnectedParty party = await ConnectedParty.Seed(host, memberCount: 2);
 
-        party.Group.Leader.IsLeader = false;
+        MatchmakingGroupMember leader = party.Group.Leader;
 
-        await Assert.That(() => party.Group.MulticastUpdate(party.Players[0].AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE)).Throws<InvalidOperationException>();
+        leader.IsLeader = false;
 
-        party.Group.Members[0].IsLeader = true;
+        try
+        {
+            await Assert.That(() => party.Group.MulticastUpdate(party.Players[0].AccountID, ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE)).Throws<InvalidOperationException>();
+        }
+
+        // The Players Of The Party Leave The Group When The Test Ends, Which Needs A Leader
+        finally
+        {
+            leader.IsLeader = true;
+        }
     }
 
     [Test]

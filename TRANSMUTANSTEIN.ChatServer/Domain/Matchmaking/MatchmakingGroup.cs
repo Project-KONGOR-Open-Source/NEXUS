@@ -140,9 +140,9 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Whether every member is ready and fully loaded (100%), as the queue requires.
+    ///     Whether the group has members, and every one of them is ready and fully loaded (100%), as the queue requires.
     /// </summary>
-    private bool IsReadyAndLoaded => Members.All(member => member.IsReady && member.LoadingPercent is 100);
+    private bool IsReadyAndLoaded => Members.Count > 0 && Members.All(member => member.IsReady && member.LoadingPercent is 100);
 
     public DateTimeOffset? QueueStartTime { get; set; } = null;
 
