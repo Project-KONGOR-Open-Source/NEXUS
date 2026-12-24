@@ -322,13 +322,13 @@
     <ReleaseSection Title="New Features">
         <ul>
             <li><strong>A check for what the game needs.</strong> Before it starts the game or the map editor, WILLOWMAKER checks that your computer has everything they need. If something is missing, a window says what it is, why the game needs it, and how to install it. Without the launcher, run <code>hon_check.exe</code> on Windows or <code>hon_check</code> on Linux.</li>
-            <li><strong>User Portal.</strong> A third drop-down sets the website which "Create Account" and "Reset Password" open. With the official services, there is nothing to change. For other services, enter the address of their own portal, or leave it blank.</li>
+            <li><strong>User Portal.</strong> A third drop-down sets the website which "Create Account" and "Reset Password" open. With the official services, there is nothing to change. For a self-hosted instance, enter the address of its own portal, or leave it blank.</li>
         </ul>
     </ReleaseSection>
 
     <ReleaseSection Title="Updates">
         <ul>
-            <li><strong>HTTPS for other services.</strong> If you play on services other than the official ones, you can put <code>https://</code> in front of the address of their master server. Without it, the game uses plain HTTP, as before.</li>
+            <li><strong>HTTPS for self-hosted instances.</strong> If you play on a self-hosted instance, you can put <code>https://</code> in front of the address of its master server. Without it, the game uses plain HTTP, as before.</li>
         </ul>
     </ReleaseSection>
 
@@ -447,7 +447,7 @@
     <ReleaseSection Title="New Features">
         <ul>
             <li><strong>COMPEL starts again after a crash.</strong> It comes back in the same window within seconds, and reconnects to the match servers which are still running, so no match ends. COMPEL therefore appears as two processes.</li>
-            <li><strong>The <code>MasterServer</code> setting.</strong> It says where COMPEL and its match servers find the master server. The default is <code>https://api.kongor.net</code>, the official service, so there is nothing to add. To host for other services, set it to their address, with <code>https://</code> in front of it if they use HTTPS.</li>
+            <li><strong>The <code>MasterServer</code> setting.</strong> It says where COMPEL and its match servers find the master server. The default is <code>https://api.kongor.net</code>, the official master server, so there is nothing to add. To run match servers for a self-hosted instance, set it to the address of its master server, with <code>https://</code> in front of it if the instance uses HTTPS.</li>
             <li><strong>A check for what the match server needs.</strong> Before it first starts the match server manager, COMPEL checks that everything is installed. If something is missing, COMPEL names it, says how to install it, and starts nothing.</li>
             <li><strong>Several installations on one machine.</strong> One user can run several installations, each from its own directory, and stopping one leaves the matches of the others alone. Each needs its own host account, <code>PortRangeOffset</code>, <code>ManagementInterfacePort</code>, and <code>RuntimeArtefactsPath</code>, and the offset must be larger than the first installation's <code>Instances</code>.</li>
         </ul>
