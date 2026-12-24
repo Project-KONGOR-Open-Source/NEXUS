@@ -13,6 +13,12 @@ public class ChatChannel
     public ConcurrentDictionary<string, ChatChannelMember> Members { get; set; } = [];
 
     /// <summary>
+    ///     Held while a member comes or goes and everybody is told of it, because the game client starts from the list of members which it is sent on joining, and a change which reaches it before that list is lost.
+    ///     Sending only puts a message into the queue of its session, so nobody waits for a slow connection here.
+    /// </summary>
+    private readonly Lock MembershipLock = new ();
+
+    /// <summary>
     ///     Account IDs banned from this channel.
     ///     Only the keys count, because there is no concurrent set, and the channel's administrators can ban and unban players at the same time.
     /// </summary>
@@ -415,6 +421,8 @@ public class ChatChannel
     /// </summary>
     private bool AddMember(ClientChatSession session, ChatChannelMember newMember)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         if (Members.TryAdd(session.Account.Name, newMember) is false)
             Log.Error(@"[BUG] Failed To Add Account ""{AccountName}"" To Channel ""{ChannelName}""", session.Account.Name, Name);
 
@@ -497,6 +505,8 @@ public class ChatChannel
     /// </summary>
     private void Rename(string newName)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         string oldName = Name;
         int oldID = ID;
 
@@ -559,6 +569,8 @@ public class ChatChannel
 
     public void Leave(ClientChatSession session)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         if (Members.TryRemove(session.Account.Name, out ChatChannelMember? member) is false)
             Log.Error(@"[BUG] Failed To Remove Account ""{AccountName}"" From Channel ""{ChannelName}""", session.Account.Name, Name);
 

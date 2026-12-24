@@ -105,6 +105,23 @@ internal sealed class RunningClientSession : IAsyncDisposable
         }
     }
 
+    /// <summary>
+    ///     Reads frames until one with the final command arrives, and returns them all, each positioned immediately after its command bytes.
+    /// </summary>
+    public async Task<List<(ushort Command, ChatBuffer Frame)>> ReadCommandsUntil(ushort finalCommand)
+    {
+        List<(ushort Command, ChatBuffer Frame)> frames = [];
+
+        while (frames.LastOrDefault().Command != finalCommand)
+        {
+            ChatBuffer frame = new (await ReadFrame());
+
+            frames.Add((BitConverter.ToUInt16(frame.ReadCommandBytes(), 0), frame));
+        }
+
+        return frames;
+    }
+
     private async Task<byte[]> ReadFrame()
     {
         using CancellationTokenSource timeout = new (TimeSpan.FromSeconds(5));
