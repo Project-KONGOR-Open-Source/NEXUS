@@ -13,7 +13,7 @@ public class ChatChannel
     public ConcurrentDictionary<string, ChatChannelMember> Members { get; set; } = [];
 
     /// <summary>
-    ///     Held while a member comes or goes and everybody is told of it, because the game client starts from the list of members which it is sent on joining, and a change which reaches it before that list is lost.
+    ///     Held while a member comes or goes, or the topic changes, and everybody is told of it, because the game client starts from the channel's state which it is sent on joining, and a change which reaches it before that state is lost.
     ///     Sending only puts a message into the queue of its session, so nobody waits for a slow connection here.
     /// </summary>
     private readonly Lock MembershipLock = new ();
@@ -829,6 +829,8 @@ public class ChatChannel
         string truncatedTopic = topic.Length > ChatProtocol.CHAT_CHANNEL_TOPIC_MAX_LENGTH
             ? topic[..ChatProtocol.CHAT_CHANNEL_TOPIC_MAX_LENGTH]
             : topic;
+
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
 
         if (Topic == truncatedTopic)
             return;

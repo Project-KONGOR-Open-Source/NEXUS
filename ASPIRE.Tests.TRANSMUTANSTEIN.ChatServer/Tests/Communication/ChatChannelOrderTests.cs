@@ -1,7 +1,7 @@
 namespace ASPIRE.Tests.TRANSMUTANSTEIN.ChatServer.Tests.Communication;
 
 /// <summary>
-///     Tests for the order in which a player is told of a channel's members while they join it, because the game client starts from the list which it is sent and applies every later change to it.
+///     Tests for the order in which a player is told of a channel's members and topic while they join it, because the game client starts from the state which it is sent and applies every later change to it.
 ///     The tests hold a join up through the chat server's static logger, which the whole process shares, so they run in isolation from every other test.
 /// </summary>
 [NotInParallel]
@@ -26,9 +26,7 @@ public sealed class ChatChannelOrderTests
         if (otherPlayerComes is false)
             channel.Join(otherClient.Session);
 
-        Thread join = new (() => channel.Join(client.Session));
-
-        Thread change = new (() =>
+        List<(ushort Command, ChatBuffer Frame)> frames = await JoinDuringChange(channel, client, () =>
         {
             if (otherPlayerComes)
                 channel.Join(otherClient.Session);
@@ -36,29 +34,9 @@ public sealed class ChatChannelOrderTests
             else channel.Leave(otherClient.Session);
         });
 
-        using HoldingLogSink log = new (join);
-
-        Log.Initialise(new Serilog.LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(log).CreateLogger());
-
-        join.Start();
-
-        // The List Of The Members Has Been Read By Then, But Not Been Sent
-        await Assert.That(log.IsHolding.Wait(ThreadTimeout)).IsTrue();
-
-        change.Start();
-
-        // The Other Player Is Either Through, Or Waits For The First One
-        await Assert.That(SpinWait.SpinUntil(() => change.IsAlive is false || change.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), ThreadTimeout)).IsTrue();
-
-        log.Release.Set();
-
-        await Assert.That(join.Join(ThreadTimeout) && change.Join(ThreadTimeout)).IsTrue();
-
-        client.Session.SendNotice("Test", "End");
-
         List<int> knownPlayers = [];
 
-        foreach ((ushort command, ChatBuffer frame) in await client.ReadCommandsUntil(ChatProtocol.Command.CHAT_CMD_MESSAGE_ALL))
+        foreach ((ushort command, ChatBuffer frame) in frames)
         {
             if (command is ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL)
                 knownPlayers = ChatTestProtocol.ParseChannelStateMembers(frame);
@@ -80,10 +58,77 @@ public sealed class ChatChannelOrderTests
         await Assert.That(knownPlayers).IsEquivalentTo(expectedPlayers);
     }
 
-    private static Account CreateAccount(string accountName) => new ()
+    [Test]
+    public async Task A_Player_Who_Joins_Knows_The_Topic_Of_The_Channel_If_It_Is_Changed_Meanwhile()
+    {
+        await using RunningClientSession client = RunningClientSession.Start(CreateAccount("TopicReader"));
+        await using RunningClientSession moderator = RunningClientSession.Start(CreateAccount("TopicWriter", AccountType.Staff));
+
+        ChatChannel channel = ChatChannel.GetOrCreate(client.Session, $"Topic {Guid.CreateVersion7()}");
+
+        channel.Join(moderator.Session);
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await JoinDuringChange(channel, client, () => channel.SetTopic(moderator.Session, "The New Topic"));
+
+        string? knownTopic = null;
+
+        foreach ((ushort command, ChatBuffer frame) in frames)
+        {
+            if (command is ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL)
+            {
+                frame.ReadString(); // Channel Name
+                frame.ReadInt32();  // Channel ID
+                frame.ReadInt8();   // Channel Flags
+
+                knownTopic = frame.ReadString();
+            }
+
+            if (command is ChatProtocol.Command.CHAT_CMD_CHANNEL_TOPIC)
+            {
+                frame.ReadInt32();  // Channel ID
+
+                knownTopic = frame.ReadString();
+            }
+        }
+
+        await Assert.That(knownTopic).IsEqualTo("The New Topic");
+    }
+
+    /// <summary>
+    ///     Joins the channel, makes the change after the state of the channel has been read but before it is sent, and returns everything which the client who joins is sent.
+    /// </summary>
+    private static async Task<List<(ushort Command, ChatBuffer Frame)>> JoinDuringChange(ChatChannel channel, RunningClientSession client, Action makeChange)
+    {
+        Thread join = new (() => channel.Join(client.Session));
+        Thread change = new (() => makeChange());
+
+        using HoldingLogSink log = new (join);
+
+        Log.Initialise(new Serilog.LoggerConfiguration().MinimumLevel.Debug().WriteTo.Sink(log).CreateLogger());
+
+        join.Start();
+
+        await Assert.That(log.IsHolding.Wait(ThreadTimeout)).IsTrue();
+
+        change.Start();
+
+        // The Change Is Either Through, Or Waits For The Join
+        await Assert.That(SpinWait.SpinUntil(() => change.IsAlive is false || change.ThreadState.HasFlag(System.Threading.ThreadState.WaitSleepJoin), ThreadTimeout)).IsTrue();
+
+        log.Release.Set();
+
+        await Assert.That(join.Join(ThreadTimeout) && change.Join(ThreadTimeout)).IsTrue();
+
+        client.Session.SendNotice("Test", "End");
+
+        return await client.ReadCommandsUntil(ChatProtocol.Command.CHAT_CMD_MESSAGE_ALL);
+    }
+
+    private static Account CreateAccount(string accountName, AccountType accountType = AccountType.Normal) => new ()
     {
         ID     = Math.Abs(Guid.NewGuid().GetHashCode()),
         Name   = accountName,
+        Type   = accountType,
         IsMain = true,
         User   = new User
         {
