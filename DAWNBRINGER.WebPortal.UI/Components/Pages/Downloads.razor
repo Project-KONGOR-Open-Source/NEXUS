@@ -12,10 +12,6 @@
             <MudIcon Icon="@Icons.Material.Filled.Download" Size="Size.Large" Color="Color.Primary" />
             <MudText Typo="Typo.h4" HtmlTag="h1" Class="section-header">Downloads</MudText>
         </MudStack>
-        <MudText Typo="Typo.body1" Align="Align.Center" Color="Color.Secondary" Style="max-width: 600px;">
-            A launcher is all you need to download, whether you want to play Heroes Of Newerth or to host match servers.
-            It downloads everything else by itself, and keeps it up to date.
-        </MudText>
     </MudStack>
 
     @* Launchers By Platform *@
@@ -66,10 +62,6 @@
         }
     </MudGrid>
 
-    <MudText Typo="Typo.body2" Align="Align.Center" Color="Color.Secondary" Class="mt-4">
-        The large button is the right one for most computers. ARM64 is for computers with an ARM processor.
-    </MudText>
-
     <hr class="section-divider" />
 
     @* First Steps *@
@@ -118,7 +110,7 @@
                     <ul class="steps">
                         <li>A computer with 64-bit Windows or 64-bit Linux. The launchers themselves need nothing else to be installed.</li>
                         <li>Before it starts the game or the match servers, each launcher checks that your system has everything they need. If something is missing, it names it, and says how to install it.</li>
-                        <li>A directory of its own for each launcher. A launcher does not run in a directory with other files, such as your downloads, so that it never removes any of them.</li>
+                        <li>An empty directory, or an existing installation, for each launcher. Next to anything else, such as your downloads, a launcher does not run. In an installation, it removes files which are not part of it, so keep your own files somewhere else.</li>
                     </ul>
                 </MudCardContent>
             </MudCard>
@@ -132,13 +124,10 @@
                         <MudText Typo="Typo.h5" HtmlTag="h2">Read More</MudText>
                     </MudStack>
                     <MudText Typo="Typo.body1">
-                        The release notes say what is new, and what to do before you update from an older version. The guides describe each launcher and its settings.
+                        The guides describe each launcher and its settings.
                     </MudText>
                 </MudCardContent>
                 <MudCardActions Class="flex-wrap gap-2">
-                    <MudButton Href="/release-notes" Variant="Variant.Outlined" Color="Color.Primary" StartIcon="@Icons.Material.Filled.HistoryEdu">
-                        Release Notes
-                    </MudButton>
                     <MudButton Href="@($"{KnowledgeBase}/willowmaker")" Target="_blank" Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Filled.OpenInNew">
                         WILLOWMAKER Guide
                     </MudButton>
