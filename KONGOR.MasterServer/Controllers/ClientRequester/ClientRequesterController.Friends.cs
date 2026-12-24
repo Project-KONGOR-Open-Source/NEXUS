@@ -27,17 +27,14 @@ public partial class ClientRequesterController
             return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
         }
 
-        // Load Requester's Account With Friends List
+        // Load Requester's Account
         Account requesterAccount = await MerrickContext.Accounts
-            .Include(account => account.FriendedPeers)
             .SingleAsync(account => account.Name.Equals(accountName));
 
-        // Find Requester Account's Friend To Remove
-        FriendedPeer? friendToRemoveFromRequesterAccount = requesterAccount.FriendedPeers
-            .SingleOrDefault(friend => friend.ID == friendID);
+        int sidesWithFriendship = await MerrickContext.RemoveFriendship(requesterAccount.ID, friendID);
 
-        // Requester Account Does Not Have Target As A Friend
-        if (friendToRemoveFromRequesterAccount is null)
+        // Neither Account Has The Other As A Friend
+        if (sidesWithFriendship is 0)
         {
             Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Attempted To Remove Non-Existent Friend With ID {FriendID}",
                 requesterAccount.Name, requesterAccount.ID, friendID);
@@ -46,33 +43,12 @@ public partial class ClientRequesterController
             return Ok(PhpSerialization.Serialize(new Dictionary<string, string> { { "remove_buddy", "OK" } }));
         }
 
-        // Remove Requester Account's Friend
-        requesterAccount.FriendedPeers.Remove(friendToRemoveFromRequesterAccount);
-
-        // Load Target Account With Friends List
-        Account targetAccount = await MerrickContext.Accounts
-            .Include(account => account.FriendedPeers)
-            .SingleAsync(account => account.ID == friendToRemoveFromRequesterAccount.ID);
-
-        // Find Target Account's Friend To Remove
-        FriendedPeer? friendToRemoveFromTargetAccount = targetAccount.FriendedPeers
-            .SingleOrDefault(friend => friend.ID == requesterAccount.ID);
-
-        // Target Account Does Not Have Requester As A Friend
-        if (friendToRemoveFromTargetAccount is null)
+        // Every Friendship Is Saved On Both Sides Together, So One Which Only One Of The Two Accounts Had Is A Fault, Although It Is Removed Like Any Other
+        if (sidesWithFriendship is 1)
         {
-            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Attempted To Remove Friend ""{FriendName}"", But Target Account Does Not Have Them As A Friend",
-                requesterAccount.Name, requesterAccount.ID, targetAccount.Name);
-
-            // Return Success Even If Friend Not Found, For Idempotency
-            return Ok(PhpSerialization.Serialize(new Dictionary<string, string> { { "remove_buddy", "OK" } }));
+            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Removed Friend With ID {FriendID}, But Only One Of The Two Accounts Had The Other As A Friend",
+                requesterAccount.Name, requesterAccount.ID, friendID);
         }
-
-        // Remove Target Account's Friend
-        targetAccount.FriendedPeers.Remove(friendToRemoveFromTargetAccount);
-
-        // Persist Changes To Database
-        await MerrickContext.SaveChangesAsync();
 
         // If Notification Data Is Present In The Response, The Game Client Then Sends A CHAT_CMD_NOTIFY_BUDDY_REMOVE Request To The Chat Server
         Dictionary<string, object> response = new ()
@@ -81,7 +57,7 @@ public partial class ClientRequesterController
             { "notification", new Dictionary<string, int>
                 {
                     { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", requesterAccount.ID },  // ID Of The Notification Sent To The Friend Removal Requester
-                    { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", targetAccount.ID }      // ID Of The Notification Sent To The Removed Friend
+                    { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", friendID }              // ID Of The Notification Sent To The Removed Friend
                 }
             }
         };

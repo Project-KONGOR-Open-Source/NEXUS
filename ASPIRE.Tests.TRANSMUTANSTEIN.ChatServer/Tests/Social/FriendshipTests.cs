@@ -216,19 +216,58 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
         }
     }
 
-    private static async Task<List<ConnectedPlayer>> ConnectPlayers(ChatServerHost host, bool areFriends)
+    [Test]
+    public async Task Many_Friendships_Which_Begin_At_The_Same_Time_Are_All_Kept()
     {
-        (_, int firstAccountID, string firstAccountName, string firstCookie) = await ChatTestData.SeedPlayer(host);
-        (_, int secondAccountID, string secondAccountName, string secondCookie) = await ChatTestData.SeedPlayer(host);
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, areFriends: false, count: 9);
+
+        try
+        {
+            for (int round = 0; round < 10; round++)
+            {
+                await SaveNoFriends(host, players);
+
+                foreach (ConnectedPlayer friend in players.Skip(1))
+                    await Send(players[0], ChatTestProtocol.BuildFriendAdd(friend.AccountName));
+
+                await Task.WhenAll(players.Skip(1).Select(friend => Send(friend, ChatTestProtocol.BuildFriendApprove(players[0].AccountName))));
+
+                using (Assert.Multiple())
+                {
+                    await Assert.That(await ReadSavedFriendIDs(host, players[0])).IsEquivalentTo(players.Skip(1).Select(friend => friend.AccountID));
+                    await Assert.That(players[0].Session.Account.FriendedPeers.Select(friend => friend.ID)).IsEquivalentTo(players.Skip(1).Select(friend => friend.AccountID));
+                }
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    private static async Task<List<ConnectedPlayer>> ConnectPlayers(ChatServerHost host, bool areFriends, int count = 2)
+    {
+        List<(int AccountID, string AccountName, string Cookie)> seededPlayers = [];
+
+        for (int index = 0; index < count; index++)
+        {
+            (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+            seededPlayers.Add((accountID, accountName, cookie));
+        }
 
         if (areFriends)
-            await ChatTestData.SeedFriendship(host.Services, (firstAccountID, firstAccountName), (secondAccountID, secondAccountName));
+            await ChatTestData.SeedFriendship(host.Services, (seededPlayers[0].AccountID, seededPlayers[0].AccountName), (seededPlayers[1].AccountID, seededPlayers[1].AccountName));
 
-        return
-        [
-            new ConnectedPlayer(firstAccountID, firstAccountName, await host.ConnectAndAuthenticateClientAsync(firstAccountID, firstAccountName, firstCookie, "127.0.0.1")),
-            new ConnectedPlayer(secondAccountID, secondAccountName, await host.ConnectAndAuthenticateClientAsync(secondAccountID, secondAccountName, secondCookie, "127.0.0.1"))
-        ];
+        List<ConnectedPlayer> players = [];
+
+        foreach ((int accountID, string accountName, string cookie) in seededPlayers)
+            players.Add(new ConnectedPlayer(accountID, accountName, await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, "127.0.0.1")));
+
+        return players;
     }
 
     /// <summary>
@@ -313,6 +352,17 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
         => [.. (await ReadPendingFrames(witness))
             .Where(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS && frame.Frame.ReadInt32() == player.AccountID)
             .Select(frame => (ChatProtocol.ChatClientStatus) frame.Frame.ReadInt8())];
+
+    private static async Task<List<int>> ReadSavedFriendIDs(ChatServerHost host, ConnectedPlayer player)
+    {
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account account = await databaseContext.Accounts.SingleAsync(account => account.ID == player.AccountID);
+
+        return [.. account.FriendedPeers.Select(friend => friend.ID)];
+    }
 
     /// <summary>
     ///     Saves that the players have no friends any more, as the master server does on both sides when one of two friends removes the other.

@@ -203,40 +203,7 @@ public class Friend
     /// </summary>
     private static async Task CreateMutualFriendship(Account one, Account two, MerrickContext merrick, IDatabase distributedCacheStore)
     {
-        // Check If Already Friends (Prevents Duplicates From Race Conditions)
-        bool alreadyFriendsOneToTwo = one.FriendedPeers.Any(friend => friend.ID == two.ID);
-        bool alreadyFriendsTwoToOne = two.FriendedPeers.Any(friend => friend.ID == one.ID);
-
-        // If Not Already Friends, Add Account Two To Account One's Friends
-        if (alreadyFriendsOneToTwo.Equals(false))
-        {
-            FriendedPeer friendOneToTwo = new ()
-            {
-                ID = two.ID,
-                Name = two.Name,
-                ClanTag = two.Clan?.Tag,
-                FriendGroup = "DEFAULT"
-            };
-
-            one.FriendedPeers.Add(friendOneToTwo);
-        }
-
-        // If Not Already Friends, Add Account One To Account Two's Friends
-        if (alreadyFriendsTwoToOne.Equals(false))
-        {
-            FriendedPeer friendTwoToOne = new ()
-            {
-                ID = one.ID,
-                Name = one.Name,
-                ClanTag = one.Clan?.Tag,
-                FriendGroup = "DEFAULT"
-            };
-
-            two.FriendedPeers.Add(friendTwoToOne);
-        }
-
-        // Persist Changes To The Database
-        await merrick.SaveChangesAsync();
+        await merrick.SaveFriendship(one.ID, two.ID);
 
         await UpdateSessions(merrick, one.ID, two.ID);
 
