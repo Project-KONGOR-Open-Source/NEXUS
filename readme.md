@@ -139,9 +139,9 @@ dotnet run --project ASPIRE.ApplicationHost --launch-profile "ASPIRE.Application
 
 <br/>
 
-Answer HTTPS In Development
+Serve HTTPS In Development
 
-By default, the master server answers plain HTTP only. If the environment variable `DEVELOPMENT_HTTPS` is `true` when the application host starts, then the master server also answers HTTPS on port `5549`, with the ASP.NET Core development certificate, and plain HTTP keeps working as before. The variable has no effect in production, where the gateway terminates TLS.
+By default, the master server serves plain HTTP only. If the environment variable `DEVELOPMENT_HTTPS` is `true` when the application host starts, then the master server also serves HTTPS on port `5549`, with the ASP.NET Core development certificate, and plain HTTP keeps working as before. The variable has no effect in production, where the gateway terminates TLS.
 
 ```powershell
 # In The Context Of The Solution Directory
@@ -160,7 +160,7 @@ net start winnat
 ```
 
 > [!NOTE]
-> Apart from its in-game browser, the game does not trust the certificates which the operating system trusts, but only the ones in its own list, which is the `ca-bundle.crt` file in its root directory. It therefore accepts the development certificate only when the certificate is added to the list of a separate copy of the game, which is meant for testing. The certificate is exported by executing `dotnet dev-certs https --export-path {FILE} --format PEM`.
+> Apart from its in-game browser, the game does not trust the certificates which the operating system trusts, but only the ones in its own list, which is the `ca-bundle.crt` file in its root directory. It therefore accepts the development certificate only once the certificate has been added to that file, which is best done in a separate copy of the game that is kept for testing. The certificate is exported by executing `dotnet dev-certs https --export-path {FILE} --format PEM`.
 
 <br/>
 
