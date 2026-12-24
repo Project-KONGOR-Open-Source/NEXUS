@@ -141,7 +141,9 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
     }
 
     [Test]
-    public async Task An_Update_Which_Is_On_Its_Way_When_A_Player_Leaves_Does_Not_Put_Them_Back_Into_The_Group()
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_Update_Which_Is_On_Its_Way_When_A_Player_Leaves_Or_Is_Kicked_Does_Not_Put_Them_Back_Into_The_Group(bool isKicked)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
@@ -165,7 +167,11 @@ public sealed class MatchmakingGroupLeaveTests(ServiceContainerContext container
 
         await Assert.That(isOnItsWay.Wait(FrameTimeout)).IsTrue();
 
-        MatchmakingService.LeaveGroup(leaver.AccountID);
+        if (isKicked)
+            party.Group.KickMember(leaver.AccountID);
+
+        else
+            MatchmakingService.LeaveGroup(leaver.AccountID);
 
         hasLeft.Set();
 
