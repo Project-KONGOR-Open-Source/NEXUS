@@ -767,7 +767,7 @@ file sealed class CommittedMatch(IDatabase distributedCacheStore, MatchmakingMat
     ///     Gives the match between the two parties to a new match server, as the match broker does once it has matched them.
     ///     The match server only answers questions about its slots when it is given the port of a game socket which does.
     /// </summary>
-    public static async Task<CommittedMatch> Give(ChatServerHost host, ConnectedParty legionParty, ConnectedParty hellbourneParty, int gamePort = 11235)
+    public static async Task<CommittedMatch> Give(ChatServerHost host, ConnectedParty legionParty, ConnectedParty hellbourneParty, int? gamePort = null)
     {
         IDatabase distributedCacheStore = host.Services.GetRequiredService<IDatabase>();
 

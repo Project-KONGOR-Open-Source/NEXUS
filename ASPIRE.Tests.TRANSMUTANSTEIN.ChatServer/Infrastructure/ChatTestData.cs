@@ -11,6 +11,17 @@ internal static class ChatTestData
     private static int LastSeededServerID = 2_000_000_000;
 
     /// <summary>
+    ///     Holds the port of <see cref="SilentGamePort"/> for the whole test run, and never answers.
+    /// </summary>
+    private static readonly UdpClient SilentGameSocket = new (new IPEndPoint(IPAddress.Loopback, 0));
+
+    /// <summary>
+    ///     The game port of every match server whose test gives it no game socket, on which nothing ever answers.
+    ///     The operating system chooses it and the test run holds it, because a match server which runs on this computer would answer on a port of its own, and be asked about players whom it does not have.
+    /// </summary>
+    public static ushort SilentGamePort { get; } = (ushort) ((IPEndPoint) SilentGameSocket.Client.LocalEndPoint!).Port;
+
+    /// <summary>
     ///     Issues a match server ID which no other match server seeded through it during the test run shares, because every chat server host shares the unprefixed distributed cache, where a match server left behind by one test would otherwise be mistaken for another test's.
     /// </summary>
     public static int NextSeededServerID() => Interlocked.Increment(ref LastSeededServerID);
@@ -149,10 +160,10 @@ internal static class ChatTestData
 
     /// <summary>
     ///     Seeds a match server in the distributed cache so that a match server handshake with the matching cookie and identifier succeeds.
-    ///     The address and port are those at which the match server registers, which tests of the reconnect query point at a fake game socket.
+    ///     The address and port are those at which the match server registers, which tests of the reconnect query point at a fake game socket, and without a port nothing answers the query.
     ///     The status is the one which its registration has recorded last, and which a match server that has only just registered lacks.
     /// </summary>
-    public static async Task SeedMatchServer(IServiceProvider services, int serverID, int hostAccountID, string hostAccountName, string cookie, int port = 11235, string ipAddress = "127.0.0.1",
+    public static async Task SeedMatchServer(IServiceProvider services, int serverID, int hostAccountID, string hostAccountName, string cookie, int? port = null, string ipAddress = "127.0.0.1",
         ChatProtocol.ServerStatus status = ChatProtocol.ServerStatus.SERVER_STATUS_UNKNOWN, int? matchServerManagerID = null)
     {
         await using AsyncServiceScope scope = services.CreateAsyncScope();
@@ -168,7 +179,7 @@ internal static class ChatTestData
             MatchServerManagerID = matchServerManagerID,
             Instance = 1,
             IPAddress = ipAddress,
-            Port = port,
+            Port = port ?? SilentGamePort,
             Location = "USE",
             Description = "Integration Test Server",
             Cookie = cookie,
