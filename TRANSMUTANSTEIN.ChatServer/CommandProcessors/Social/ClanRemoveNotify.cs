@@ -12,22 +12,19 @@ public class ClanRemoveNotify(MerrickContext merrick) : IAsynchronousCommandProc
     {
         ClanRemoveNotifyRequestData requestData = new (buffer);
 
-        // The Clan Is Read Once, Because Another Player's Notification Can Clear It Meanwhile
-        if (session.Account.Clan is not { } clan)
+        ClientChatSession? targetSession = Context.ClientChatSessions.Values
+            .SingleOrDefault(chatSession => chatSession.Account.ID == requestData.TargetAccountID);
+
+        // The Target's Session Shows Which Clan They Have To Be Taken Out Of, And The Remover Can Have Left That Clan By Now
+        if (targetSession?.Account.Clan is not { } clan)
             return;
 
         // The Master Server Judges Who May Remove Whom And Saves The Removal Before The Client Sends This, So Only The Database Shows Whether The Removal Has Happened
         bool isStillInClan = await merrick.Accounts
             .AnyAsync(account => account.ID == requestData.TargetAccountID && account.Clan != null && account.Clan.ID == clan.ID);
 
-        if (isStillInClan)
-            return;
-
-        ClientChatSession? targetSession = Context.ClientChatSessions.Values
-            .SingleOrDefault(chatSession => chatSession.Account.ID == requestData.TargetAccountID);
-
-        // Target Must Be Online And In The Same Clan
-        if (targetSession is null || targetSession.Account.Clan?.ID != clan.ID)
+        // Another Notification Can Have Been Carried Out Meanwhile, And The Target Can Have Joined Another Clan
+        if (isStillInClan || targetSession.Account.Clan?.ID != clan.ID)
             return;
 
         // A Departing Leader Triggers The Transfer Of Clan Ownership, Which The Master Server's "set_rank" Endpoint Has Already Persisted

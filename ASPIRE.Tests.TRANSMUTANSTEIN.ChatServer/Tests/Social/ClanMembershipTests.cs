@@ -530,34 +530,42 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
     }
 
     [Test]
-    public async Task A_Saved_Removal_Counts_From_Any_Member_Of_The_Clan_But_Not_From_An_Outsider()
+    [Arguments("Member")]
+    [Arguments("Former Member")]
+    [Arguments("Outsider")]
+    public async Task A_Saved_Removal_Counts_Whichever_Player_Tells_The_Chat_Server_Of_It(string messenger)
     {
         await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
 
-        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 2);
-        ConnectedPlayer outsider = await ConnectClanLeader(host);
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 3);
+
+        Dictionary<string, ConnectedPlayer> messengers = new () { ["Member"] = players[1], ["Former Member"] = players[2], ["Outsider"] = await ConnectClanLeader(host) };
 
         try
         {
-            await SaveClanMemberships(host, (players[2].AccountID, null, ClanTier.None));
+            ConnectedPlayer target = players[3];
 
-            await ChatTestProtocol.WriteFrame(outsider.Stream, ChatTestProtocol.BuildClanRemoveNotify(players[2].AccountID));
+            await SaveClanMemberships(host, (target.AccountID, null, ClanTier.None));
 
-            await ReadPendingFrames(outsider);
+            // A Remover Can Leave The Clan, Or Be Removed From It, Before The Chat Server Hears Of The Removal Which They Made
+            await RemoveFromClan(host, players[0], messengers["Former Member"]);
 
-            await Assert.That(players[2].Session.Account.Clan).IsNotNull();
+            foreach (ConnectedPlayer player in new[] { players[0], target })
+                await ReadPendingFrames(player);
 
-            // The Master Server Has Judged The Remover's Rank Already, And The Chat Server Can Hear Of A Later Demotion First
-            await ChatTestProtocol.WriteFrame(players[1].Stream, ChatTestProtocol.BuildClanRemoveNotify(players[2].AccountID));
+            await ChatTestProtocol.WriteFrame(messengers[messenger].Stream, ChatTestProtocol.BuildClanRemoveNotify(target.AccountID));
 
-            await ReadPendingFrames(players[1]);
+            await ReadPendingFrames(messengers[messenger]);
 
-            await Assert.That(players[2].Session.Account.Clan).IsNull();
+            await Assert.That(target.Session.Account.Clan).IsNull();
+
+            foreach (ConnectedPlayer player in new[] { players[0], target })
+                await AssertIsToldOfRank(player, target, ClanTier.None, changer: messengers[messenger]);
         }
 
         finally
         {
-            Disconnect([.. players, outsider]);
+            Disconnect([.. players, messengers["Outsider"]]);
         }
     }
 
