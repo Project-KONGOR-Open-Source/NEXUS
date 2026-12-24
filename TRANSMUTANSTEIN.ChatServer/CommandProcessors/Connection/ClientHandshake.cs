@@ -129,11 +129,20 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
                 .Terminate();
         }
 
-        // Accept Connection, Send Options, Then Complete The Connection
+        // Accept Connection, Then Send Options
         session
             .Accept(account)
-            .SendOptionsAndRemoteCommands()
-            .SetOnline();
+            .SendOptionsAndRemoteCommands();
+
+        // A Friendship Can Have Begun Or Ended Since The Account Was Loaded, When There Was No Session Yet Which Could Be Told
+        await Friend.UpdateSessions(merrick, account.ID);
+
+        // Another Log-In Of The Same User Can Have Ended The Session Meanwhile, After Which The Player's Friends Must Not Be Told That They Are Connected
+        if (session.CleanupHasBegun)
+            return;
+
+        // Complete The Connection
+        session.SetOnline();
     }
 }
 

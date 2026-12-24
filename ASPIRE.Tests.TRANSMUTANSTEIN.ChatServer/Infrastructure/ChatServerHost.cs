@@ -130,8 +130,9 @@ internal sealed class ChatServerHost : IAsyncDisposable
     /// <summary>
     ///     Connects a game client, performs a valid handshake, and waits until the session is registered and online, returning the connected client ready to exchange chat traffic.
     ///     Used by tests that need two or more authenticated clients connected at once to exercise peer delivery, channel fan-out, and presence broadcasts.
+    ///     A session is registered before it is online, so a test of what happens in between does not wait until it is.
     /// </summary>
-    public async Task<TcpClient> ConnectAndAuthenticateClientAsync(int accountID, string accountName, string cookie, string remoteIP)
+    public async Task<TcpClient> ConnectAndAuthenticateClientAsync(int accountID, string accountName, string cookie, string remoteIP, bool waitUntilOnline = true)
     {
         TcpClient client = await ConnectClientAsync();
 
@@ -149,8 +150,11 @@ internal sealed class ChatServerHost : IAsyncDisposable
                 throw new InvalidOperationException(@$"The Client Handshake For Account ""{accountName}"" Was Not Accepted (Received Command {command})");
         }
 
-        if (await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(accountName), TimeSpan.FromSeconds(10)) is false)
-            throw new InvalidOperationException(@$"The Client Session For Account ""{accountName}"" Was Not Registered Within The Timeout");
+        bool isReady = await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.TryGetValue(accountName, out ClientChatSession? session)
+            && (waitUntilOnline is false || session.Metadata.LastKnownClientState is ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_CONNECTED), TimeSpan.FromSeconds(10));
+
+        if (isReady is false)
+            throw new InvalidOperationException(@$"The Client Session For Account ""{accountName}"" Was Not Registered And Online Within The Timeout");
 
         return client;
     }

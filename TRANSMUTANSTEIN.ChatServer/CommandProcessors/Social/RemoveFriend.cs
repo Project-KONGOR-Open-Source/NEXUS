@@ -11,12 +11,7 @@ public class RemoveFriend(MerrickContext merrick) : IAsynchronousCommandProcesso
         RemoveFriendRequestData requestData = new (buffer);
 
         // The Friends Are Read From The Database, Because Only It Shows Whether The Master Server Has Ended The Friendship
-        List<Account> savedAccounts = await merrick.Accounts.AsNoTracking()
-            .Where(account => account.ID == session.Account.ID || account.ID == requestData.RemovedFriendAccountID)
-            .ToListAsync();
-
-        foreach (Account savedAccount in savedAccounts)
-            Friend.UpdateSession(savedAccount);
+        await Friend.UpdateSessions(merrick, session.Account.ID, requestData.RemovedFriendAccountID);
 
         /*
             Neither game client is told anything, as per the implementation of the chat protocol on the side of the game client.

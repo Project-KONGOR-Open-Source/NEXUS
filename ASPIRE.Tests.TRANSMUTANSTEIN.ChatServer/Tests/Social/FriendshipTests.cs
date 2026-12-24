@@ -84,6 +84,138 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
         }
     }
 
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Friendship_Which_Begins_Or_Ends_During_A_Log_In_Counts_For_The_New_Session(bool begins)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, areFriends: begins is false);
+
+        try
+        {
+            ConnectedPlayer friend = players[0];
+
+            await ReadPendingFrames(friend);
+
+            ConnectedPlayer player = await ConnectAgain(host, players[1], async () =>
+            {
+                if (begins)
+                    await ChatTestData.SeedFriendship(host.Services, (players[0].AccountID, players[0].AccountName), (players[1].AccountID, players[1].AccountName));
+
+                else
+                    await SaveNoFriends(host, players);
+            });
+
+            players.Add(player);
+
+            await ReadPendingFrames(player);
+
+            List<ChatProtocol.ChatClientStatus> statuses = await ReadStatuses(witness: friend, player);
+
+            using (Assert.Multiple())
+            {
+                await Assert.That(player.Session.IsFriendOrClanMember(friend.Session)).IsEqualTo(begins);
+                await Assert.That(statuses.Contains(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_CONNECTED)).IsEqualTo(begins);
+            }
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task A_Player_Whose_Session_Is_Ended_During_Its_Log_In_Is_Not_Announced_As_Connected()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        // A Database Context Of Its Own, Because The Host's Database Contexts Retry Failed Commands, Which Rules Out A Transaction Begun Outside Them
+        await using MerrickContext databaseContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).Options);
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, areFriends: true);
+
+        // Its Own Context Is Used First, So That The Observer Only Follows Those Of The Host
+        await databaseContext.Database.OpenConnectionAsync();
+
+        using DatabaseContextObserver databaseContextObserver = new (host.DatabaseConnectionString);
+
+        try
+        {
+            IDbContextTransaction? transaction = null;
+
+            ConnectedPlayer player = await ConnectAgain(host, players[1], async () =>
+            {
+                transaction = await databaseContext.Database.BeginTransactionAsync();
+
+                // A Change Of The Accounts Table's Schema, Which Is Rolled Back, Holds Back Every Query For An Account
+                await databaseContext.Database.ExecuteSqlRawAsync("ALTER TABLE [core].[Accounts] ADD [HeldByTest] INT NULL");
+            },
+            waitUntilOnline: false);
+
+            players.Add(player);
+
+            await Assert.That(await databaseContext.WaitUntilBlocking(FrameTimeout)).IsTrue();
+
+            // Another Log-In Of The Same User Ends The Session In This Way
+            await player.Session.Terminate();
+
+            await transaction!.DisposeAsync();
+
+            // The Log-In Releases Its Database Context Once It Has Been Carried Out
+            await Assert.That(await ChatTestProtocol.WaitUntil(() => databaseContextObserver.LiveContextsCount is 0, FrameTimeout)).IsTrue();
+
+            List<ChatProtocol.ChatClientStatus> statuses = await ReadStatuses(witness: players[0], player);
+
+            await Assert.That(statuses.LastOrDefault()).IsEqualTo(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_DISCONNECTED);
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
+    [Test]
+    public async Task A_Session_Is_Not_Given_Friends_Which_Were_Read_Before_Those_Which_It_Has()
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        HeldReading reading = new ();
+
+        await using MerrickContext heldContext = new (new DbContextOptionsBuilder<MerrickContext>().UseSqlServer(host.DatabaseConnectionString).AddInterceptors(reading).Options);
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        List<ConnectedPlayer> players = await ConnectPlayers(host, areFriends: true);
+
+        try
+        {
+            Task earlierUpdate = Friend.UpdateSessions(heldContext, players[0].AccountID);
+
+            await reading.HasRead.Task.WaitAsync(FrameTimeout);
+
+            await SaveNoFriends(host, players);
+
+            Task laterUpdate = Friend.UpdateSessions(scope.ServiceProvider.GetRequiredService<MerrickContext>(), players[0].AccountID);
+
+            // The Later Update Overtakes The Earlier One Here, Unless It Has To Wait For It
+            await Task.WhenAny(laterUpdate, Task.Delay(TimeSpan.FromMilliseconds(500)));
+
+            reading.MayGoOn.SetResult();
+
+            await Task.WhenAll(earlierUpdate, laterUpdate);
+
+            await Assert.That(players[0].Session.Account.FriendedPeers).IsEmpty();
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
     private static async Task<List<ConnectedPlayer>> ConnectPlayers(ChatServerHost host, bool areFriends)
     {
         (_, int firstAccountID, string firstAccountName, string firstCookie) = await ChatTestData.SeedPlayer(host);
@@ -97,6 +229,41 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
             new ConnectedPlayer(firstAccountID, firstAccountName, await host.ConnectAndAuthenticateClientAsync(firstAccountID, firstAccountName, firstCookie, "127.0.0.1")),
             new ConnectedPlayer(secondAccountID, secondAccountName, await host.ConnectAndAuthenticateClientAsync(secondAccountID, secondAccountName, secondCookie, "127.0.0.1"))
         ];
+    }
+
+    /// <summary>
+    ///     Connects the player once more, and runs the action after the log-in has loaded the player's account and before it registers the new session.
+    ///     An earlier session, whose game client has stopped reading, holds the log-in up in between, because the log-in ends that session first and waits for what it still has to send.
+    /// </summary>
+    private static async Task<ConnectedPlayer> ConnectAgain(ChatServerHost host, ConnectedPlayer player, Func<Task> action, bool waitUntilOnline = true)
+    {
+        Account account = player.Session.Account;
+
+        player.Client.Dispose();
+
+        await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(player.AccountName) is false, FrameTimeout)).IsTrue();
+
+        await using RunningClientSession earlierSession = RunningClientSession.Start(account);
+
+        // More Than The Connection Holds While Nobody Reads From It
+        for (int notice = 0; notice < 200; notice++)
+            earlierSession.Session.SendNotice("Test", new string('-', 1000));
+
+        Context.ClientChatSessions[player.AccountName] = earlierSession.Session;
+
+        string cookie = Guid.CreateVersion7().ToString();
+
+        await ChatTestData.SeedClientSessionCookie(host.Services, cookie, player.AccountName);
+
+        Task<TcpClient> connecting = host.ConnectAndAuthenticateClientAsync(player.AccountID, player.AccountName, cookie, "127.0.0.1", waitUntilOnline);
+
+        await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(player.AccountName) is false, FrameTimeout)).IsTrue();
+
+        await action();
+
+        await earlierSession.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_LOGOUT);
+
+        return player with { Client = await connecting };
     }
 
     /// <summary>
@@ -140,6 +307,14 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
     }
 
     /// <summary>
+    ///     Reads every change of the player's status which the witness has been told of and has not read yet.
+    /// </summary>
+    private static async Task<List<ChatProtocol.ChatClientStatus>> ReadStatuses(ConnectedPlayer witness, ConnectedPlayer player)
+        => [.. (await ReadPendingFrames(witness))
+            .Where(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS && frame.Frame.ReadInt32() == player.AccountID)
+            .Select(frame => (ChatProtocol.ChatClientStatus) frame.Frame.ReadInt8())];
+
+    /// <summary>
     ///     Saves that the players have no friends any more, as the master server does on both sides when one of two friends removes the other.
     /// </summary>
     private static async Task SaveNoFriends(ChatServerHost host, List<ConnectedPlayer> players)
@@ -160,5 +335,24 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
     {
         foreach (ConnectedPlayer player in players)
             player.Client.Dispose();
+    }
+}
+
+/// <summary>
+///     Holds the first query of a database context back after it has been carried out, and before its rows are handed over.
+/// </summary>
+file sealed class HeldReading : DbCommandInterceptor
+{
+    public TaskCompletionSource HasRead { get; } = new (TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public TaskCompletionSource MayGoOn { get; } = new (TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public override async ValueTask<DbDataReader> ReaderExecutedAsync(DbCommand command, CommandExecutedEventData eventData, DbDataReader result, CancellationToken cancellationToken = default)
+    {
+        HasRead.TrySetResult();
+
+        await MayGoOn.Task;
+
+        return result;
     }
 }
