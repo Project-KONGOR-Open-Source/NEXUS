@@ -250,6 +250,22 @@ internal static class ChatTestProtocol
         => [.. ParseGroupUpdateMembers(frame).Select(member => member.IsReady)];
 
     /// <summary>
+    ///     Reads what a group update reports, whom it is about, how many members it counts, and whom it names as the leader, from an update which is positioned immediately after its command bytes.
+    /// </summary>
+    public static (ChatProtocol.TMMUpdateType UpdateType, int AccountID, byte MemberCount, int LeaderAccountID) ParseGroupUpdateSubject(ChatBuffer frame)
+    {
+        ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
+
+        int accountID = frame.ReadInt32();
+
+        byte memberCount = frame.ReadInt8();
+
+        frame.ReadInt16(); // Average Group Rating
+
+        return (updateType, accountID, memberCount, frame.ReadInt32());
+    }
+
+    /// <summary>
     ///     Reads each member's name, medals, leaderboard positions, and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
     ///     A partial group update carries no names, medals, or leaderboard positions, so they are <see langword="null"/> then.
     /// </summary>
