@@ -15,6 +15,23 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
 
     public async Task Process(ClientChatSession session, ChatBuffer buffer)
     {
+        try
+        {
+            await LogIn(session, buffer);
+        }
+
+        catch
+        {
+            // The Game Client Connects Again After A Lost Connection, But Waits For Good On One Which Stays Open Without An Answer
+            // "Terminate" Is Not Used, Because It Would Log The Player Out Of The Whole Game
+            session.Disconnect();
+
+            throw;
+        }
+    }
+
+    private async Task LogIn(ClientChatSession session, ChatBuffer buffer)
+    {
         ClientHandshakeRequestData requestData = new (buffer);
 
         // Set Client Metadata On Session

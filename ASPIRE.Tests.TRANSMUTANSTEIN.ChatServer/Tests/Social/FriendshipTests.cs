@@ -272,7 +272,7 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
 
     /// <summary>
     ///     Connects the player once more, and runs the action after the log-in has loaded the player's account and before it registers the new session.
-    ///     An earlier session, whose game client has stopped reading, holds the log-in up in between, because the log-in ends that session first and waits for what it still has to send.
+    ///     An earlier session, whose game client has stopped reading, holds the log-in up in between.
     /// </summary>
     private static async Task<ConnectedPlayer> ConnectAgain(ChatServerHost host, ConnectedPlayer player, Func<Task> action, bool waitUntilOnline = true)
     {
@@ -282,13 +282,7 @@ public sealed class FriendshipTests(ServiceContainerContext containerContext)
 
         await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(player.AccountName) is false, FrameTimeout)).IsTrue();
 
-        await using RunningClientSession earlierSession = RunningClientSession.Start(account);
-
-        // More Than The Connection Holds While Nobody Reads From It
-        for (int notice = 0; notice < 200; notice++)
-            earlierSession.Session.SendNotice("Test", new string('-', 1000));
-
-        Context.ClientChatSessions[player.AccountName] = earlierSession.Session;
+        await using RunningClientSession earlierSession = RunningClientSession.StartWithUnreadFrames(account);
 
         string cookie = Guid.CreateVersion7().ToString();
 
