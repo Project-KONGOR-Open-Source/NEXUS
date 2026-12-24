@@ -9,17 +9,25 @@ internal sealed class RecordingLogSink : ILogEventSink
     public ConcurrentQueue<(LogEventLevel Level, string Message)> Entries { get; } = new ();
 
     /// <summary>
+    ///     Everything which a log could keep of the entries: their messages, exceptions, and properties.
+    /// </summary>
+    public ConcurrentQueue<string> Texts { get; } = new ();
+
+    /// <summary>
     ///     Replaces the chat server's logger with one which records its entries, and returns the record.
     /// </summary>
     public static RecordingLogSink Start()
     {
         RecordingLogSink sink = new ();
 
-        Log.Initialise(new Serilog.LoggerConfiguration().WriteTo.Sink(sink).CreateLogger());
+        Log.Initialise(new Serilog.LoggerConfiguration().Enrich.FromLogContext().WriteTo.Sink(sink).CreateLogger());
 
         return sink;
     }
 
     public void Emit(LogEvent logEvent)
-        => Entries.Enqueue((logEvent.Level, logEvent.RenderMessage()));
+    {
+        Texts.Enqueue($"{logEvent.RenderMessage()} {logEvent.Exception} {string.Join(' ', logEvent.Properties.Values)}");
+        Entries.Enqueue((logEvent.Level, logEvent.RenderMessage()));
+    }
 }

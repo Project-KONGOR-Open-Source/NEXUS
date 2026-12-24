@@ -22,66 +22,40 @@ public partial class ClientRequesterController
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning($@"IP Address ""{Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN"}"" Attempted To Remove Friend With Invalid Cookie ""{cookie}""");
+            Logger.LogWarning($@"IP Address ""{Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN"}"" Attempted To Remove Friend With Invalid Cookie");
 
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
-        // Load Requester's Account With Friends List
+        // Load Requester's Account
         Account requesterAccount = await MerrickContext.Accounts
-            .Include(account => account.FriendedPeers)
             .SingleAsync(account => account.Name.Equals(accountName));
 
-        // Find Requester Account's Friend To Remove
-        FriendedPeer? friendToRemoveFromRequesterAccount = requesterAccount.FriendedPeers
-            .SingleOrDefault(friend => friend.ID == friendID);
+        int sidesWithFriendship = await MerrickContext.RemoveFriendship(requesterAccount.ID, friendID);
 
-        // Requester Account Does Not Have Target As A Friend
-        if (friendToRemoveFromRequesterAccount is null)
+        // Two Players Can Remove Each Other At The Same Time, And A Player Can Remove A Friend Again Whose First Removal Never Reached The Chat Server
+        if (sidesWithFriendship is 0)
         {
-            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Attempted To Remove Non-Existent Friend With ID {FriendID}",
+            Logger.LogInformation(@"Account ""{AccountName}"" (ID: {AccountID}) Removed Friend With ID {FriendID}, But Neither Of The Two Accounts Had The Other As A Friend",
                 requesterAccount.Name, requesterAccount.ID, friendID);
-
-            // Return Success Even If Friend Not Found, For Idempotency
-            return Ok(PhpSerialization.Serialize(new Dictionary<string, string> { { "remove_buddy", "OK" } }));
         }
 
-        // Remove Requester Account's Friend
-        requesterAccount.FriendedPeers.Remove(friendToRemoveFromRequesterAccount);
-
-        // Load Target Account With Friends List
-        Account targetAccount = await MerrickContext.Accounts
-            .Include(account => account.FriendedPeers)
-            .SingleAsync(account => account.ID == friendToRemoveFromRequesterAccount.ID);
-
-        // Find Target Account's Friend To Remove
-        FriendedPeer? friendToRemoveFromTargetAccount = targetAccount.FriendedPeers
-            .SingleOrDefault(friend => friend.ID == requesterAccount.ID);
-
-        // Target Account Does Not Have Requester As A Friend
-        if (friendToRemoveFromTargetAccount is null)
+        // Every Friendship Is Saved On Both Sides Together, So One Which Only One Of The Two Accounts Had Is A Fault, Although It Is Removed Like Any Other
+        if (sidesWithFriendship is 1)
         {
-            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Attempted To Remove Friend ""{FriendName}"", But Target Account Does Not Have Them As A Friend",
-                requesterAccount.Name, requesterAccount.ID, targetAccount.Name);
-
-            // Return Success Even If Friend Not Found, For Idempotency
-            return Ok(PhpSerialization.Serialize(new Dictionary<string, string> { { "remove_buddy", "OK" } }));
+            Logger.LogError(@"[BUG] Account ""{AccountName}"" (ID: {AccountID}) Removed Friend With ID {FriendID}, But Only One Of The Two Accounts Had The Other As A Friend",
+                requesterAccount.Name, requesterAccount.ID, friendID);
         }
-
-        // Remove Target Account's Friend
-        targetAccount.FriendedPeers.Remove(friendToRemoveFromTargetAccount);
-
-        // Persist Changes To Database
-        await MerrickContext.SaveChangesAsync();
 
         // If Notification Data Is Present In The Response, The Game Client Then Sends A CHAT_CMD_NOTIFY_BUDDY_REMOVE Request To The Chat Server
+        // It Is Always Present, Because The Chat Server Then Gives Both Sessions The Friends Which Are Saved, Whether Or Not This Removal Was The One Which Ended The Friendship
         Dictionary<string, object> response = new ()
         {
             { "remove_buddy", "OK" },
             { "notification", new Dictionary<string, int>
                 {
                     { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", requesterAccount.ID },  // ID Of The Notification Sent To The Friend Removal Requester
-                    { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", targetAccount.ID }      // ID Of The Notification Sent To The Removed Friend
+                    { $"{Guid.CreateVersion7().GetDeterministicInt32Hash()}", friendID }              // ID Of The Notification Sent To The Removed Friend
                 }
             }
         };

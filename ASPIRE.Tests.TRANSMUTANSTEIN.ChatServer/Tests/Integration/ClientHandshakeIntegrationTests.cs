@@ -103,6 +103,67 @@ public sealed class ClientHandshakeIntegrationTests(ServiceContainerContext cont
         }
     }
 
+    /// <summary>
+    ///     The game client connects to the chat server again after a lost connection ("CChatManager::HandleDisconnect").
+    ///     It would wait for good on a connection which stays open without an answer, and would leave the whole game on "CHAT_CMD_LOGOUT", also during a match.
+    /// </summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_Log_In_Which_Fails_Loses_Its_Connection_And_Can_Be_Repeated(bool isAccepted)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        (_, int accountID, string accountName, string cookie) = await ChatTestData.SeedPlayer(host);
+
+        await using AsyncServiceScope scope = host.Services.CreateAsyncScope();
+
+        MerrickContext databaseContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        Account account = await databaseContext.Accounts.Include(account => account.User).Include(account => account.Clan).SingleAsync(account => account.ID == accountID);
+
+        await using RunningClientSession? earlierSession = isAccepted ? RunningClientSession.StartWithUnreadFrames(account) : null;
+
+        using TcpClient client = await host.ConnectClientAsync();
+
+        NetworkStream stream = client.GetStream();
+
+        if (earlierSession is null)
+            await RenameAccountsTable(databaseContext, "Accounts", "UnreachableAccounts");
+
+        await ChatTestProtocol.WriteFrame(stream, ChatTestProtocol.BuildClientHandshake(accountID, cookie, RemoteIP, SRPAuthenticationHandlers.ComputeChatServerCookieHash(accountID, RemoteIP, cookie)));
+
+        if (earlierSession is not null)
+        {
+            await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(accountName) is false, TimeSpan.FromSeconds(10))).IsTrue();
+
+            // The Log-In Has Loaded The Account By Now, So It Fails Once It Reads The Player's Friends Again
+            await RenameAccountsTable(databaseContext, "Accounts", "UnreachableAccounts");
+
+            await earlierSession.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_LOGOUT);
+        }
+
+        List<(ushort Command, ChatBuffer Frame)> frames = await ChatTestProtocol.ReadCommandsUntil(stream, ChatProtocol.Command.CHAT_CMD_LOGOUT, TimeSpan.FromSeconds(5));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(frames.Any(frame => frame.Command is ChatProtocol.Command.CHAT_CMD_LOGOUT)).IsFalse();
+            await Assert.That(await ChatTestProtocol.WaitForClose(stream, TimeSpan.FromSeconds(5))).IsTrue();
+            await Assert.That(await ChatTestProtocol.WaitUntil(() => Context.ClientChatSessions.ContainsKey(accountName) is false, TimeSpan.FromSeconds(5))).IsTrue();
+        }
+
+        await RenameAccountsTable(databaseContext, "UnreachableAccounts", "Accounts");
+
+        await Assert.That(async () =>
+        {
+            using TcpClient repeatedClient = await host.ConnectAndAuthenticateClientAsync(accountID, accountName, cookie, RemoteIP);
+        })
+        .ThrowsNothing();
+    }
+
+    private static async Task RenameAccountsTable(MerrickContext databaseContext, string name, string newName)
+        => await databaseContext.Database.ExecuteSqlAsync($"EXEC sp_rename {$"core.{name}"}, {newName}");
+
     [Test]
     public async Task Handshake_With_Another_Version_Is_Rejected_With_Bad_Version()
     {

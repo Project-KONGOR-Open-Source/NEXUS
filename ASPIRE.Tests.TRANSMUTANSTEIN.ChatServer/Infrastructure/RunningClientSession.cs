@@ -52,6 +52,23 @@ internal sealed class RunningClientSession : IAsyncDisposable
     }
 
     /// <summary>
+    ///     Starts a registered session whose game client has stopped reading, which holds up the next log-in of the account after the log-in has loaded the account and before it is accepted.
+    ///     The log-in ends the earlier session first, and waits for what that session still has to send, until the test reads it.
+    /// </summary>
+    public static RunningClientSession StartWithUnreadFrames(Account account)
+    {
+        RunningClientSession session = Start(account);
+
+        // More Than The Connection Holds While Nobody Reads From It
+        for (int notice = 0; notice < 200; notice++)
+            session.Session.SendNotice("Test", new string('-', 1000));
+
+        Context.ClientChatSessions[account.Name] = session.Session;
+
+        return session;
+    }
+
+    /// <summary>
     ///     Reads the next frame the session sends and returns its command code and the message string a <see cref="ChatProtocol.Command.CHAT_CMD_MESSAGE_ALL"/> notice carries.
     /// </summary>
     public async Task<(ushort Command, string Message)> ReadNotice()
@@ -73,6 +90,37 @@ internal sealed class RunningClientSession : IAsyncDisposable
     /// </summary>
     public async Task<ushort> ReadCommand()
         => BitConverter.ToUInt16(await ReadFrame(), 0);
+
+    /// <summary>
+    ///     Reads frames until one with the expected command arrives, and returns it positioned immediately after its command bytes.
+    /// </summary>
+    public async Task<ChatBuffer> ReadUntilCommand(ushort expectedCommand)
+    {
+        while (true)
+        {
+            ChatBuffer frame = new (await ReadFrame());
+
+            if (BitConverter.ToUInt16(frame.ReadCommandBytes(), 0) == expectedCommand)
+                return frame;
+        }
+    }
+
+    /// <summary>
+    ///     Reads frames until one with the final command arrives, and returns them all, each positioned immediately after its command bytes.
+    /// </summary>
+    public async Task<List<(ushort Command, ChatBuffer Frame)>> ReadCommandsUntil(ushort finalCommand)
+    {
+        List<(ushort Command, ChatBuffer Frame)> frames = [];
+
+        while (frames.LastOrDefault().Command != finalCommand)
+        {
+            ChatBuffer frame = new (await ReadFrame());
+
+            frames.Add((BitConverter.ToUInt16(frame.ReadCommandBytes(), 0), frame));
+        }
+
+        return frames;
+    }
 
     private async Task<byte[]> ReadFrame()
     {

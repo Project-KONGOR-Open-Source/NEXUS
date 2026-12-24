@@ -1,25 +1,26 @@
 namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Social;
 
 /// <summary>
-///     Handles friend removal notification.
+///     Handles friend removal notifications, sent by the client after the master server's "remove_buddy2" endpoint has ended the friendship on both sides.
 /// </summary>
 [ChatCommand(ChatProtocol.Command.CHAT_CMD_NOTIFY_BUDDY_REMOVE)]
-public class RemoveFriend : ISynchronousCommandProcessor<ClientChatSession>
+public class RemoveFriend(MerrickContext merrick) : IAsynchronousCommandProcessor<ClientChatSession>
 {
-    public void Process(ClientChatSession session, ChatBuffer buffer)
+    public async Task Process(ClientChatSession session, ChatBuffer buffer)
     {
         RemoveFriendRequestData requestData = new (buffer);
 
+        // The Friends Are Read From The Database, Because Only It Shows Whether The Master Server Has Ended The Friendship
+        await Friend.UpdateSessions(merrick, session.Account.ID, requestData.RemovedFriendAccountID);
+
         /*
-            This is a NOOP (no operation) as per the implementation of the chat protocol on the side of the game client.
+            Neither game client is told anything, as per the implementation of the chat protocol on the side of the game client.
             The intention is to avoid notifying users when they have been removed from another user's friend list.
             The requesting user will still appear in the friend list of the removed user until the removed user performs a client restart.
             A logout/login cycle causes on the side of the removed user causes the requesting user to correctly be marked as not a friend anymore, however they will still appear in the friend list until the client is restarted.
         */
 
         // TODO: Implement Real-Time Friend Removal In The Client
-
-        return;
     }
 }
 

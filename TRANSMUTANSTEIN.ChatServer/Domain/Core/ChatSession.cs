@@ -250,8 +250,17 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
 
                 catch (Exception exception)
                 {
-                    Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes: {PayloadHex}",
-                        $"0x{command:X4}", commandType.Name, segment.Length, segment.ToHexString());
+                    if (commandType.IsDefined(typeof(CarriesSecretAttribute), inherit: false))
+                    {
+                        Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes, Which Are Left Out Because They Hold A Secret",
+                            $"0x{command:X4}", commandType.Name, segment.Length);
+                    }
+
+                    else
+                    {
+                        Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes: {PayloadHex}",
+                            $"0x{command:X4}", commandType.Name, segment.Length, segment.ToHexString());
+                    }
                 }
             }
 

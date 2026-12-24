@@ -11,7 +11,7 @@ public class AnnouncementsController(IDatabase distributedCache) : ControllerBas
 
     /// <summary>
     ///     Returns the page of a published, unexpired announcement, or 404 when there is none by that identity.
-    ///     The address's "published" query parameter only makes the client's fingerprint change when the published time does, and the client appends a "cookie" one, so both are ignored.
+    ///     The address's "published" query parameter only makes the client's fingerprint change when the published time does, so it is ignored.
     /// </summary>
     [HttpGet("announcements/{id:guid}", Name = "Announcement Page")]
     public async Task<IActionResult> GetAnnouncementPage(Guid id)

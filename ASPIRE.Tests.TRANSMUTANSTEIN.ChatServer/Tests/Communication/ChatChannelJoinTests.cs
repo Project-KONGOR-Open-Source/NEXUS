@@ -70,6 +70,98 @@ public sealed class ChatChannelJoinTests
     }
 
     [Test]
+    public async Task A_Channels_State_Lists_As_Many_Members_As_It_Counts_While_Another_Member_Comes_And_Goes()
+    {
+        await using RunningClientSession client = RunningClientSession.Start(CreateAccount("CountedJoiner"));
+        await using RunningClientSession restlessClient = RunningClientSession.Start(CreateAccount("RestlessMember"));
+
+        ChatChannel channel = ChatChannel.GetOrCreate(client.Session, "Restless Channel Test");
+
+        ChatChannelMember restlessMember = new (restlessClient.Session, channel);
+
+        using CancellationTokenSource enough = new ();
+
+        Task comingAndGoing = Task.Run(() =>
+        {
+            while (enough.IsCancellationRequested is false)
+            {
+                channel.Members.TryAdd(restlessClient.Session.Account.Name, restlessMember);
+                channel.Members.TryRemove(restlessClient.Session.Account.Name, out _);
+            }
+        });
+
+        try
+        {
+            for (int join = 0; join < 1000; join++)
+            {
+                channel.Join(client.Session);
+
+                ChatBuffer state = await client.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL);
+
+                // The Game Client Takes Anything Behind The Last Member For The Next Command, And Disconnects If There Is No Such Command
+                await Assert.That(ChatTestProtocol.ParseChannelStateMembers(state)).Contains(client.Session.Account.ID);
+                await Assert.That(state.Size - state.Offset).IsEqualTo(0);
+
+                channel.Leave(client.Session);
+            }
+        }
+
+        finally
+        {
+            await enough.CancelAsync();
+            await comingAndGoing;
+        }
+    }
+
+    /// <summary>
+    ///     The game client keeps the byte behind a member's status as the flags of the account, which decide who can invite players to a clan, and whose name has the colour of the staff.
+    ///     It reads the rights in the channel from the list of administrators alone ("CChatManager::HandleChannelChange" and "CChatManager::HandleChannelJoin").
+    /// </summary>
+    [Test]
+    [Arguments(ClanTier.Leader, AccountType.Normal, false, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_CLAN_LEADER, null)]
+    [Arguments(ClanTier.Leader, AccountType.Normal, true, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_CLAN_LEADER, ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_LEADER)]
+    [Arguments(ClanTier.Officer, AccountType.Normal, false, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_OFFICER, null)]
+    [Arguments(ClanTier.Officer, AccountType.Normal, true, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_OFFICER, ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_OFFICER)]
+    [Arguments(ClanTier.Leader, AccountType.Staff, true, (int) (ChatProtocol.ChatClientType.CHAT_CLIENT_IS_CLAN_LEADER | ChatProtocol.ChatClientType.CHAT_CLIENT_IS_STAFF), ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_STAFF)]
+    [Arguments(ClanTier.None, AccountType.Staff, false, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_STAFF, ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_STAFF)]
+    [Arguments(ClanTier.None, AccountType.Normal, false, 0, null)]
+    public async Task A_Member_Is_Announced_With_The_Flags_Of_Their_Account_And_Not_With_Their_Level_In_The_Channel(ClanTier clanTier, AccountType accountType, bool isClanChannel, int expectedFlags, ChatProtocol.AdminLevel? expectedLevel)
+    {
+        Clan clan = new () { Name = $"Flags {Guid.CreateVersion7()}", Tag = "FLAG" };
+
+        Account account = CreateAccount("FlaggedMember");
+
+        account.Type = accountType;
+        account.Clan = clanTier is ClanTier.None ? null : clan;
+        account.ClanTier = clanTier;
+
+        await using RunningClientSession witness = RunningClientSession.Start(CreateAccount("FlagsWitness"));
+        await using RunningClientSession member = RunningClientSession.Start(account);
+
+        ChatChannel channel = ChatChannel.GetOrCreate(witness.Session, isClanChannel ? clan.GetChatChannelName() : clan.Name);
+
+        channel.Join(witness.Session);
+        channel.Join(member.Session);
+
+        ChatBuffer joined = await witness.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_JOINED_CHANNEL);
+
+        joined.ReadInt32();  // Channel ID
+        joined.ReadString(); // Member Account Name
+        joined.ReadInt32();  // Member Account ID
+        joined.ReadInt8();   // Connection Status
+
+        (List<(int AccountID, ChatProtocol.AdminLevel Level)> administrators, List<(int AccountID, ChatProtocol.ChatClientType Flags)> members)
+            = ChatTestProtocol.ParseChannelState(await member.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_CHANGED_CHANNEL));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That((ChatProtocol.ChatClientType) joined.ReadInt8()).IsEqualTo((ChatProtocol.ChatClientType) expectedFlags);
+            await Assert.That(members.Single(entry => entry.AccountID == account.ID).Flags).IsEqualTo((ChatProtocol.ChatClientType) expectedFlags);
+            await Assert.That(administrators.Where(entry => entry.AccountID == account.ID).Select(entry => (ChatProtocol.AdminLevel?) entry.Level).SingleOrDefault()).IsEqualTo(expectedLevel);
+        }
+    }
+
+    [Test]
     public async Task A_Clan_Channel_Is_Never_Full()
     {
         ClientChatSession creatorSession = CreateSession("UncappedClanCreator");

@@ -25,7 +25,7 @@ public static class Terminal
         announce.WriteString(ChatChannels.StaffChannel);                                                // Member Account Name
         announce.WriteInt32(SyntheticMemberAccountID);                                                  // Member Account ID
         announce.WriteInt8(Convert.ToByte(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_CONNECTED)); // Connection Status
-        announce.WriteInt8(Convert.ToByte(ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_NONE));             // Channel Administrator Level
+        announce.WriteInt8(0);                                                                          // Chat Client Flags
         announce.WriteString(string.Empty);                                                             // Chat Symbol
         announce.WriteString(string.Empty);                                                             // Name Colour
         announce.WriteString(string.Empty);                                                             // Account Icon

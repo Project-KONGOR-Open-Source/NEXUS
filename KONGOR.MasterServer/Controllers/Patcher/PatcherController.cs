@@ -38,8 +38,6 @@ public class PatcherController(ILogger<PatcherController> logger, IDatabase dist
 
             else // If The Cookie Fails Client Session Validation And Doesn't Belong To A Recognised Match Server Or Match Server Manager, Log A Warning With The Request Context And Return An Unauthorized Response
             {
-                string cookie = string.IsNullOrEmpty(form.Cookie) ? "EMPTY" : form.Cookie;
-
                 string requestContext = JsonSerializer.Serialize(new
                 {
                     form.CurrentPatchVersion,
@@ -48,10 +46,10 @@ public class PatcherController(ILogger<PatcherController> logger, IDatabase dist
                     UserAgent = Request.Headers.UserAgent.ToString()
                 });
 
-                Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Requested Patch Information With Forged Cookie ""{Cookie}""" + Environment.NewLine + @"Request Context: {RequestContext}",
-                    remoteIPAddress, cookie, requestContext);
+                Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Requested Patch Information With An Unrecognised Cookie" + Environment.NewLine + @"Request Context: {RequestContext}",
+                    remoteIPAddress, requestContext);
 
-                return Unauthorized($@"Unrecognised Cookie ""{form.Cookie}""");
+                return Unauthorized("Unrecognised Cookie");
             }
         }
 

@@ -3,6 +3,32 @@ namespace KONGOR.MasterServer.Controllers.ClientRequester;
 public partial class ClientRequesterController
 {
     /// <summary>
+    ///     Handles the "clan_list" client requester command, which the game client sends once its player has joined a clan, to fill its clan list with the clan's members.
+    ///     The request does not need a session cookie, so the answer only holds what every player sees in the game.
+    /// </summary>
+    private async Task<IActionResult> GetClanMembers()
+    {
+        // The Rank Is Not Taken From "ClanTierName", For Which The Whole Account Would Have To Be Read
+        List<Dictionary<string, string>> roster = int.TryParse(Request.Form["clan_id"], out int clanID)
+            ? await MerrickContext.Accounts
+                .Where(account => account.Clan != null && account.Clan.ID == clanID)
+                .Select(account => new Dictionary<string, string>
+                {
+                    { "rank", account.ClanTier.ToString() },
+                    { "nickname", account.Name },
+                    { "account_id", account.ID.ToString() }
+                })
+                .ToListAsync()
+            : [];
+
+        // The Game Client Leaves Its Clan List As It Is When The Answer Holds An Error
+        if (roster.Count is 0)
+            return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "error", "No Clan Members Found" } }));
+
+        return Ok(PhpSerialization.Serialize(new Dictionary<string, object> { { "clan_roster", roster } }));
+    }
+
+    /// <summary>
     ///     Handles the "set_rank" client requester command, which promotes, demotes, or removes a clan member.
     ///     This is the authoritative persistence point for clan rank changes: the game client only notifies the chat server (so it can broadcast the change to online clan members) after this endpoint reports success.
     /// </summary>
@@ -29,7 +55,7 @@ public partial class ClientRequesterController
         (bool isValid, string? requesterAccountName) = await DistributedCache.ValidateAccountSessionCookie(cookie);
 
         if (isValid.Equals(false) || requesterAccountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         string? error = await MerrickContext.ChangeClanMembers(clanID, joiningAccountIDs: [], () => ChangeClanRank(requesterAccountName, targetID, clanID, rank));
 

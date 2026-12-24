@@ -24,7 +24,7 @@ public partial class ClientRequesterController
         (bool isValid, string? accountName) = await DistributedCache.ValidateAccountSessionCookie(cookie);
 
         if (isValid.Equals(false) || accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account account = await MerrickContext.Accounts
             .Include(candidate => candidate.Clan)
@@ -102,7 +102,7 @@ public partial class ClientRequesterController
         (bool isValid, string? accountName) = await DistributedCache.ValidateAccountSessionCookie(cookie);
 
         if (isValid.Equals(false) || accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account account = await MerrickContext.Accounts
             .Include(candidate => candidate.Clan)
@@ -154,7 +154,7 @@ public partial class ClientRequesterController
         (bool isValid, string? accountName) = await DistributedCache.ValidateAccountSessionCookie(cookie);
 
         if (isValid.Equals(false) || accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account account = await MerrickContext.Accounts
             .SingleAsync(candidate => candidate.Name.Equals(accountName));

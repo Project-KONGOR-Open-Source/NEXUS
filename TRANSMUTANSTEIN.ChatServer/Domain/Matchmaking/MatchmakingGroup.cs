@@ -32,7 +32,10 @@ public class MatchmakingGroup
 
     public Guid GUID { get; } = Guid.CreateVersion7();
 
-    public MatchmakingGroupMember Leader => Members.Single(member => member.IsLeader);
+    /// <summary>
+    ///     The first member who is marked as the leader, because a leader who is being removed is still marked while the next one is marked already.
+    /// </summary>
+    public MatchmakingGroupMember Leader => Members.First(member => member.IsLeader);
 
     public required List<MatchmakingGroupMember> Members { get; set; }
 
@@ -137,9 +140,9 @@ public class MatchmakingGroup
     }
 
     /// <summary>
-    ///     Whether every member is ready and fully loaded (100%), as the queue requires.
+    ///     Whether the group has members, and every one of them is ready and fully loaded (100%), as the queue requires.
     /// </summary>
-    private bool IsReadyAndLoaded => Members.All(member => member.IsReady && member.LoadingPercent is 100);
+    private bool IsReadyAndLoaded => Members.Count > 0 && Members.All(member => member.IsReady && member.LoadingPercent is 100);
 
     public DateTimeOffset? QueueStartTime { get; set; } = null;
 
@@ -873,15 +876,126 @@ public class MatchmakingGroup
     /// </summary>
     public void MulticastUpdate(int emitterAccountID, ChatProtocol.TMMUpdateType updateType, bool notifyEmitter = true, Func<MatchmakingGroupMember, bool>? isRecipient = null)
     {
+        // A Player Who Is Leaving Hears That They Have Left Under The Same Lock, After Which No Update May Reach Them, Because The Game Client Would Show The Group Again
+        lock (MembershipLock)
+        {
+            // The List Is Read Once, Because The Game Client Disconnects If The Group's Size Differs From The Entries Which Follow It
+            List<MatchmakingGroupMember> members = Members;
+
+            // The Last Member Can Have Left Since The Caller Found The Group, While A Group Which Has Members But No Leader Is A Fault, Which "Leader" Reports
+            if (members.Count is 0)
+                return;
+
+            ChatBuffer update = BeginUpdate(emitterAccountID, updateType, members.Count, AverageTMR, Leader.Account.ID);
+
+            bool fullGroupUpdate = updateType switch
+            {
+                ChatProtocol.TMMUpdateType.TMM_CREATE_GROUP             => true,
+                ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE        => true,
+                ChatProtocol.TMMUpdateType.TMM_PLAYER_JOINED_GROUP      => true,
+                ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP        => true,
+                ChatProtocol.TMMUpdateType.TMM_PLAYER_KICKED_FROM_GROUP => true,
+                _                                                       => false
+            };
+
+            foreach (MatchmakingGroupMember member in members)
+            {
+                if (fullGroupUpdate)
+                {
+                    update.WriteInt32(member.Account.ID);                                    // Account ID
+                    update.WriteString(member.Account.NameWithClanTag);                      // Account Name
+                    update.WriteInt8(member.Slot);                                           // Group Slot
+                    update.WriteInt32((int) member.NormalMedal);                             // Normal Rank Level (Campaign Level / Medal)
+                    update.WriteInt32((int) member.CasualMedal);                             // Casual Rank Level (Campaign Level / Medal)
+                    update.WriteInt32(member.NormalLeaderboardPosition ?? -1);               // Normal Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
+                    update.WriteInt32(member.CasualLeaderboardPosition ?? -1);               // Casual Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
+                    update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Campaign
+
+                    // Rating: Use -1 To Hide For Unranked, Otherwise Show Real Rating
+                    short displayRating = Information.Ranked
+                        ? Convert.ToInt16(Math.Clamp(member.TMR, 0, short.MaxValue))
+                        : (short)-1;
+                    update.WriteInt16(displayRating);                                        // Rating
+                }
+
+                update.WriteInt8(member.LoadingPercent);                                     // Loading Percent (0 to 100)
+                update.WriteBool(member.IsReady);                                            // Ready Status
+                update.WriteBool(member.IsInGame);                                           // In-Game Status
+
+                if (fullGroupUpdate)
+                {
+                    update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Matchmaking
+                    update.WriteString(member.Account.NameColourNoPrefixCode);               // Chat Name Colour
+                    update.WriteString(member.Account.IconNoPrefixCode);                     // Account Icon
+                    update.WriteString(member.Country);                                      // Country
+                    update.WriteBool(member.HasGameModeAccess);                              // Game Mode Access Bool
+                    update.WriteString(member.GameModeAccess);                               // Game Mode Access String
+                }
+            }
+
+            if (fullGroupUpdate)
+            {
+                long sharedBufferLength = update.Size;
+
+                foreach (MatchmakingGroupMember recipient in members)
+                {
+                    if (notifyEmitter is false && recipient.Account.ID == emitterAccountID)
+                        continue;
+
+                    if (isRecipient is not null && isRecipient(recipient) is false)
+                        continue;
+
+                    update.Resize(sharedBufferLength);
+
+                    foreach (MatchmakingGroupMember member in members)
+                    {
+                        bool isFriend = recipient.Session.IsFriendOrClanMember(member.Session);
+
+                        update.WriteBool(isFriend);
+                    }
+
+                    recipient.Session.Send(update);
+                }
+            }
+
+            else
+            {
+                foreach (MatchmakingGroupMember member in members)
+                {
+                    if (notifyEmitter is false && member.Account.ID == emitterAccountID)
+                        continue;
+
+                    if (isRecipient is not null && isRecipient(member) is false)
+                        continue;
+
+                    member.Session.Send(update);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    ///     Tells a player who has asked to leave that they are in no group any more, as the last update which they are sent about it.
+    ///     The game client leaves its group before it asks, but every update which it was sent before the request arrived puts it back into the group ("CChatManager::HandleTMMPlayerUpdates"), so without this the player would keep a group which does not exist.
+    ///     The update lists no members and names no leader, because the game client reports the group as disbanded when the player who left is named as its leader.
+    /// </summary>
+    private void ConfirmLeave(MatchmakingGroupMember formerMember)
+        => formerMember.Session.Send(BeginUpdate(formerMember.Account.ID, ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP, memberCount: 0, averageTMR: 0, leaderAccountID: -1));
+
+    /// <summary>
+    ///     Begins a group update with everything which it says about the group as a whole, which the entries of its members follow.
+    /// </summary>
+    private ChatBuffer BeginUpdate(int emitterAccountID, ChatProtocol.TMMUpdateType updateType, int memberCount, double averageTMR, int leaderAccountID)
+    {
         ChatBuffer update = new ();
 
         update.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_UPDATE);
 
         update.WriteInt8(Convert.ToByte(updateType));                                  // Group Update Type
         update.WriteInt32(emitterAccountID);                                           // Account ID
-        update.WriteInt8(Convert.ToByte(Members.Count));                               // Group Size
-        update.WriteInt16(Convert.ToInt16(Math.Clamp(AverageTMR, 0, short.MaxValue))); // Average Group Rating (Calculated)
-        update.WriteInt32(Leader.Account.ID);                                          // Leader Account ID
+        update.WriteInt8(Convert.ToByte(memberCount));                                 // Group Size
+        update.WriteInt16(Convert.ToInt16(Math.Clamp(averageTMR, 0, short.MaxValue))); // Average Group Rating (Calculated)
+        update.WriteInt32(leaderAccountID);                                            // Leader Account ID (-1 = No Leader)
         update.WriteInt8(Convert.ToByte(Information.ArrangedMatchType));               // Arranged Match Type (From Information)
         update.WriteInt8(Convert.ToByte(Information.GameType));                        // Game Type
         update.WriteString(Information.MapName);                                       // Map Name
@@ -896,89 +1010,7 @@ public class MatchmakingGroup
         update.WriteInt8(Information.TeamSize);                                        // Team Size (e.g. 5 For Forests Of Caldavar, 3 For Grimm's Crossing)
         update.WriteInt8(Convert.ToByte(Information.GroupType));                       // Group Type
 
-        bool fullGroupUpdate = updateType switch
-        {
-            ChatProtocol.TMMUpdateType.TMM_CREATE_GROUP             => true,
-            ChatProtocol.TMMUpdateType.TMM_FULL_GROUP_UPDATE        => true,
-            ChatProtocol.TMMUpdateType.TMM_PLAYER_JOINED_GROUP      => true,
-            ChatProtocol.TMMUpdateType.TMM_PLAYER_LEFT_GROUP        => true,
-            ChatProtocol.TMMUpdateType.TMM_PLAYER_KICKED_FROM_GROUP => true,
-            _                                                       => false
-        };
-
-        foreach (MatchmakingGroupMember member in Members)
-        {
-            if (fullGroupUpdate)
-            {
-                update.WriteInt32(member.Account.ID);                                    // Account ID
-                update.WriteString(member.Account.Name);                                 // Account Name
-                update.WriteInt8(member.Slot);                                           // Group Slot
-                update.WriteInt32((int) member.NormalMedal);                             // Normal Rank Level (Campaign Level / Medal)
-                update.WriteInt32((int) member.CasualMedal);                             // Casual Rank Level (Campaign Level / Medal)
-                update.WriteInt32(member.NormalLeaderboardPosition ?? -1);               // Normal Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
-                update.WriteInt32(member.CasualLeaderboardPosition ?? -1);               // Casual Ranking Global Leaderboard Index (-1 = Unranked, 1 = Highest Ranked Player)
-                update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Campaign
-
-                // Rating: Use -1 To Hide For Unranked, Otherwise Show Real Rating
-                short displayRating = Information.Ranked
-                    ? Convert.ToInt16(Math.Clamp(member.TMR, 0, short.MaxValue))
-                    : (short)-1;
-                update.WriteInt16(displayRating);                                        // Rating
-            }
-
-            update.WriteInt8(member.LoadingPercent);                                     // Loading Percent (0 to 100)
-            update.WriteBool(member.IsReady);                                            // Ready Status
-            update.WriteBool(member.IsInGame);                                           // In-Game Status
-
-            if (fullGroupUpdate)
-            {
-                update.WriteBool(member.IsEligibleForMatchmaking);                       // Eligible For Matchmaking
-                update.WriteString(member.Account.NameColourNoPrefixCode);               // Chat Name Colour
-                update.WriteString(member.Account.IconNoPrefixCode);                     // Account Icon
-                update.WriteString(member.Country);                                      // Country
-                update.WriteBool(member.HasGameModeAccess);                              // Game Mode Access Bool
-                update.WriteString(member.GameModeAccess);                               // Game Mode Access String
-            }
-        }
-
-        if (fullGroupUpdate)
-        {
-            long sharedBufferLength = update.Size;
-
-            foreach (MatchmakingGroupMember recipient in Members)
-            {
-                if (notifyEmitter is false && recipient.Account.ID == emitterAccountID)
-                    continue;
-
-                if (isRecipient is not null && isRecipient(recipient) is false)
-                    continue;
-
-                update.Resize(sharedBufferLength);
-
-                foreach (MatchmakingGroupMember member in Members)
-                {
-                    bool isFriend = recipient.Session.IsFriendOrClanMember(member.Account.ID);
-
-                    update.WriteBool(isFriend);
-                }
-
-                recipient.Session.Send(update);
-            }
-        }
-
-        else
-        {
-            foreach (MatchmakingGroupMember member in Members)
-            {
-                if (notifyEmitter is false && member.Account.ID == emitterAccountID)
-                    continue;
-
-                if (isRecipient is not null && isRecipient(member) is false)
-                    continue;
-
-                member.Session.Send(update);
-            }
-        }
+        return update;
     }
 
     /// <summary>
@@ -1015,8 +1047,14 @@ public class MatchmakingGroup
                 memberToRemove.Session.CurrentChannels.Remove(ChatChannel.ID);
             }
 
+            List<MatchmakingGroupMember> remainingMembers = [.. Members.Where(member => member.Account.ID != accountID)];
+
+            // Leadership Is Transferred Before The List Is Replaced, So That A Reader Outside The Membership Lock Finds A Leader In Either List
+            if (remainingMembers.MinBy(member => member.Slot) is { } nextLeader)
+                nextLeader.IsLeader = true;
+
             // Remove Member From Group By Replacing The List, So That A Reader Outside The Membership Lock, Such As A Group Lookup, Never Enumerates A List Which Changes Under It
-            Members = [.. Members.Where(member => member.Account.ID != accountID)];
+            Members = remainingMembers;
 
             // Dispose The Group Chat Channel When The Group Drops To One Or Fewer Members
             if (Members.Count <= 1 && ChatChannel is not null)
@@ -1056,7 +1094,6 @@ public class MatchmakingGroup
                 LeaveQueue(forced: true);
             }
 
-            // Reassign Slots And Transfer Leadership
             ReassignSlots();
 
             // If The Leader Left, Re-Key The Group Under The New Leader's ID
@@ -1125,9 +1162,12 @@ public class MatchmakingGroup
             }
 
             // The Membership Lock Is Re-Entrant, So The Removal Takes It Again On The Same Thread Without Waiting
-            // The Member's Game Client Has Already Left The Group, And Would Report An Update About Its Own Departure As A Disbanded Group
-            if (IsRegistered)
+            if (IsRegistered && Members.SingleOrDefault(member => member.Account.ID == accountID) is { } formerMember)
+            {
                 RemoveMember(accountID, notifyRemovedMember: false);
+
+                ConfirmLeave(formerMember);
+            }
 
             return givenUpMatchGUID;
         }
@@ -1173,8 +1213,6 @@ public class MatchmakingGroup
 
         foreach (MatchmakingGroupMember member in Members)
             member.Slot = Convert.ToByte(Members.IndexOf(member) + 1);
-
-        Members.Single(member => member.Slot is 1).IsLeader = true;
     }
 
     /// <summary>
@@ -1219,8 +1257,8 @@ public class MatchmakingGroup
             AssignedMatchGUID = matchGUID;
             AssignedTeamGUID = teamGUID;
 
-            // A Removal Can Be Under Way, During Which The Group Has No Leader For A Moment, And Which Takes The Group Out Of The Queue, So That It Is Not Given This Match
-            AssignedLeaderAccountID = Members.SingleOrDefault(member => member.IsLeader)?.Account.ID;
+            // A Removal Can Be Under Way, Which Can Have Emptied The Group, And Which Takes It Out Of The Queue, So That It Is Not Given This Match
+            AssignedLeaderAccountID = Members.FirstOrDefault(member => member.IsLeader)?.Account.ID;
         }
     }
 

@@ -1,6 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_CONNECT)]
+[CarriesSecret]
 public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext databaseContext, IOptions<MatchServerSettings> matchServerSettings, StaleHostReaper staleHostReaper) : IAsynchronousCommandProcessor<MatchServerChatSession>
 {
     public async Task Process(MatchServerChatSession session, ChatBuffer buffer)
@@ -32,7 +33,7 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         // Validate Server Cookie Against Distributed Cache
         if (server is null)
         {
-            Log.Warning(@"Match Server ID ""{MatchServerID}"" Cookie ""{MatchServerCookie}"" Is Invalid", requestData.ServerID, requestData.SessionCookie);
+            Log.Warning(@"The Session Cookie Of Match Server ID ""{MatchServerID}"" Is Invalid", requestData.ServerID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
@@ -44,7 +45,7 @@ public class ServerHandshake(IDatabase distributedCacheStore, MerrickContext dat
         // Validate Server ID Match
         if (server.ID != requestData.ServerID)
         {
-            Log.Warning(@"Match Server ID ""{MatchServerID}"" Does Not Match The Server ID With Session Cookie ""{MatchServerCookie}""",requestData.ServerID, requestData.SessionCookie);
+            Log.Warning(@"Match Server ID ""{MatchServerID}"" Does Not Match The Server ID Of Its Session Cookie", requestData.ServerID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)

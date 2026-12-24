@@ -589,12 +589,16 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Determine Match Type Using The Centralised Mapping On MatchmakingMatch
         byte matchType = (byte)match.ArrangedMatchType;
 
+        // Each Group's Members Are Read Once, So That The Count, The Group Indices, And The Entries Agree, Even If A Player Leaves Their Group Meanwhile
+        List<List<MatchmakingGroupMember>> legionGroups = [.. match.LegionTeam.Groups.Select(group => group.Members)];
+        List<List<MatchmakingGroupMember>> hellbourneGroups = [.. match.HellbourneTeam?.Groups.Select(group => group.Members) ?? []];
+
         // Build Match Settings String In Expected Format: mode:<string> [casual:true] map:<string> teamsize:<int> allheroes:true noleaver:<bool> spectators:<int>
         string matchSettings;
 
         if (match.IsBotMatch)
         {
-            int humanPlayerCount = match.LegionTeam.PlayerCount;
+            int humanPlayerCount = legionGroups.Sum(members => members.Count);
             int botPlayerCount = match.TeamSize - humanPlayerCount;
 
             matchSettings = $"mode:botmatch casual:true map:{match.SelectedMap} teamsize:{match.TeamSize} allheroes:true noleaver:false spectators:{humanPlayerCount} randombots:{botPlayerCount}|{match.TeamSize}";
@@ -620,30 +624,19 @@ public class MatchmakingService : BackgroundService, IDisposable
         createMatch.WriteInt8(0);                     // Unknown3
 
         // Write Player Count
-        int totalPlayers = match.LegionTeam.PlayerCount + (match.HellbourneTeam?.PlayerCount ?? 0);
+        int totalPlayers = legionGroups.Sum(members => members.Count) + hellbourneGroups.Sum(members => members.Count);
         createMatch.WriteInt8(Convert.ToByte(totalPlayers));
 
         // Build A Lookup From Each Member To Their Group Index (Continuous Across Both Teams)
         Dictionary<MatchmakingGroupMember, byte> memberGroupIndices = [];
         byte groupIndex = 0;
 
-        foreach (MatchmakingGroup group in match.LegionTeam.Groups)
+        foreach (List<MatchmakingGroupMember> members in legionGroups.Concat(hellbourneGroups))
         {
-            foreach (MatchmakingGroupMember member in group.Members)
+            foreach (MatchmakingGroupMember member in members)
                 memberGroupIndices[member] = groupIndex;
 
             groupIndex++;
-        }
-
-        if (match.HellbourneTeam is not null)
-        {
-            foreach (MatchmakingGroup group in match.HellbourneTeam.Groups)
-            {
-                foreach (MatchmakingGroupMember member in group.Members)
-                    memberGroupIndices[member] = groupIndex;
-
-                groupIndex++;
-            }
         }
 
         // Write Players Sorted By TMR Ascending So That The Lowest-Rated Player Gets Slot 0 (Picks First)
@@ -652,7 +645,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         // Write Legion Players (Team 1)
         byte legionSlot = 0;
 
-        foreach (MatchmakingGroupMember member in match.LegionTeam.GetAllMembers().OrderBy(member => member.TMR))
+        foreach (MatchmakingGroupMember member in legionGroups.SelectMany(members => members).OrderBy(member => member.TMR))
         {
             createMatch.WriteInt32(member.Account.ID);                   // Account ID
             createMatch.WriteInt8(1);                                    // Team (1 = Legion)
@@ -670,7 +663,7 @@ public class MatchmakingService : BackgroundService, IDisposable
         {
             byte hellbourneSlot = 0;
 
-            foreach (MatchmakingGroupMember member in match.HellbourneTeam.GetAllMembers().OrderBy(member => member.TMR))
+            foreach (MatchmakingGroupMember member in hellbourneGroups.SelectMany(members => members).OrderBy(member => member.TMR))
             {
                 createMatch.WriteInt32(member.Account.ID);                   // Account ID
                 createMatch.WriteInt8(2);                                    // Team (2 = Hellbourne)

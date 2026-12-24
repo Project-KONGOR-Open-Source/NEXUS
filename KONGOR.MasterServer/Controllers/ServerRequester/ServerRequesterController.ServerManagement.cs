@@ -21,7 +21,7 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         // A Value Which Is Not An Account ID Is Skipped Rather Than Failing The Whole Check, And An Account Asked About More Than Once Is Answered Once
         List<int> requestedAccountIDs = [.. Request.Form["aids[]"]
@@ -91,7 +91,7 @@ public partial class ServerRequesterController
 
         // Never Answer "auth_failure" Here, Because The Match Server Checks This Reply From Inside Its Loop Over Its Clients, Where Acting Upon An Authentication Failure Before The Match Starts Deletes The Calling Client
         if (accountName is null)
-            return Unauthorized($@"No Valid Session Cookie Could Be Found For Cookie ""{cookie}""");
+            return Unauthorized("No Valid Session Could Be Found For The Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)

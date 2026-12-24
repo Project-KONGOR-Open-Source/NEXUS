@@ -14,7 +14,7 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         string? map = Request.Form["map"];
 

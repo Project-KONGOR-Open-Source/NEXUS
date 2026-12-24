@@ -301,8 +301,8 @@ public class MiniGameController(MerrickContext databaseContext, IDatabase distri
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Plinko Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Plinko Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
             return null;
         }

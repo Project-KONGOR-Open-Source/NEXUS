@@ -21,9 +21,6 @@ public static class ClanExtensions
     /// </param>
     public static async Task<TResult> ChangeClanMembers<TResult>(this MerrickContext context, int? clanID, IEnumerable<int> joiningAccountIDs, Func<Task<TResult>> change, CancellationToken cancellationToken = default)
     {
-        // Always Locking Accounts In The Same Order Keeps Two Changes Which Share Some Of Them From Waiting On Each Other
-        int[] orderedAccountIDs = [.. joiningAccountIDs.Distinct().Order()];
-
         return await context.Database.CreateExecutionStrategy().ExecuteAsync(async () =>
         {
             context.ChangeTracker.Clear();
@@ -33,8 +30,7 @@ public static class ClanExtensions
             if (clanID is not null)
                 await context.Database.SqlQuery<int>($"SELECT [ID] AS [Value] FROM [core].[Clans] WITH (UPDLOCK) WHERE [ID] = {clanID}").ToListAsync(cancellationToken);
 
-            foreach (int accountID in orderedAccountIDs)
-                await context.Database.SqlQuery<int>($"SELECT [ID] AS [Value] FROM [core].[Accounts] WITH (UPDLOCK) WHERE [ID] = {accountID}").ToListAsync(cancellationToken);
+            await context.LockAccounts(joiningAccountIDs, cancellationToken);
 
             TResult result = await change();
 

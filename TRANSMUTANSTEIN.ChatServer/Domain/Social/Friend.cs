@@ -5,6 +5,11 @@ public class Friend
     public required string AccountName { get; init; }
 
     /// <summary>
+    ///     Lets one update of the sessions' friends run at a time, so that no session is given friends which were read before those which it has already.
+    /// </summary>
+    private static readonly SemaphoreSlim SessionUpdateGate = new (1, 1);
+
+    /// <summary>
     ///     Hidden Constructor Which Enforces <see cref="WithAccountName"/> As The Primary Mechanism For Creating Friends
     /// </summary>
     private Friend() { }
@@ -198,44 +203,40 @@ public class Friend
     /// </summary>
     private static async Task CreateMutualFriendship(Account one, Account two, MerrickContext merrick, IDatabase distributedCacheStore)
     {
-        // Check If Already Friends (Prevents Duplicates From Race Conditions)
-        bool alreadyFriendsOneToTwo = one.FriendedPeers.Any(friend => friend.ID == two.ID);
-        bool alreadyFriendsTwoToOne = two.FriendedPeers.Any(friend => friend.ID == one.ID);
+        await merrick.SaveFriendship(one.ID, two.ID);
 
-        // If Not Already Friends, Add Account Two To Account One's Friends
-        if (alreadyFriendsOneToTwo.Equals(false))
-        {
-            FriendedPeer friendOneToTwo = new ()
-            {
-                ID = two.ID,
-                Name = two.Name,
-                ClanTag = two.Clan?.Tag,
-                FriendGroup = "DEFAULT"
-            };
-
-            one.FriendedPeers.Add(friendOneToTwo);
-        }
-
-        // If Not Already Friends, Add Account One To Account Two's Friends
-        if (alreadyFriendsTwoToOne.Equals(false))
-        {
-            FriendedPeer friendTwoToOne = new ()
-            {
-                ID = one.ID,
-                Name = one.Name,
-                ClanTag = one.Clan?.Tag,
-                FriendGroup = "DEFAULT"
-            };
-
-            two.FriendedPeers.Add(friendTwoToOne);
-        }
-
-        // Persist Changes To The Database
-        await merrick.SaveChangesAsync();
+        await UpdateSessions(merrick, one.ID, two.ID);
 
         // Remove Any Pending Requests From The Distributed Cache Store
         await distributedCacheStore.RemoveFriendRequest(one.ID, two.ID);
         await distributedCacheStore.RemoveFriendRequest(two.ID, one.ID);
+    }
+
+    /// <summary>
+    ///     Gives the sessions of those accounts whose players are online the friends which are saved for them, because a session otherwise keeps the friends which its player had when their account was loaded.
+    ///     It has to run after every change to the saved friends, and after a new session has been registered, so that a change which one of the two misses is found by the other.
+    ///     The list is replaced, so that a session which is reading it never enumerates a list which changes under it.
+    /// </summary>
+    public static async Task UpdateSessions(MerrickContext merrick, params int[] accountIDs)
+    {
+        await SessionUpdateGate.WaitAsync();
+
+        try
+        {
+            Dictionary<int, List<FriendedPeer>> savedFriends = await merrick.Accounts.AsNoTracking()
+                .Where(account => accountIDs.Contains(account.ID))
+                .Select(account => new { account.ID, account.FriendedPeers })
+                .ToDictionaryAsync(account => account.ID, account => account.FriendedPeers);
+
+            foreach (ClientChatSession session in Context.ClientChatSessions.Values)
+                if (savedFriends.TryGetValue(session.Account.ID, out List<FriendedPeer>? friends))
+                    session.Account.FriendedPeers = friends;
+        }
+
+        finally
+        {
+            SessionUpdateGate.Release();
+        }
     }
 
     /// <summary>

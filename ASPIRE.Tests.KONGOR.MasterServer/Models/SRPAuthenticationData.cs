@@ -29,5 +29,10 @@ public class SRPAuthenticationData
     /// </summary>
     public IDictionary<object, object>? AccountInformation { get; init; }
 
+    /// <summary>
+    ///     The account's friends ("buddy_list"), by their account IDs.
+    /// </summary>
+    public IDictionary<object, object>? Friends { get; init; }
+
     public string? ErrorMessage { get; init; }
 }

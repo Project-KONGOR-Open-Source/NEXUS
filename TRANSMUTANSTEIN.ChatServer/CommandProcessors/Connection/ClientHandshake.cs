@@ -1,6 +1,7 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.ClientToChatServer.NET_CHAT_CL_CONNECT)]
+[CarriesSecret]
 public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheStore) : IAsynchronousCommandProcessor<ClientChatSession>
 {
     /// <summary>
@@ -15,6 +16,23 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
 
     public async Task Process(ClientChatSession session, ChatBuffer buffer)
     {
+        try
+        {
+            await LogIn(session, buffer);
+        }
+
+        catch
+        {
+            // The Game Client Connects Again After A Lost Connection, But Waits For Good On One Which Stays Open Without An Answer
+            // "Terminate" Is Not Used, Because It Would Log The Player Out Of The Whole Game
+            session.Disconnect();
+
+            throw;
+        }
+    }
+
+    private async Task LogIn(ClientChatSession session, ChatBuffer buffer)
+    {
         ClientHandshakeRequestData requestData = new (buffer);
 
         // Set Client Metadata On Session
@@ -26,8 +44,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         // Ensure Session Cookie Exists In Cache
         if (cachedAccountName is null)
         {
-            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie ""{SessionCookie}"" Not Found In Cache",
-                requestData.AccountID, requestData.SessionCookie);
+            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie Not Found In Cache", requestData.AccountID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
@@ -39,7 +56,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         Account? account = await merrick.Accounts
             .Include(account => account.User).ThenInclude(user => user.Accounts)
             .Include(account => account.FriendedPeers)
-            .Include(account => account.Clan).ThenInclude(clan => clan!.Members)
+            .Include(account => account.Clan)
             .SingleOrDefaultAsync(account => account.ID == requestData.AccountID);
 
         if (account is null)
@@ -129,11 +146,20 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
                 .Terminate();
         }
 
-        // Accept Connection, Send Options, Then Complete The Connection
+        // Accept Connection, Then Send Options
         session
             .Accept(account)
-            .SendOptionsAndRemoteCommands()
-            .SetOnline();
+            .SendOptionsAndRemoteCommands();
+
+        // A Friendship Can Have Begun Or Ended Since The Account Was Loaded, When There Was No Session Yet Which Could Be Told
+        await Friend.UpdateSessions(merrick, account.ID);
+
+        // Another Log-In Of The Same User Can Have Ended The Session Meanwhile, After Which The Player's Friends Must Not Be Told That They Are Connected
+        if (session.CleanupHasBegun)
+            return;
+
+        // Complete The Connection
+        session.SetOnline();
     }
 }
 

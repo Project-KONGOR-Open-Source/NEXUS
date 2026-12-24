@@ -29,8 +29,8 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     {
         string? function = Request.Query["f"].SingleOrDefault() ?? Request.Form["f"].SingleOrDefault();
 
-        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup Without A Session Cookie Because The Original API Did Not Authenticate It
-        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick";
+        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup And The Request For A Clan's Members Without A Session Cookie Because The Original API Did Not Authenticate Them
+        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick" and not "clan_list";
         bool accountSessionCookieIsValid = (await DistributedCache.ValidateAccountSessionCookie(Request.Form["cookie"].ToString() ?? "NULL")).IsValid;
 
         if (endpointRequiresCookieValidation.Equals(true) && accountSessionCookieIsValid.Equals(false))
@@ -41,16 +41,16 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             // A Logout Of A Session Which Ended Already, Such As By A Newer Login Of The Account On Another Machine, Is Expected And Is Not Evidence Of Abuse
             if (function is "logout")
             {
-                Logger.LogInformation(@"IP Address ""{IPAddress}"" Has Logged Out Of A Session Which Has Already Ended With Cookie ""{Cookie}""", remoteIPAddress, cookie);
+                Logger.LogInformation(@"IP Address ""{IPAddress}"" Has Logged Out Of A Session Which Has Already Ended", remoteIPAddress);
 
-                return Unauthorized($@"Unrecognised Cookie ""{Request.Form["cookie"]}""");
+                return Unauthorized("Unrecognised Cookie");
             }
 
             // The Forged Cookie Is Logged In Full On Purpose, Because An Invalid Cookie Is Not A Secret And Is Evidence Of Abuse
             Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Made A Client Request With Forged Cookie ""{Cookie}""" + Environment.NewLine + @"Request Context: {RequestContext}",
                 remoteIPAddress, cookie, SerialiseRequestContext());
 
-            return Unauthorized($@"Unrecognised Cookie ""{Request.Form["cookie"]}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         if (endpointRequiresCookieValidation.Equals(false) && accountSessionCookieIsValid.Equals(true))
@@ -72,7 +72,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
 
     /// <summary>
     ///     Serialises the context of the current request (function, query string, form data, remote endpoint, and user agent) for diagnostic logging.
-    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie or a live SRP exchange, either of which could otherwise be replayed by anybody with access to the logs.
+    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie, a live SRP exchange, or a password, any of which could otherwise be used by anybody with access to the logs.
     /// </summary>
     private string SerialiseRequestContext()
     {
@@ -89,11 +89,11 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     }
 
     /// <summary>
-    ///     Masks the value of a request parameter if it carries credential material: the session cookie, or the SRP exchange parameters "A" and "proof".
+    ///     Masks the value of a request parameter if it carries credential material: the session cookie, the SRP exchange parameters "A" and "proof", or a password or its hash, under any of the names which the client, the match server, and the match server manager give it.
     ///     Empty values are preserved, so that a missing credential remains distinguishable from a masked one.
     /// </summary>
     private static string MaskCredentialBearingParameterValue(string parameterName, string parameterValue)
-        => parameterName is ("cookie" or "A" or "proof") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
+        => parameterName is ("cookie" or "A" or "proof" or "password" or "pass" or "old_password" or "new_password" or "confirm_password") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
 
     private async Task<IActionResult> HandleClientRequest()
     {
@@ -132,6 +132,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             "clear_rooms"                   => await ClearAutoConnectChatChannels(),
 
             // clans
+            "clan_list"                     => await GetClanMembers(),
             "set_rank"                      => await SetClanRank(),
 
             // notifications

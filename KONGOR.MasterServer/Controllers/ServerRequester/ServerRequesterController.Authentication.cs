@@ -86,8 +86,8 @@ public partial class ServerRequesterController
         response["cdn_upload_host"] = Configuration.CDN.Host;
         response["cdn_upload_target"] = "upload";
 
-        Logger.LogInformation(@"Server Manager ID ""{MatchServerManagerID}"" Was Registered At ""{MatchServerManagerAddress}"" With Cookie ""{MatchServerManagerCookie}""",
-            matchServerManager.ID, matchServerManager.IPAddress, matchServerManager.Cookie);
+        Logger.LogInformation(@"Server Manager ID ""{MatchServerManagerID}"" Was Registered At ""{MatchServerManagerAddress}""",
+            matchServerManager.ID, matchServerManager.IPAddress);
 
         return Ok(PhpSerialization.Serialize(response));
     }
@@ -272,8 +272,8 @@ public partial class ServerRequesterController
         // TODO: Implement Verifier In Description (If The Server Is A COMPEL Server, It Will Have A Verifier In The Description)
         // INFO: The Server Manager Doesn't Send Descriptions, So Use Name Instead Since We Can Override Them Anyway Via Remote Command (svr_name) On TCP Handshake
 
-        Logger.LogInformation(@"Server ID ""{MatchServerID}"" Was Registered At ""{MatchServerAddress}"":""{MatchServerPort}"" With Cookie ""{MatchServerCookie}""",
-            matchServer.ID, matchServer.IPAddress, matchServer.Port, matchServer.Cookie);
+        Logger.LogInformation(@"Server ID ""{MatchServerID}"" Was Registered At ""{MatchServerAddress}"":""{MatchServerPort}""",
+            matchServer.ID, matchServer.IPAddress, matchServer.Port);
 
         return Ok(ServerAuthenticationResponse(matchServer.Cookie, matchServer.ID));
     }
@@ -359,7 +359,7 @@ public partial class ServerRequesterController
 
         if (account is null)
         {
-            Logger.LogError(@"[BUG] No Account Could Be Found For Account Name ""{AccountName}"" With Session Cookie ""{SessionCookie}""", accountNameForSessionCookie, cookie);
+            Logger.LogError(@"[BUG] No Account Could Be Found For Account Name ""{AccountName}"" Of A Valid Session Cookie", accountNameForSessionCookie);
 
             return BadRequest($@"Account With Name ""{accountNameForSessionCookie}"" Could Not Be Found");
         }
@@ -463,7 +463,7 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         // TODO: Validate And Consume The One-Time Account Key Once The Server List Registers It For Look-Up
 

@@ -284,6 +284,147 @@ public sealed class ChatChannelModerationTests
         }
     }
 
+    [Test]
+    public async Task The_Names_Which_Two_Moderators_Authenticate_And_Remove_At_The_Same_Time_Are_All_Accounted_For()
+    {
+        Account firstAccount = CreateAccount("FirstAuthenticator");
+        Account secondAccount = CreateAccount("SecondAuthenticator");
+        Account readerAccount = CreateAccount("AuthenticationReader");
+
+        foreach (Account account in new[] { firstAccount, secondAccount, readerAccount })
+            account.Type = AccountType.Staff;
+
+        await using RunningClientSession first = RunningClientSession.Start(firstAccount);
+        await using RunningClientSession second = RunningClientSession.Start(secondAccount);
+        await using RunningClientSession reader = RunningClientSession.Start(readerAccount);
+
+        ChatChannel channel = ChatChannel.GetOrCreate(first.Session, "Authenticated Channel");
+
+        foreach (RunningClientSession moderator in new[] { first, second, reader })
+            channel.Join(moderator.Session);
+
+        List<string> expectedNames = [];
+
+        for (int round = 0; round < 100; round++)
+        {
+            List<string> firstNames = [.. Enumerable.Range(0, 10).Select(index => $"first{round}x{index}")];
+            List<string> secondNames = [.. Enumerable.Range(0, 10).Select(index => $"second{round}x{index}")];
+
+            await Task.WhenAll
+            (
+                Task.Run(() => AddAllAndRemoveHalf(first.Session, firstNames)),
+                Task.Run(() => AddAllAndRemoveHalf(second.Session, secondNames)),
+                Task.Run(() => channel.SendAuthenticatedUserList(reader.Session))
+            );
+
+            // The First List Was Read While The Names Were Changing, So Only Its Shape Is Certain
+            await ReadAuthenticatedNames(reader);
+
+            expectedNames.AddRange([.. firstNames.Skip(5), .. secondNames.Skip(5)]);
+
+            channel.SendAuthenticatedUserList(reader.Session);
+
+            await Assert.That(await ReadAuthenticatedNames(reader)).IsEquivalentTo(expectedNames);
+        }
+
+        void AddAllAndRemoveHalf(ClientChatSession moderatorSession, List<string> names)
+        {
+            foreach (string name in names)
+                channel.AddAuthenticatedUser(moderatorSession, name);
+
+            foreach (string name in names.Take(5))
+                channel.RemoveAuthenticatedUser(moderatorSession, name);
+        }
+    }
+
+    [Test]
+    public async Task The_Players_Whom_Two_Moderators_Ban_And_Unban_At_The_Same_Time_Are_All_Accounted_For()
+    {
+        Account firstAccount = CreateAccount("FirstBanner");
+        Account secondAccount = CreateAccount("SecondBanner");
+
+        foreach (Account account in new[] { firstAccount, secondAccount })
+            account.Type = AccountType.Staff;
+
+        await using RunningClientSession first = RunningClientSession.Start(firstAccount);
+        await using RunningClientSession second = RunningClientSession.Start(secondAccount);
+
+        ChatChannel channel = ChatChannel.GetOrCreate(first.Session, "Banning Channel");
+
+        channel.Join(first.Session);
+        channel.Join(second.Session);
+
+        List<RunningClientSession> players = [.. Enumerable.Range(0, 20).Select(index => RunningClientSession.Start(CreateAccount($"Banned{index}")))];
+
+        try
+        {
+            foreach (RunningClientSession player in players)
+                Context.ClientChatSessions[player.Session.Account.Name] = player.Session;
+
+            for (int round = 0; round < 100; round++)
+            {
+                await ModerateAtTheSameTime(channel.Ban);
+
+                await Assert.That(PlayersWhoCanJoin()).IsEmpty();
+
+                await ModerateAtTheSameTime(channel.LiftBan);
+
+                await Assert.That(PlayersWhoCanJoin()).IsEquivalentTo(players.Select(player => player.Session.Account.Name));
+            }
+        }
+
+        finally
+        {
+            foreach (RunningClientSession player in players)
+            {
+                Context.ClientChatSessions.TryRemove(player.Session.Account.Name, out _);
+
+                await player.DisposeAsync();
+            }
+        }
+
+        async Task ModerateAtTheSameTime(Action<ClientChatSession, string> moderate)
+        {
+            await Task.WhenAll
+            (
+                Task.Run(() => players.Take(10).ToList().ForEach(player => moderate(first.Session, player.Session.Account.Name))),
+                Task.Run(() => players.Skip(10).ToList().ForEach(player => moderate(second.Session, player.Session.Account.Name)))
+            );
+        }
+
+        List<string> PlayersWhoCanJoin()
+        {
+            foreach (RunningClientSession player in players)
+                channel.Join(player.Session);
+
+            List<RunningClientSession> joinedPlayers = [.. players.Where(player => channel.Members.ContainsKey(player.Session.Account.Name))];
+
+            // Banning A Player Who Is Not In The Channel Takes Less Time, So The Changes Of The Two Moderators Meet More Often
+            foreach (RunningClientSession player in joinedPlayers)
+                channel.Leave(player.Session);
+
+            return [.. joinedPlayers.Select(player => player.Session.Account.Name)];
+        }
+    }
+
+    /// <summary>
+    ///     Reads the names of the next list of authenticated users, which has to end behind the last name which it counts.
+    /// </summary>
+    private static async Task<List<string>> ReadAuthenticatedNames(RunningClientSession client)
+    {
+        ChatBuffer frame = await client.ReadUntilCommand(ChatProtocol.Command.CHAT_CMD_CHANNEL_LIST_AUTH);
+
+        frame.ReadInt32(); // Channel ID
+
+        int count = frame.ReadInt32();
+
+        List<string> names = [.. Enumerable.Range(0, count).Select(_ => frame.ReadString())];
+
+        await Assert.That(frame.Size - frame.Offset).IsEqualTo(0);
+
+        return names;
+    }
+
     private static (ChatChannel Channel, ClientChatSession MemberSession) CreateChannelWithMember(string channelName, string memberAccountName)
     {
         ClientChatSession memberSession = CreateSession(memberAccountName);

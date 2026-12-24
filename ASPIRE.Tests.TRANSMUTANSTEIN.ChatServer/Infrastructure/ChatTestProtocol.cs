@@ -205,16 +205,78 @@ internal static class ChatTestProtocol
     }
 
     /// <summary>
+    ///     Reads the members' account IDs from the state of a channel, which its joining member gets, and which is positioned immediately after its command bytes.
+    /// </summary>
+    public static List<int> ParseChannelStateMembers(ChatBuffer frame)
+        => [.. ParseChannelState(frame).Members.Select(member => member.AccountID)];
+
+    /// <summary>
+    ///     Reads the administrators with their levels, and the members with their accounts' flags, from the state of a channel, which is positioned immediately after its command bytes.
+    /// </summary>
+    public static (List<(int AccountID, ChatProtocol.AdminLevel Level)> Administrators, List<(int AccountID, ChatProtocol.ChatClientType Flags)> Members) ParseChannelState(ChatBuffer frame)
+    {
+        frame.ReadString(); // Channel Name
+        frame.ReadInt32();  // Channel ID
+        frame.ReadInt8();   // Channel Flags
+        frame.ReadString(); // Channel Topic
+
+        int administratorCount = frame.ReadInt32();
+
+        List<(int AccountID, ChatProtocol.AdminLevel Level)> administrators = [];
+
+        for (int index = 0; index < administratorCount; index++)
+            administrators.Add((frame.ReadInt32(), (ChatProtocol.AdminLevel) frame.ReadInt8()));
+
+        int memberCount = frame.ReadInt32();
+
+        List<(int AccountID, ChatProtocol.ChatClientType Flags)> members = [];
+
+        for (int index = 0; index < memberCount; index++)
+        {
+            frame.ReadString(); // Member Account Name
+
+            int accountID = frame.ReadInt32();
+
+            frame.ReadInt8();   // Connection Status
+
+            members.Add((accountID, (ChatProtocol.ChatClientType) frame.ReadInt8()));
+
+            frame.ReadString(); // Chat Symbol
+            frame.ReadString(); // Name Colour
+            frame.ReadString(); // Account Icon
+            frame.ReadInt32();  // Ascension Level
+        }
+
+        return (administrators, members);
+    }
+
+    /// <summary>
     ///     Reads whether each member is ready from a group update which is positioned immediately after its command bytes.
     /// </summary>
     public static List<bool> ParseGroupUpdateReadiness(ChatBuffer frame)
         => [.. ParseGroupUpdateMembers(frame).Select(member => member.IsReady)];
 
     /// <summary>
-    ///     Reads each member's medals, leaderboard positions, and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
-    ///     A partial group update carries no medals or leaderboard positions, so they are <see langword="null"/> then.
+    ///     Reads what a group update reports, whom it is about, how many members it counts, and whom it names as the leader, from an update which is positioned immediately after its command bytes.
     /// </summary>
-    public static List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
+    public static (ChatProtocol.TMMUpdateType UpdateType, int AccountID, byte MemberCount, int LeaderAccountID) ParseGroupUpdateSubject(ChatBuffer frame)
+    {
+        ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
+
+        int accountID = frame.ReadInt32();
+
+        byte memberCount = frame.ReadInt8();
+
+        frame.ReadInt16(); // Average Group Rating
+
+        return (updateType, accountID, memberCount, frame.ReadInt32());
+    }
+
+    /// <summary>
+    ///     Reads each member's name, medals, leaderboard positions, and readiness from a group update which is positioned immediately after its command bytes, in the order in which the game client reads the update ("CChatManager::HandleTMMPlayerUpdates").
+    ///     A partial group update carries no names, medals, or leaderboard positions, so they are <see langword="null"/> then.
+    /// </summary>
+    public static List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> ParseGroupUpdateMembers(ChatBuffer frame)
     {
         ChatProtocol.TMMUpdateType updateType = (ChatProtocol.TMMUpdateType) frame.ReadInt8();
 
@@ -240,10 +302,11 @@ internal static class ChatTestProtocol
 
         bool fullGroupUpdate = updateType is not ChatProtocol.TMMUpdateType.TMM_PARTIAL_GROUP_UPDATE;
 
-        List<(Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = [];
+        List<(string? AccountName, Rank? NormalMedal, Rank? CasualMedal, int? NormalLeaderboardPosition, int? CasualLeaderboardPosition, bool IsReady)> members = [];
 
         for (int index = 0; index < memberCount; index++)
         {
+            string? accountName = null;
             Rank? normalMedal = null;
             Rank? casualMedal = null;
             int? normalLeaderboardPosition = null;
@@ -252,7 +315,9 @@ internal static class ChatTestProtocol
             if (fullGroupUpdate)
             {
                 frame.ReadInt32();  // Account ID
-                frame.ReadString(); // Account Name
+
+                accountName = frame.ReadString();
+
                 frame.ReadInt8();   // Group Slot
 
                 normalMedal = (Rank) frame.ReadInt32();
@@ -266,7 +331,7 @@ internal static class ChatTestProtocol
 
             frame.ReadInt8(); // Loading Percent
 
-            members.Add((normalMedal, casualMedal, normalLeaderboardPosition, casualLeaderboardPosition, frame.ReadBool()));
+            members.Add((accountName, normalMedal, casualMedal, normalLeaderboardPosition, casualLeaderboardPosition, frame.ReadBool()));
 
             frame.ReadBool(); // In-Game Status
 
@@ -282,6 +347,16 @@ internal static class ChatTestProtocol
         }
 
         return members;
+    }
+
+    /// <summary>
+    ///     Reads whether the recipient of a full group update is told that a member is their friend or clan member, by the member's name, from an update which is positioned immediately after its command bytes.
+    /// </summary>
+    public static Dictionary<string, bool> ParseGroupUpdateFriends(ChatBuffer frame)
+    {
+        List<string> accountNames = [.. ParseGroupUpdateMembers(frame).Select(member => member.AccountName).OfType<string>()];
+
+        return accountNames.ToDictionary(accountName => accountName, _ => frame.ReadBool());
     }
 
     /// <summary>
@@ -604,12 +679,66 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildFriendAdd(string friendName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_REQUEST_BUDDY_ADD);
+        buffer.WriteString(friendName);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildFriendApprove(string friendName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_REQUEST_BUDDY_APPROVE);
+        buffer.WriteString(friendName);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildFriendRemoveNotify(int friendAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_NOTIFY_BUDDY_REMOVE);
+        buffer.WriteInt32(friendAccountID);
+        buffer.WriteInt32(0); // ID Of The Notification For The Remover
+        buffer.WriteInt32(0); // ID Of The Notification For The Removed Friend
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildJoinChannel(string channelName)
     {
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_JOIN_CHANNEL);
         buffer.WriteString(channelName);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildJoinChannelWithPassword(string channelName, string password)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_JOIN_CHANNEL_PASSWORD);
+        buffer.WriteString(channelName);
+        buffer.WriteString(password);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildSetChannelPassword(int channelID, string password)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CHANNEL_SET_PASSWORD);
+        buffer.WriteInt32(channelID);
+        buffer.WriteString(password);
 
         return buffer;
     }
@@ -751,6 +880,26 @@ internal static class ChatTestProtocol
         return buffer;
     }
 
+    public static ChatBuffer BuildGroupRejectInvite(string inviterName)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_REJECT_INVITE);
+        buffer.WriteString(inviterName); // Inviter Name
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildGroupKick(byte teamSlot)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_KICK);
+        buffer.WriteInt8(teamSlot); // Team Slot
+
+        return buffer;
+    }
+
     public static ChatBuffer BuildClanCreate(string clanName, string clanTag, string[] memberNames)
     {
         ChatBuffer buffer = new ();
@@ -780,6 +929,46 @@ internal static class ChatTestProtocol
         ChatBuffer buffer = new ();
 
         buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_ADD_ACCEPTED);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanWhisper(string message)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_WHISPER);
+        buffer.WriteString(message);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanPromoteNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_PROMOTE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanDemoteNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_DEMOTE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
+
+        return buffer;
+    }
+
+    public static ChatBuffer BuildClanRemoveNotify(int targetAccountID)
+    {
+        ChatBuffer buffer = new ();
+
+        buffer.WriteCommand(ChatProtocol.Command.CHAT_CMD_CLAN_REMOVE_NOTIFY);
+        buffer.WriteInt32(targetAccountID);
 
         return buffer;
     }

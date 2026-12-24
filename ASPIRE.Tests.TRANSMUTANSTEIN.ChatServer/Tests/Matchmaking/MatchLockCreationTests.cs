@@ -10,7 +10,7 @@ public sealed class MatchLockCreationTests(ServiceContainerContext containerCont
 
     private const string ServerAddress = "127.0.0.1";
 
-    private const ushort ServerPort = 11235;
+    private static readonly ushort ServerPort = ChatTestData.SilentGamePort;
 
     [Test]
     public async Task Committing_The_Roster_Keeps_Players_Who_Later_Leave_Their_Group()

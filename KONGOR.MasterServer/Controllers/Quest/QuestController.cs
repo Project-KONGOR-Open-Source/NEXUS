@@ -25,10 +25,10 @@ public class QuestController(MerrickContext databaseContext, IDatabase distribut
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Get Current Quests Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Get Current Quests Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         Account account = await MerrickContext.Accounts
@@ -54,10 +54,10 @@ public class QuestController(MerrickContext databaseContext, IDatabase distribut
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Reset Quest Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Reset Quest Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         string? questIDValue = Request.Form["quest_id"];
@@ -88,10 +88,10 @@ public class QuestController(MerrickContext databaseContext, IDatabase distribut
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Open Bag Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Open Bag Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         string? bagIDValue = Request.Form["bag_id"];
@@ -122,10 +122,10 @@ public class QuestController(MerrickContext databaseContext, IDatabase distribut
 
         if (matchServer is null)
         {
-            Logger.LogWarning(@"Get Player Quests Request With Invalid Server Session Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Get Player Quests Request With Invalid Server Session Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         List<int> accountIDs = [];
@@ -156,10 +156,10 @@ public class QuestController(MerrickContext databaseContext, IDatabase distribut
 
         if (matchServer is null)
         {
-            Logger.LogWarning(@"Get System Information Request With Invalid Server Session Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Get System Information Request With Invalid Server Session Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         // TODO: Build And Return The Quest Type And Quest Queue Definitions And The Bag Cycle Information, Once The Quest System Is Implemented
