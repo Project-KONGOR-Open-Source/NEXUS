@@ -483,6 +483,66 @@ public sealed class ClanMembershipTests(ServiceContainerContext containerContext
         }
     }
 
+    /// <summary>
+    ///     The game client takes a player's rank from the last channel in which it saw the player join, so an old rank there would undo the change of which it was told.
+    /// </summary>
+    [Test]
+    [Arguments(ClanTier.Leader, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_CLAN_LEADER)]
+    [Arguments(ClanTier.Officer, (int) ChatProtocol.ChatClientType.CHAT_CLIENT_IS_OFFICER)]
+    [Arguments(ClanTier.Member, 0)]
+    [Arguments(ClanTier.None, 0)]
+    public async Task A_Player_Joins_A_Channel_With_The_Rank_Which_They_Were_Given_Last(ClanTier tier, int expectedFlags)
+    {
+        await using ChatServerHost host = await ChatServerHost.StartAsync(containerContext);
+
+        List<ConnectedPlayer> players = await ConnectClan(host, memberCount: 1);
+
+        try
+        {
+            ConnectedPlayer leader = players[0];
+            ConnectedPlayer player = players[1];
+
+            // The Player Is An Officer First, So That Every Other Rank Is A Change
+            await ChatTestProtocol.WriteFrame(leader.Stream, ChatTestProtocol.BuildClanPromoteNotify(player.AccountID));
+
+            if (tier is ClanTier.Member)
+                await ChatTestProtocol.WriteFrame(leader.Stream, ChatTestProtocol.BuildClanDemoteNotify(player.AccountID));
+
+            if (tier is ClanTier.None)
+                await RemoveFromClan(host, remover: leader, target: player);
+
+            // The Leader Hands The Clan Over By Leaving It
+            if (tier is ClanTier.Leader)
+            {
+                await SaveClanMemberships(host, (leader.AccountID, null, ClanTier.None), (player.AccountID, player.Session.Account.Clan?.ID, ClanTier.Leader));
+
+                await ChatTestProtocol.WriteFrame(leader.Stream, ChatTestProtocol.BuildClanRemoveNotify(leader.AccountID));
+            }
+
+            await ReadPendingFrames(leader);
+
+            await JoinChannel($"Ranks {Guid.CreateVersion7()}", players);
+
+            ChatBuffer? joined = await ChatTestProtocol.ReadUntilCommand(leader.Stream, ChatProtocol.Command.CHAT_CMD_JOINED_CHANNEL, FrameTimeout);
+
+            await Assert.That(joined).IsNotNull();
+
+            joined!.ReadInt32(); // Channel ID
+            joined.ReadString(); // Member Account Name
+
+            await Assert.That(joined.ReadInt32()).IsEqualTo(player.AccountID);
+
+            joined.ReadInt8();   // Connection Status
+
+            await Assert.That((ChatProtocol.ChatClientType) joined.ReadInt8()).IsEqualTo((ChatProtocol.ChatClientType) expectedFlags);
+        }
+
+        finally
+        {
+            Disconnect(players);
+        }
+    }
+
     [Test]
     public async Task A_Departure_Reaches_A_Player_Who_Joined_After_The_One_Who_Leaves()
     {

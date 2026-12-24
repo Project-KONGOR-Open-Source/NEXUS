@@ -481,7 +481,7 @@ public class ChatChannel
             response.WriteString(member.Account.NameWithClanTag);                 // Member Account Name
             response.WriteInt32(member.Account.ID);                               // Member Account ID
             response.WriteInt8(Convert.ToByte(member.ConnectionStatus));          // Connection Status
-            response.WriteInt8(Convert.ToByte(member.AdministratorLevel));        // Channel Administrator Level
+            response.WriteInt8(member.Account.GetChatClientFlags());              // Chat Client Flags
             response.WriteString(member.Account.ChatSymbolNoPrefixCode);          // Chat Symbol
             response.WriteString(member.Account.NameColourNoPrefixCode);          // Name Colour
             response.WriteString(member.Account.IconNoPrefixCode);                // Account Icon
@@ -546,7 +546,7 @@ public class ChatChannel
         broadcast.WriteString(newMember.Account.NameWithClanTag);          // Member Account Name
         broadcast.WriteInt32(newMember.Account.ID);                        // Member Account ID
         broadcast.WriteInt8(Convert.ToByte(newMember.ConnectionStatus));   // Connection Status
-        broadcast.WriteInt8(Convert.ToByte(newMember.AdministratorLevel)); // Channel Administrator Level
+        broadcast.WriteInt8(newMember.Account.GetChatClientFlags());       // Chat Client Flags
         broadcast.WriteString(newMember.Account.ChatSymbolNoPrefixCode);   // Chat Symbol
         broadcast.WriteString(newMember.Account.NameColourNoPrefixCode);   // Name Colour
         broadcast.WriteString(newMember.Account.IconNoPrefixCode);         // Account Icon

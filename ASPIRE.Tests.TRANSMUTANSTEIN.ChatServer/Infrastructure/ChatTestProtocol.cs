@@ -208,6 +208,12 @@ internal static class ChatTestProtocol
     ///     Reads the members' account IDs from the state of a channel, which its joining member gets, and which is positioned immediately after its command bytes.
     /// </summary>
     public static List<int> ParseChannelStateMembers(ChatBuffer frame)
+        => [.. ParseChannelState(frame).Members.Select(member => member.AccountID)];
+
+    /// <summary>
+    ///     Reads the administrators with their levels, and the members with their accounts' flags, from the state of a channel, which is positioned immediately after its command bytes.
+    /// </summary>
+    public static (List<(int AccountID, ChatProtocol.AdminLevel Level)> Administrators, List<(int AccountID, ChatProtocol.ChatClientType Flags)> Members) ParseChannelState(ChatBuffer frame)
     {
         frame.ReadString(); // Channel Name
         frame.ReadInt32();  // Channel ID
@@ -216,31 +222,32 @@ internal static class ChatTestProtocol
 
         int administratorCount = frame.ReadInt32();
 
+        List<(int AccountID, ChatProtocol.AdminLevel Level)> administrators = [];
+
         for (int index = 0; index < administratorCount; index++)
-        {
-            frame.ReadInt32(); // Administrator Account ID
-            frame.ReadInt8();  // Channel Administrator Level
-        }
+            administrators.Add((frame.ReadInt32(), (ChatProtocol.AdminLevel) frame.ReadInt8()));
 
         int memberCount = frame.ReadInt32();
 
-        List<int> accountIDs = [];
+        List<(int AccountID, ChatProtocol.ChatClientType Flags)> members = [];
 
         for (int index = 0; index < memberCount; index++)
         {
             frame.ReadString(); // Member Account Name
 
-            accountIDs.Add(frame.ReadInt32());
+            int accountID = frame.ReadInt32();
 
             frame.ReadInt8();   // Connection Status
-            frame.ReadInt8();   // Channel Administrator Level
+
+            members.Add((accountID, (ChatProtocol.ChatClientType) frame.ReadInt8()));
+
             frame.ReadString(); // Chat Symbol
             frame.ReadString(); // Name Colour
             frame.ReadString(); // Account Icon
             frame.ReadInt32();  // Ascension Level
         }
 
-        return accountIDs;
+        return (administrators, members);
     }
 
     /// <summary>
