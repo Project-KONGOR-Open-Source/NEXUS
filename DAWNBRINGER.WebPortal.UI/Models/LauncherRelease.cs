@@ -7,6 +7,11 @@ public record LauncherRelease([property: JsonPropertyName("tag_name")] string Ta
 {
     [JsonIgnore]
     public string Version => Tag.TrimStart('v');
+
+    /// <summary>
+    ///     Gets the name of the file for one platform and one processor architecture, which every release builds in the same way.
+    /// </summary>
+    public string GetFileName(string platform, string architecture) => $"{platform}-{architecture}-{Tag}.zip";
 }
 
 /// <summary>

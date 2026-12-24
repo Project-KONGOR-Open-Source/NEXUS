@@ -10,11 +10,11 @@ public record LauncherDownload(string URL, string? Size)
     public bool IsFile => Size is not null;
 
     /// <summary>
-    ///     Chooses the file by its name, which every release builds from the platform, the architecture, and the tag.
+    ///     Chooses the file of the release for the platform and the architecture.
     /// </summary>
     public static LauncherDownload Choose(string launcher, LauncherRelease? release, string platform, string architecture)
     {
-        LauncherReleaseFile? file = release?.Files.SingleOrDefault(candidate => candidate.Name == $"{platform}-{architecture}-{release.Tag}.zip");
+        LauncherReleaseFile? file = release?.Files.SingleOrDefault(candidate => candidate.Name == release.GetFileName(platform, architecture));
 
         return file is not null
             ? new LauncherDownload(file.DownloadURL, string.Create(CultureInfo.InvariantCulture, $"{file.Size / 1_048_576.0:0} MB"))

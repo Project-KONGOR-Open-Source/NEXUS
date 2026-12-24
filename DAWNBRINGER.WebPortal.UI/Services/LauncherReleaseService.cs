@@ -17,6 +17,11 @@ public class LauncherReleaseService(IHttpClientFactory httpClientFactory, TimePr
     /// </summary>
     private static readonly TimeSpan FailureLifetime = TimeSpan.FromMinutes(5);
 
+    /// <summary>
+    ///     The files which the portal offers, and which every release should therefore have.
+    /// </summary>
+    private static readonly (string Platform, string Architecture)[] OfferedFiles = [ ("windows", "x64"), ("windows", "arm64"), ("linux", "x64"), ("linux", "arm64") ];
+
     private static readonly JsonSerializerOptions SerialiserOptions = new () { RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true };
 
     private IHttpClientFactory HTTPClientFactory { get; } = httpClientFactory;
@@ -60,8 +65,12 @@ public class LauncherReleaseService(IHttpClientFactory httpClientFactory, TimePr
         {
             using HttpClient client = HTTPClientFactory.CreateClient(HTTPClientName);
 
-            return await client.GetFromJsonAsync<LauncherRelease>($"{launcher}/releases/latest", SerialiserOptions)
+            LauncherRelease release = await client.GetFromJsonAsync<LauncherRelease>($"{launcher}/releases/latest", SerialiserOptions)
                 ?? throw new JsonException("The Answer Is NULL");
+
+            CheckFiles(launcher, release);
+
+            return release;
         }
 
         // Whatever Goes Wrong Here, The Page Still Works Without The Answer, So Nothing May Reach The Visitor
@@ -71,6 +80,25 @@ public class LauncherReleaseService(IHttpClientFactory httpClientFactory, TimePr
 
             return null;
         }
+    }
+
+    /// <summary>
+    ///     Refuses files among which the page could not choose, and reports the ones which are missing, because their buttons lead to the release page without a word.
+    /// </summary>
+    private void CheckFiles(string launcher, LauncherRelease release)
+    {
+        if (release.Files.Any(file => file is null))
+            throw new JsonException("One Of The Files Is NULL");
+
+        HashSet<string> names = [.. release.Files.Select(file => file.Name)];
+
+        if (names.Count != release.Files.Count)
+            throw new JsonException("Two Of The Files Have The Same Name");
+
+        string[] missing = [.. OfferedFiles.Select(file => release.GetFileName(file.Platform, file.Architecture)).Where(name => names.Contains(name) is false)];
+
+        if (missing.Length > 0)
+            Logger.LogWarning("Release {Tag} Of {Launcher} Has No {MissingFiles}, So These Downloads Lead To Its Release Page", release.Tag, launcher, string.Join(", ", missing));
     }
 
     private sealed record Answer(Task<LauncherRelease?> Release, DateTimeOffset RequestedAt);
