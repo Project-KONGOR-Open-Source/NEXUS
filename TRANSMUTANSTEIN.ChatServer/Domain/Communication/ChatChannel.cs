@@ -24,9 +24,10 @@ public class ChatChannel
     public ConcurrentDictionary<int, DateTime> SilencedAccounts { get; set; } = [];
 
     /// <summary>
-    ///     Set of lowercase account names authenticated to join this channel when authentication is enabled.
+    ///     Lowercase account names authenticated to join this channel when authentication is enabled.
+    ///     Only the keys count, because there is no concurrent set, and the channel's administrators can change and list the names at the same time.
     /// </summary>
-    public HashSet<string> AuthenticatedAccountNames { get; set; } = [];
+    public ConcurrentDictionary<string, byte> AuthenticatedAccountNames { get; set; } = [];
 
     /// <summary>
     ///     Channel password for access control.
@@ -1021,7 +1022,7 @@ public class ChatChannel
         string normalised = bracketIndex >= 0 ? targetName[(bracketIndex + 1)..] : targetName;
         string lowered = normalised.ToLowerInvariant();
 
-        if (AuthenticatedAccountNames.Add(lowered))
+        if (AuthenticatedAccountNames.TryAdd(lowered, 0))
         {
             ChatBuffer success = new ();
 
@@ -1057,7 +1058,7 @@ public class ChatChannel
 
         string lowered = targetName.ToLowerInvariant();
 
-        if (AuthenticatedAccountNames.Remove(lowered))
+        if (AuthenticatedAccountNames.TryRemove(lowered, out _))
         {
             ChatBuffer success = new ();
 
@@ -1092,7 +1093,7 @@ public class ChatChannel
             return;
 
         // The Names Are Read Once, So That Their Count Is That Of The Entries, Even If Another Administrator Changes The List Meanwhile
-        List<string> authenticatedNames = [.. AuthenticatedAccountNames];
+        List<string> authenticatedNames = [.. AuthenticatedAccountNames.Keys];
 
         ChatBuffer response = new ();
 
