@@ -3,7 +3,7 @@ namespace KONGOR.MasterServer.Helpers.MessageOfTheDay;
 /// <summary>
 ///     Decides which message of the day items show, and renders the page the client's home page panel loads: a carousel of cards over the game, each opening a full article.
 /// </summary>
-public static class MessageOfTheDayPage
+public static partial class MessageOfTheDayPage
 {
     /// <summary>
     ///     The items that are published and not yet expired at the given moment, newest first.
@@ -16,6 +16,15 @@ public static class MessageOfTheDayPage
     /// </summary>
     public static string PictureAddress(MessageOfTheDayItem item)
         => $"/motd/pictures/{item.ID}?version={Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(item.Picture)))[..12]}";
+
+    /// <summary>
+    ///     Puts the address of the web portal in place of its placeholder in an item's body, or leaves out every paragraph with the placeholder if there is no address, because its link would lead nowhere.
+    /// </summary>
+    public static MessageOfTheDayItem LinkToPortal(MessageOfTheDayItem item, string? portalURL)
+        => item with { Body = string.IsNullOrWhiteSpace(portalURL) ? PortalParagraphPattern().Replace(item.Body, string.Empty) : item.Body.Replace("{PORTAL}", portalURL.TrimEnd('/')) };
+
+    [GeneratedRegex(@"<p>(?:(?!</p>).)*\{PORTAL\}.*?</p>", RegexOptions.Singleline)]
+    private static partial Regex PortalParagraphPattern();
 
     /// <summary>
     ///     Renders the page for the given items, in the order given.
