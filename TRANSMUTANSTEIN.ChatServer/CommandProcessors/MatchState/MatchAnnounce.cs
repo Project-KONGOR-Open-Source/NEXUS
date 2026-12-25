@@ -5,7 +5,7 @@ namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.MatchState;
 ///     This is sent by the game server after it has successfully set up the match.
 /// </summary>
 [ChatCommand(ChatProtocol.GameServerToChatServer.NET_CHAT_GS_ANNOUNCE_MATCH)]
-public class MatchAnnounce(IDatabase distributedCacheStore) : IAsynchronousCommandProcessor<MatchServerChatSession>
+public class MatchAnnounce(IDatabase distributedCacheStore, MatchLockService matchLockService) : IAsynchronousCommandProcessor<MatchServerChatSession>
 {
     public async Task Process(MatchServerChatSession session, ChatBuffer buffer)
     {
@@ -22,8 +22,12 @@ public class MatchAnnounce(IDatabase distributedCacheStore) : IAsynchronousComma
             return;
         }
 
-        // Update Match State
-        pendingMatch.State = MatchmakingMatchState.ServerAllocated;
+        if (pendingMatch.TryAnnounce() is false)
+        {
+            Log.Warning(@"Match Announce Received For Match GUID {MatchGUID}, Which Was Already Released", pendingMatch.GUID);
+
+            return;
+        }
 
         // Use The Server Address That Was Set When The Match Was Spawned (From The MatchServer Cache Entry), Falling Back To The Session's Remote Endpoint When It Is Missing
         string? serverAddress = pendingMatch.ServerAddress;
@@ -37,60 +41,72 @@ public class MatchAnnounce(IDatabase distributedCacheStore) : IAsynchronousComma
         ushort serverPort = pendingMatch.ServerPort ?? throw new NullReferenceException("Pending Match Server Port Is NULL");
 
         // Create MatchInformation Now That We Have The Real Match ID From The Game Server
-        MatchServer? server = await distributedCacheStore.GetMatchServerByID(pendingMatch.AssignedServerID ?? 0);
-
-        if (server is not null)
+        // A Failure Is Only Logged, Because The Players Need Nothing Of It To Reach The Match, Their Locks Need Nothing Of It Either, And The Master Server Stored Match Information Of Its Own When It Issued The Match ID
+        try
         {
-            MatchInformation matchInformation = MatchmakingService.CreateMatchInformation(pendingMatch, server, requestData.MatchID);
+            MatchServer? server = await distributedCacheStore.GetMatchServerByID(pendingMatch.AssignedServerID ?? 0);
 
-            await distributedCacheStore.SetMatchInformation(matchInformation);
+            if (server is not null)
+            {
+                MatchInformation matchInformation = MatchmakingService.CreateMatchInformation(pendingMatch, server, requestData.MatchID);
 
-            Log.Information(@"MatchInformation Cached: MatchID={MatchID}, MatchName={MatchName}", requestData.MatchID, matchInformation.MatchName);
+                await distributedCacheStore.SetMatchInformation(matchInformation);
+
+                Log.Information(@"MatchInformation Cached: MatchID={MatchID}, MatchName={MatchName}", requestData.MatchID, matchInformation.MatchName);
+            }
+
+            else
+            {
+                Log.Warning(@"Could Not Create MatchInformation: Server Not Found For ServerID {MatchServerID}", pendingMatch.AssignedServerID);
+            }
         }
 
-        else
+        catch (Exception exception)
         {
-            Log.Warning(@"Could Not Create MatchInformation: Server Not Found For ServerID {MatchServerID}", pendingMatch.AssignedServerID);
+            Log.Error(exception, @"Failed To Store The Match Information Of Match ID ""{MatchID}""", requestData.MatchID);
         }
 
-        // Send AutoMatchConnect To All Players
+        HashSet<ClientChatSession> sentSessions = [];
+
+        // Record That The Match Has Started, And Send AutoMatchConnect To All Players Who Are Still In Their Groups
         // MatchFoundUpdate And FoundServerUpdate Were Already Sent From SpawnMatch
-        SendAutoMatchConnect(pendingMatch, requestData.MatchID, serverAddress, serverPort);
-
-        // Mark All Members As In-Game
         foreach (MatchmakingGroup group in pendingMatch.GetAllGroups())
         {
-            group.QueueStartTime = null;
+            group.StartMatch(pendingMatch.GUID, (member, soleMember) =>
+            {
+                // A Player Who Queued Alone And Then Left Is Still In The Group With Which They Queued, Because It Was Not Registered Any More When They Left
+                if (pendingMatch.HasGivenUp(member.Account.ID))
+                    return;
 
-            foreach (MatchmakingGroupMember member in group.Members)
-                member.IsInGame = true;
+                // Such A Player Who Has Entered Another Group Is Sent With The Absent Players, So That A Party Which They Joined Leaves The Queue
+                if (pendingMatch.HasEnteredAnotherGroup(member.Account.ID))
+                    return;
+
+                // The Other Members Of A Party Can Have Left It Since It Was Matched, And The Game Client Deletes A Group In Which It Is Alone By Itself When It Acts On The Send ("CChatManager::MatchmakingConnect")
+                if (soleMember)
+                    group.Unregister();
+
+                member.Session.SendAutoMatchConnect(pendingMatch.ArrangedMatchType, requestData.MatchID, serverAddress, serverPort, reminder: false);
+
+                sentSessions.Add(member.Session);
+            });
         }
 
         Log.Information(@"Match Spawned: GUID={MatchGUID}, MatchID={MatchID}, Server={MatchServerAddress}:{MatchServerPort}",
             pendingMatch.GUID, requestData.MatchID, serverAddress, serverPort);
-    }
 
-    /// <summary>
-    ///     Sends AutoMatchConnect (0x0062) to all players with server connection details.
-    /// </summary>
-    private static void SendAutoMatchConnect(MatchmakingMatch match, int matchID, string serverAddress, ushort serverPort)
-    {
-        byte arrangedMatchType = (byte)match.ArrangedMatchType;
+        // The Players Are Locked Last, So That A Failure To Write A Lock Cannot Disturb The Announcement
+        // The Locks Hold The Address And Port Which The Players Were Sent, So That A Player Is Sent Back Exactly Where They First Connected
+        try
+        {
+            await matchLockService.LockMatchRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort);
+        }
 
-        ChatBuffer connect = new ();
-
-        connect.WriteCommand(ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT);
-        connect.WriteInt8(arrangedMatchType);            // The Arranged Match Type (0 = None, 1 = Ranked, 2 = Tournament)
-        connect.WriteInt32(matchID);                     // The Match Server's Match ID
-        connect.WriteString(serverAddress);              // The Match Server's IP Address
-        connect.WriteInt16(Convert.ToInt16(serverPort)); // The Match Server's Port
-
-        // A Random Integer To Prevent Routers/Firewalls From Dropping Packets As Duplicates When Multiple Players Share The Same IP Address
-        // A Value Of 0xFFFFFFFF (uint(-1) Which Wraps Around By Overflow) Indicates A Connection Reminder Rather Than The Initial Connection Request
-        connect.WriteInt32(Random.Shared.Next());
-
-        foreach (MatchmakingGroupMember member in match.GetAllPlayers())
-            member.Session.Send(connect);
+        finally
+        {
+            // The Match Server Waits For Every Committed Player, So A Player Who Is Not With Their Group Any More Is Sent To It Too, Even When A Lock Could Not Be Written, Unless They Gave The Match Up
+            matchLockService.SendAbsentRoster(pendingMatch, requestData.MatchID, session.Metadata.ServerID, serverAddress, serverPort, sentSessions);
+        }
     }
 }
 
@@ -124,7 +140,7 @@ file class MatchAnnounceRequestData
     public int GroupCount { get; init; }
 
     /// <summary>
-    ///     The match ID assigned by the match server.
+    ///     The match ID, which the master server issued when the match server started the match.
     /// </summary>
     public int MatchID { get; init; }
 }

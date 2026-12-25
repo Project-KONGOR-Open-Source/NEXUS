@@ -2,6 +2,8 @@
 
 public partial class ServerRequesterController
 {
+    private const string NextMatchIDQuery = $"SELECT NEXT VALUE FOR [{MerrickContext.StatisticsSchema}].[{MerrickContext.MatchIDSequence}]";
+
     private async Task<IActionResult> HandleMatchStart()
     {
         string? session = Request.Form["session"];
@@ -12,7 +14,7 @@ public partial class ServerRequesterController
         MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
 
         if (matchServer is null)
-            return Unauthorized($@"No Match Server Could Be Found For Session Cookie ""{session}""");
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
 
         string? map = Request.Form["map"];
 
@@ -24,8 +26,12 @@ public partial class ServerRequesterController
         if (version is null)
             return BadRequest(@"Missing Value For Form Parameter ""version""");
 
-        if (version is not "4.10.1.0")
+        if (version is not Distributions.Version)
+        {
+            Logger.LogWarning(@"Rejected Match Start For Match Server ""{MatchServerName}"": Version ""{Version}"" Is Not The Expected Version ""{ExpectedVersion}""", matchServer.Name, version, Distributions.Version);
+
             return BadRequest($@"Unsupported Match Server Version ""{version}""");
+        }
 
         string matchName = Request.Form["mname"].ToString() ?? throw new NullReferenceException("Match Name Is NULL");
 
@@ -43,7 +49,8 @@ public partial class ServerRequesterController
 
         DateTimeOffset timestampStarted = DateTimeOffset.UtcNow;
 
-        int matchID = timestampStarted.GetDeterministicInt32Hash();
+        // SQL Server Refuses "NEXT VALUE FOR" In A Derived Table, So The Query Runs As Written And Its Single Value Is Read On The Client
+        int matchID = await MerrickContext.Database.SqlQueryRaw<int>(NextMatchIDQuery).AsAsyncEnumerable().SingleAsync();
 
         MatchInformation matchInformation = new ()
         {
@@ -59,6 +66,9 @@ public partial class ServerRequesterController
             MatchMode = (PublicMatchMode) matchMode,
             TimestampStarted = timestampStarted
         };
+
+        // The Match Server's Earlier Matches Have Ended, So Their Match Information Now Expires
+        await DistributedCache.ExpireMatchInformationOfMatchServer(matchServer.ID);
 
         await DistributedCache.SetMatchInformation(matchInformation);
 

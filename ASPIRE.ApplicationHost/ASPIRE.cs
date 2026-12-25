@@ -136,7 +136,8 @@ public class ASPIRE
             .WithParentRelationship(databaseContext); // Set Database Context As Parent Resource
 
         // Add Master Server Project
-        builder.AddProject<KONGOR>("master-server", builder.Environment.IsProduction() ? "KONGOR.MasterServer Production" : "KONGOR.MasterServer Development")
+        IResourceBuilder<ProjectResource> masterServer = builder.AddProject<KONGOR>("master-server", builder.Environment.IsProduction() ? "KONGOR.MasterServer Production" : "KONGOR.MasterServer Development")
+            .WithEndpoint("http", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(database, connectionName: "MERRICK").WaitFor(database) // Connect To SQL Server Database And Wait For It To Start
             .WithReference(distributedCache, connectionName: "DISTRIBUTED-CACHE").WaitFor(distributedCache) // Connect To Distributed Cache And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
@@ -145,6 +146,14 @@ public class ASPIRE
             .WithEnvironment("CHAT_SERVER_PORT_MATCH_SERVER", chatServerMatchServerConnectionsPort.ToString())
             .WithEnvironment("CHAT_SERVER_PORT_MATCH_SERVER_MANAGER", chatServerMatchServerManagerConnectionsPort.ToString())
             .WithEnvironment("INFRASTRUCTURE_GATEWAY", gateway);
+
+        // Answer HTTPS Beside Plain HTTP In Development, But Only When Asked To, Because The Whole Master Server Fails To Start If Windows Holds The Port Back
+        if (builder.Environment.IsDevelopment() && builder.Configuration.GetValue<bool>("DEVELOPMENT_HTTPS"))
+        {
+            masterServer
+                .WithHttpsEndpoint(port: 5549, isProxied: false)
+                .WithEndpoint("https", endpoint => endpoint.TargetHost = "0.0.0.0"); // An Endpoint Which Is Added In Code Listens On The Loopback Address Only, Unless Told Otherwise
+        }
 
         // Add Chat Server Project
         builder.AddProject<TRANSMUTANSTEIN>("chat-server", builder.Environment.IsProduction() ? "TRANSMUTANSTEIN.ChatServer Production" : "TRANSMUTANSTEIN.ChatServer Development")
@@ -159,9 +168,30 @@ public class ASPIRE
 
         // Add Web Portal API Project
         IResourceBuilder<ProjectResource> webPortalAPI = builder.AddProject<ZORGATH>("web-portal-api", builder.Environment.IsProduction() ? "ZORGATH.WebPortal.API Production" : "ZORGATH.WebPortal.API Development")
+            .WithEndpoint("https", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(database, connectionName: "MERRICK").WaitFor(database) // Connect To SQL Server Database And Wait For It To Start
+            .WithReference(distributedCache, connectionName: "DISTRIBUTED-CACHE").WaitFor(distributedCache) // Connect To Distributed Cache And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
             .WithEnvironment("INFRASTRUCTURE_GATEWAY", gateway);
+
+        // Set Web Portal's JSON Web Token Signing Key Parameter Name
+        const string webPortalJWTSigningKeyParameterName = "web-portal-jwt-signing-key";
+
+        // Attempt To Resolve The Web Portal's JSON Web Token Signing Key From Configuration
+        string? resolvedWebPortalJWTSigningKey = configuration[$"Parameters:{webPortalJWTSigningKeyParameterName}"];
+
+        // The Web Portal's JSON Web Token Signing Key Is Generated On First Run
+        IResourceBuilder<ParameterResource> webPortalJWTSigningKey = resolvedWebPortalJWTSigningKey is not null
+            ? builder.AddParameter(webPortalJWTSigningKeyParameterName, resolvedWebPortalJWTSigningKey, secret: true)
+            : builder.AddParameter(webPortalJWTSigningKeyParameterName, new GenerateParameterDefault { MinLength = 64, Special = false }, secret: true, persist: true);
+
+        // Inject The JSON Web Token Signing Key Into The Web Portal's Configuration
+        webPortalAPI.WithEnvironment("Operational__JWT__SigningKey", webPortalJWTSigningKey);
+
+        // Make The JSON Web Token Signing Key A Child Resource Of The Web Portal Resource
+        webPortalJWTSigningKey
+            .WithDescription("Web Portal JWT Signing Key")
+            .WithParentRelationship(webPortalAPI);
 
         // Add Local STMP Server In Development
         if (builder.Environment.IsDevelopment())
@@ -243,6 +273,7 @@ public class ASPIRE
         // Add Web Portal UI Project
         # pragma warning disable ASPIREBROWSERLOGS001
         builder.AddProject<DAWNBRINGER>("web-portal-ui", builder.Environment.IsProduction() ? "DAWNBRINGER.WebPortal.UI Production" : "DAWNBRINGER.WebPortal.UI Development")
+            .WithEndpoint("https", endpoint => endpoint.IsProxied = false) // Listen On The Public Port Directly, Because Behind The Proxy Of The Application Host Every Client Has The Loopback Address
             .WithReference(webPortalAPI).WaitFor(webPortalAPI) // Connect To Web Portal API And Wait For It To Start
             .WithReference(logServer) // Connect To Structured Log Server
             .WithEnvironment("INFRASTRUCTURE_GATEWAY", gateway)

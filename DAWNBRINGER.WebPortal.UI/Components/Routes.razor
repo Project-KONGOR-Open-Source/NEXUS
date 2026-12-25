@@ -1,3 +1,5 @@
+@inject PortalAuthenticationService AuthenticationService
+
 <Router AppAssembly="typeof(global::DAWNBRINGER.WebPortal.UI.Components.Application).Assembly">
     <Found Context="routeData">
         <AuthorizeRouteView RouteData="routeData" DefaultLayout="typeof(Layout.MainLayout)">
@@ -31,3 +33,13 @@
         <FocusOnNavigate RouteData="routeData" Selector="h1" />
     </Found>
 </Router>
+
+@code {
+    /// <summary>
+    ///     The address of the visitor, which is only known while the page is served, and not on the connection which the interactive components use afterwards.
+    /// </summary>
+    [Parameter]
+    public string? VisitorAddress { get; set; }
+
+    protected override void OnInitialized() => AuthenticationService.VisitorAddress = VisitorAddress;
+}

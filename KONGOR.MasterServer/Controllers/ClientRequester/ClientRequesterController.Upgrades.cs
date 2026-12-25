@@ -17,7 +17,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account account = await MerrickContext.Accounts
             .Include(queriedAccount => queriedAccount.User)

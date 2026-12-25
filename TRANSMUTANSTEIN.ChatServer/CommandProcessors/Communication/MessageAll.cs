@@ -39,6 +39,9 @@ public class MessageAll : ISynchronousCommandProcessor<ClientChatSession>
             // Type 0: Global Broadcast To All Connected Clients (Staff Only)
             case 0:
             {
+                if (session.Account.Type is not AccountType.Staff)
+                    return;
+
                 ChatBuffer broadcast = new ();
 
                 broadcast.WriteCommand(ChatProtocol.Command.CHAT_CMD_MESSAGE_ALL);

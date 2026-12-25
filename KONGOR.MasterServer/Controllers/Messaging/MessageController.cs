@@ -143,10 +143,10 @@ public class MessageController(MerrickContext databaseContext, IDatabase distrib
 
         if (isValid.Equals(false) || accountName is null)
         {
-            Logger.LogWarning(@"Message Request With Invalid Cookie ""{SessionCookie}"" From ""{IPAddress}""",
-                cookie, Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
+            Logger.LogWarning(@"Message Request With Invalid Cookie From ""{IPAddress}""",
+                Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN");
 
-            return Unauthorized(@$"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         Account account = await MerrickContext.Accounts
@@ -156,7 +156,7 @@ public class MessageController(MerrickContext databaseContext, IDatabase distrib
         {
             Logger.LogWarning(@"Account ID ""{AccountID}"" Attempted To Access Messages For Account ID ""{RequestedAccountID}""", account.ID, accountID);
 
-            return Unauthorized(@$"Session Cookie ""{cookie}"" Does Not Correspond To Account ID ""{accountID}""");
+            return Unauthorized($@"The Session Cookie Does Not Correspond To Account ID ""{accountID}""");
         }
 
         return null;

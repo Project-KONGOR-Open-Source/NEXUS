@@ -13,9 +13,16 @@ public class ChatChannel
     public ConcurrentDictionary<string, ChatChannelMember> Members { get; set; } = [];
 
     /// <summary>
-    ///     Set of account IDs banned from this channel.
+    ///     Held while a member comes or goes, or the topic changes, and everybody is told of it, because the game client starts from the channel's state which it is sent on joining, and a change which reaches it before that state is lost.
+    ///     Sending only puts a message into the queue of its session, so nobody waits for a slow connection here.
     /// </summary>
-    public HashSet<int> BannedAccountIDs { get; set; } = [];
+    private readonly Lock MembershipLock = new ();
+
+    /// <summary>
+    ///     Account IDs banned from this channel.
+    ///     Only the keys count, because there is no concurrent set, and the channel's administrators can ban and unban players at the same time.
+    /// </summary>
+    public ConcurrentDictionary<int, byte> BannedAccountIDs { get; set; } = [];
 
     /// <summary>
     ///     Account IDs silenced in this channel, each mapped to the instant at which its silence expires.
@@ -24,9 +31,10 @@ public class ChatChannel
     public ConcurrentDictionary<int, DateTime> SilencedAccounts { get; set; } = [];
 
     /// <summary>
-    ///     Set of lowercase account names authenticated to join this channel when authentication is enabled.
+    ///     Lowercase account names authenticated to join this channel when authentication is enabled.
+    ///     Only the keys count, because there is no concurrent set, and the channel's administrators can change and list the names at the same time.
     /// </summary>
-    public HashSet<string> AuthenticatedAccountNames { get; set; } = [];
+    public ConcurrentDictionary<string, byte> AuthenticatedAccountNames { get; set; } = [];
 
     /// <summary>
     ///     Channel password for access control.
@@ -221,7 +229,7 @@ public class ChatChannel
 
                 // A Member Already In One Of The Remaining Channels Only Needs To Leave This One, While Any Other Member Is Moved Into The First Remaining Channel Which Will Take Them
                 ChatChannel? targetChannel = targetChannels.FirstOrDefault(channel => channel.Members.ContainsKey(session.Account.Name))
-                    ?? targetChannels.FirstOrDefault(channel => channel.IsFull is false && channel.BannedAccountIDs.Contains(session.Account.ID) is false);
+                    ?? targetChannels.FirstOrDefault(channel => channel.IsFull is false && channel.BannedAccountIDs.ContainsKey(session.Account.ID) is false);
 
                 // A Member Who Cannot Be Moved Stays Where They Are, Which Keeps Their Channel Open
                 if (targetChannel is null)
@@ -330,7 +338,7 @@ public class ChatChannel
         }
 
         // Reject Join Request If Client Is Banned From The Channel
-        if (BannedAccountIDs.Contains(session.Account.ID))
+        if (BannedAccountIDs.ContainsKey(session.Account.ID))
         {
             ChatBuffer banned = new ();
 
@@ -413,6 +421,8 @@ public class ChatChannel
     /// </summary>
     private bool AddMember(ClientChatSession session, ChatChannelMember newMember)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         if (Members.TryAdd(session.Account.Name, newMember) is false)
             Log.Error(@"[BUG] Failed To Add Account ""{AccountName}"" To Channel ""{ChannelName}""", session.Account.Name, Name);
 
@@ -457,7 +467,9 @@ public class ChatChannel
         response.WriteInt8(Convert.ToByte(Flags));                                // Channel Flags
         response.WriteString(Topic);                                              // Channel Topic
 
-        List<ChatChannelMember> administrators = [.. Members.Values.Where(member => member.IsAdministrator)];
+        // The Members Are Read Once, Because They Can Change Meanwhile, And The Game Client Disconnects If A Count Differs From The Entries Which Follow It
+        List<ChatChannelMember> members = [.. Members.Values];
+        List<ChatChannelMember> administrators = [.. members.Where(member => member.IsAdministrator)];
 
         response.WriteInt32(administrators.Count);                                // Count Of Channel Administrators
 
@@ -467,9 +479,9 @@ public class ChatChannel
             response.WriteInt8(Convert.ToByte(administrator.AdministratorLevel)); // Channel Administrator Level
         }
 
-        response.WriteInt32(Members.Count);                                       // Count Of Channel Members
+        response.WriteInt32(members.Count);                                       // Count Of Channel Members
 
-        foreach (ChatChannelMember member in Members.Values)
+        foreach (ChatChannelMember member in members)
         {
             Log.Debug(@"Channel ""{ChannelName}"" Member Info: Name=""{AccountName}"", ID={AccountID}, ChatSymbol=""{ChatSymbol}"", NameColour=""{NameColour}"", Icon=""{Icon}"", AscensionLevel={AscensionLevel}",
                 Name, member.Account.NameWithClanTag, member.Account.ID, member.Account.ChatSymbolNoPrefixCode, member.Account.NameColourNoPrefixCode, member.Account.IconNoPrefixCode, member.Account.AscensionLevel);
@@ -477,7 +489,7 @@ public class ChatChannel
             response.WriteString(member.Account.NameWithClanTag);                 // Member Account Name
             response.WriteInt32(member.Account.ID);                               // Member Account ID
             response.WriteInt8(Convert.ToByte(member.ConnectionStatus));          // Connection Status
-            response.WriteInt8(Convert.ToByte(member.AdministratorLevel));        // Channel Administrator Level
+            response.WriteInt8(member.Account.GetChatClientFlags());              // Chat Client Flags
             response.WriteString(member.Account.ChatSymbolNoPrefixCode);          // Chat Symbol
             response.WriteString(member.Account.NameColourNoPrefixCode);          // Name Colour
             response.WriteString(member.Account.IconNoPrefixCode);                // Account Icon
@@ -493,6 +505,8 @@ public class ChatChannel
     /// </summary>
     private void Rename(string newName)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         string oldName = Name;
         int oldID = ID;
 
@@ -542,7 +556,7 @@ public class ChatChannel
         broadcast.WriteString(newMember.Account.NameWithClanTag);          // Member Account Name
         broadcast.WriteInt32(newMember.Account.ID);                        // Member Account ID
         broadcast.WriteInt8(Convert.ToByte(newMember.ConnectionStatus));   // Connection Status
-        broadcast.WriteInt8(Convert.ToByte(newMember.AdministratorLevel)); // Channel Administrator Level
+        broadcast.WriteInt8(newMember.Account.GetChatClientFlags());       // Chat Client Flags
         broadcast.WriteString(newMember.Account.ChatSymbolNoPrefixCode);   // Chat Symbol
         broadcast.WriteString(newMember.Account.NameColourNoPrefixCode);   // Name Colour
         broadcast.WriteString(newMember.Account.IconNoPrefixCode);         // Account Icon
@@ -555,6 +569,8 @@ public class ChatChannel
 
     public void Leave(ClientChatSession session)
     {
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         if (Members.TryRemove(session.Account.Name, out ChatChannelMember? member) is false)
             Log.Error(@"[BUG] Failed To Remove Account ""{AccountName}"" From Channel ""{ChannelName}""", session.Account.Name, Name);
 
@@ -814,6 +830,8 @@ public class ChatChannel
             ? topic[..ChatProtocol.CHAT_CHANNEL_TOPIC_MAX_LENGTH]
             : topic;
 
+        using Lock.Scope membershipScope = MembershipLock.EnterScope();
+
         if (Topic == truncatedTopic)
             return;
 
@@ -850,7 +868,7 @@ public class ChatChannel
             return;
 
         // Already Banned
-        if (BannedAccountIDs.Add(targetSession.Account.ID) is false)
+        if (BannedAccountIDs.TryAdd(targetSession.Account.ID, 0) is false)
             return;
 
         // Remove From Channel If Present
@@ -889,7 +907,7 @@ public class ChatChannel
         if (targetSession is null)
             return;
 
-        if (BannedAccountIDs.Remove(targetSession.Account.ID) is false)
+        if (BannedAccountIDs.TryRemove(targetSession.Account.ID, out _) is false)
             return;
 
         ChatBuffer broadcast = new ();
@@ -1019,7 +1037,7 @@ public class ChatChannel
         string normalised = bracketIndex >= 0 ? targetName[(bracketIndex + 1)..] : targetName;
         string lowered = normalised.ToLowerInvariant();
 
-        if (AuthenticatedAccountNames.Add(lowered))
+        if (AuthenticatedAccountNames.TryAdd(lowered, 0))
         {
             ChatBuffer success = new ();
 
@@ -1055,7 +1073,7 @@ public class ChatChannel
 
         string lowered = targetName.ToLowerInvariant();
 
-        if (AuthenticatedAccountNames.Remove(lowered))
+        if (AuthenticatedAccountNames.TryRemove(lowered, out _))
         {
             ChatBuffer success = new ();
 
@@ -1089,13 +1107,16 @@ public class ChatChannel
         if (requester.AdministratorLevel < ChatProtocol.AdminLevel.CHAT_CLIENT_ADMIN_LEADER)
             return;
 
+        // The Names Are Read Once, So That Their Count Is That Of The Entries, Even If Another Administrator Changes The List Meanwhile
+        List<string> authenticatedNames = [.. AuthenticatedAccountNames.Keys];
+
         ChatBuffer response = new ();
 
         response.WriteCommand(ChatProtocol.Command.CHAT_CMD_CHANNEL_LIST_AUTH);
         response.WriteInt32(ID);
-        response.WriteInt32(AuthenticatedAccountNames.Count);
+        response.WriteInt32(authenticatedNames.Count);
 
-        foreach (string authenticatedName in AuthenticatedAccountNames)
+        foreach (string authenticatedName in authenticatedNames)
         {
             // Try To Resolve The Display Name From Online Sessions, Otherwise Use The Stored Name
             ClientChatSession? authenticatedSession = Context.ClientChatSessions.Values

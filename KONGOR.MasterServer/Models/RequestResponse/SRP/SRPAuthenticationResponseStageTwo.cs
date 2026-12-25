@@ -158,7 +158,7 @@ public class SRPAuthenticationResponseStageTwo
     public required bool IsSubAccount { get; set; }
 
     /// <summary>
-    ///     Unknown.
+    ///     The address which the client downloads custom account icons from, which is the one the client reached the master server at.
     /// </summary>
     [PHPProperty("icb_url")]
     public required string ICBURL { get; set; }
@@ -1400,14 +1400,14 @@ public class DataPoint
 
     /// <summary>
     ///     Creates a <see cref="DataPoint"/> from the account and its aggregate and per-type statistics.
-    ///     The campaign medals are derived from the matchmaking ratings, or set to zero while the placement phase is incomplete.
+    ///     The campaign medals are the current medals of the matchmaking statistics, or zero when there are none.
     /// </summary>
     public static DataPoint FromAccount(Account account, AggregateStatistics aggregates, IReadOnlyDictionary<AccountStatisticsType, AccountStatistics> statisticsByType)
     {
         double GetRating(AccountStatisticsType type) => statisticsByType.TryGetValue(type, out AccountStatistics? statistics) ? statistics.SkillRating : 1500.0;
         int GetWins(AccountStatisticsType type) => statisticsByType.TryGetValue(type, out AccountStatistics? statistics) ? statistics.MatchesWon : 0;
         int GetLosses(AccountStatisticsType type) => statisticsByType.TryGetValue(type, out AccountStatistics? statistics) ? statistics.MatchesLost : 0;
-        int GetMedal(AccountStatisticsType type) => statisticsByType.TryGetValue(type, out AccountStatistics? statistics) && statistics.IsInPlacementPhase ? 0 : RankExtensions.CalculateCampaignLevel(GetRating(type));
+        int GetMedal(AccountStatisticsType type) => (int) (statisticsByType.TryGetValue(type, out AccountStatistics? statistics) ? statistics.CurrentMedal() : Rank.NO_MEDAL);
 
         return new DataPoint
         {

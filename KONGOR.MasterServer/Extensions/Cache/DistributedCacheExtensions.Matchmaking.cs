@@ -5,15 +5,14 @@ public static partial class DistributedCacheExtensions
     private const string MatchServerManagersKey = "MATCH-SERVER-MANAGERS";
 
     /// <summary>
-    ///     Sets the specified fields to their respective values in the hash stored at key.
-    ///     This command overwrites the values of specified fields that exist in the hash.
-    ///     If key doesn't exist, a new key holding a hash is created.
+    ///     Stores the match server manager's registration, replacing any previous one for its host account.
+    ///     The registration is stored under the host account's name as the account stores it, whatever the letter case of the login, so that every read and write of the registration finds the same entry.
     /// </summary>
-    public static async Task SetMatchServerManager(this IDatabase distributedCacheStore, string hostAccountName, MatchServerManager matchServerManager)
+    public static async Task SetMatchServerManager(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
     {
         string serializedMatchServerManager = JsonSerializer.Serialize(matchServerManager);
 
-        await distributedCacheStore.HashSetAsync(MatchServerManagersKey, [new HashEntry(hostAccountName, serializedMatchServerManager)]);
+        await distributedCacheStore.HashSetAsync(MatchServerManagersKey, [new HashEntry(matchServerManager.HostAccountName, serializedMatchServerManager)]);
     }
 
     public static async Task<List<MatchServerManager>> GetMatchServerManagers(this IDatabase distributedCacheStore)
@@ -81,31 +80,41 @@ public static partial class DistributedCacheExtensions
         return matchServerManager;
     }
 
-    public static async Task RemoveMatchServerManagerByID(this IDatabase distributedCacheStore, int serverManagerID)
+    /// <summary>
+    ///     Removes the match server manager's registration, but only while it still carries the session cookie with which it was read, so that a match server manager which registered again in the meantime keeps its new registration.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveMatchServerManagerRegistration(this IDatabase distributedCacheStore, MatchServerManager matchServerManager)
     {
-        MatchServerManager? matchServerManager = await distributedCacheStore.GetMatchServerManagerByID(serverManagerID);
-
-        if (matchServerManager is null)
-            return;
-
         // Remove Only The Manager's Own Cache Entry; Its Match Servers Are Independent Hosts With Their Own Chat Sessions, And Are Reaped On Their Own Liveness (Sessionless Past The Grace Period, Or A Stale Status Heartbeat)
         // A Manager Going Away Must Not Tear Down Its Still-Live Servers, Which Would Otherwise Interrupt In-Progress Matches Whenever The Manager Merely Reconnects After A Transient Disconnect
-        await distributedCacheStore.HashDeleteAsync(MatchServerManagersKey, matchServerManager.HostAccountName);
+        // The Same Holds For Its Copy-On-Write Master, A Non-Joinable Match Server Which The Manager Keeps Forking Its Match Servers From, And Which Is Reaped Once Its Heartbeat Is Stale
+        return await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServerManager>(MatchServerManagersKey, matchServerManager.HostAccountName, matchServerManager.Cookie, registration => registration.Cookie);
     }
 
     private const string MatchServersKey = "MATCH-SERVERS";
 
     /// <summary>
-    ///     Sets the specified fields to their respective values in the hash stored at key.
-    ///     This command overwrites the values of specified fields that exist in the hash.
-    ///     If key doesn't exist, a new key holding a hash is created.
+    ///     Stores the match server's registration, replacing any previous one for its host account and server instance.
+    ///     The registration is stored under the host account's name as the account stores it, whatever the letter case of the login, so that every read and write of the registration finds the same entry.
     /// </summary>
-    public static async Task SetMatchServer(this IDatabase distributedCacheStore, string hostAccountName, MatchServer matchServer)
+    public static async Task SetMatchServer(this IDatabase distributedCacheStore, MatchServer matchServer)
     {
         string serializedMatchServer = JsonSerializer.Serialize(matchServer);
 
-        await distributedCacheStore.HashSetAsync(MatchServersKey, [new HashEntry($"{hostAccountName}:{matchServer.Instance}", serializedMatchServer)]);
+        await distributedCacheStore.HashSetAsync(MatchServersKey, [new HashEntry(ConstructMatchServerField(matchServer), serializedMatchServer)]);
     }
+
+    /// <summary>
+    ///     Stores the match server's changed registration, but only while the stored one still carries the session cookie with which it was read, so that a match server which registered again in the meantime keeps its new registration, and one which shut down stays unregistered.
+    ///     Returns whether the changed registration was stored.
+    /// </summary>
+    public static async Task<bool> UpdateMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
+        => await distributedCacheStore.UpdateRegistrationWhichCarriesSessionCookie(MatchServersKey, ConstructMatchServerField(matchServer), matchServer, registration => registration.Cookie);
+
+    /// <summary>
+    ///     Constructs the field of the match server's registration, from its host account's name and its server instance.
+    /// </summary>
+    private static string ConstructMatchServerField(MatchServer matchServer) => $"{matchServer.HostAccountName}:{matchServer.Instance}";
 
     public static async Task<List<MatchServer>> GetMatchServers(this IDatabase distributedCacheStore)
     {
@@ -117,6 +126,11 @@ public static partial class DistributedCacheExtensions
         return matchServers;
     }
 
+    /// <summary>
+    ///     Returns the match server which is registered at the given address and port, or <see langword="null"/> when none is.
+    ///     The registration of a match server which died while it may have been hosting is kept for a while, during which another one can register at the same address and port.
+    ///     The latest registration is then the right one, because two processes cannot hold one port.
+    /// </summary>
     public static async Task<MatchServer?> GetMatchServerByIPAddressAndPort(this IDatabase distributedCacheStore, string ipAddress, int port)
     {
         HashEntry[] serializedMatchServers = await distributedCacheStore.HashGetAllAsync(MatchServersKey);
@@ -124,7 +138,9 @@ public static partial class DistributedCacheExtensions
         List<MatchServer> matchServers = [.. serializedMatchServers
             .Select(entry => JsonSerializer.Deserialize<MatchServer>(entry.Value.ToString())).OfType<MatchServer>()];
 
-        MatchServer? matchServer = matchServers.SingleOrDefault(server => server.IPAddress.Equals(ipAddress) && server.Port == port);
+        MatchServer? matchServer = matchServers
+            .Where(server => server.IPAddress.Equals(ipAddress) && server.Port == port)
+            .MaxBy(server => server.TimestampRegistered);
 
         return matchServer;
     }
@@ -172,39 +188,267 @@ public static partial class DistributedCacheExtensions
         return matchServer;
     }
 
-    public static async Task RemoveMatchServerByID(this IDatabase distributedCacheStore, int serverID)
+    /// <summary>
+    ///     Removes the registration of the match server with the server ID, as <see cref="RemoveMatchServerRegistration"/> does, and only while it carries the session cookie, when there is one.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveMatchServerByID(this IDatabase distributedCacheStore, int serverID, string? sessionCookie = null)
     {
         MatchServer? matchServer = await distributedCacheStore.GetMatchServerByID(serverID);
 
         if (matchServer is null)
-            return;
-
-        await distributedCacheStore.HashDeleteAsync(MatchServersKey, $"{matchServer.HostAccountName}:{matchServer.Instance}");
-
-        // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
-        // The Manager Is Left In Place Even When Its Last Server Is Removed, Because A Manager Legitimately Has No Servers While It Is Starting Up Or Respawning Them
-        // An Idle Manager With No Live Session Is Reaped Separately On Its Own Liveness
-        if (matchServer.MatchServerManagerID is int matchServerManagerID)
         {
-            MatchServerManager? matchServerManager = await distributedCacheStore.GetMatchServerManagerByID(matchServerManagerID);
+            // A Match Lock Must Never Outlive Its Match Server, So The Server's Locks Are Lifted Even When Its Cache Entry Is Already Gone
+            await distributedCacheStore.RemoveMatchLocksForServer(serverID);
 
-            if (matchServerManager is not null && matchServerManager.MatchServerIDs.Remove(matchServer.ID))
-                await distributedCacheStore.SetMatchServerManager(matchServerManager.HostAccountName, matchServerManager);
+            return RegistrationRemoval.AlreadyRemoved;
+        }
+
+        if (sessionCookie is not null && matchServer.Cookie.Equals(sessionCookie) is false)
+            return RegistrationRemoval.Replaced;
+
+        return await distributedCacheStore.RemoveMatchServerRegistration(matchServer);
+    }
+
+    /// <summary>
+    ///     Removes the match server's registration, but only while it still carries the session cookie with which it was read, so that a match server which registered again under the same server ID in the meantime keeps its new registration.
+    ///     Its match locks are lifted, and it is removed from its manager's list, only while no registration has taken its server ID since, so that a match server which registers again in the meantime, as one does after every match, keeps both.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveMatchServerRegistration(this IDatabase distributedCacheStore, MatchServer matchServer)
+    {
+        string matchServerField = ConstructMatchServerField(matchServer);
+
+        RegistrationRemoval removal = await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<MatchServer>(MatchServersKey, matchServerField, matchServer.Cookie, registration => registration.Cookie);
+
+        if (removal is not RegistrationRemoval.Removed)
+            return removal;
+
+        await distributedCacheStore.RemoveMatchLocksForServer(matchServer.ID, removalCondition: Condition.HashNotExists(MatchServersKey, matchServerField));
+
+        await distributedCacheStore.RemoveMatchServerFromItsManager(matchServer);
+
+        return removal;
+    }
+
+    /// <summary>
+    ///     Deletes the field of the hash while its registration carries the session cookie, conditioned on the field being exactly what was read, so that a registration which replaced it after the read is never deleted.
+    ///     A write which keeps the session cookie, such as a status update or a heartbeat, makes the delete fail its condition, so the registration is read again and the delete tried again, for as long as the registration carries the session cookie.
+    /// </summary>
+    private static async Task<RegistrationRemoval> RemoveRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, string sessionCookie, Func<TRegistration, string> getSessionCookie)
+    {
+        while (true)
+        {
+            RedisValue serializedRegistration = await distributedCacheStore.HashGetAsync(key, field);
+
+            if (serializedRegistration.IsNull)
+                return RegistrationRemoval.AlreadyRemoved;
+
+            TRegistration? registration = JsonSerializer.Deserialize<TRegistration>(serializedRegistration.ToString());
+
+            if (registration is null || getSessionCookie(registration).Equals(sessionCookie) is false)
+                return RegistrationRemoval.Replaced;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(key, field, serializedRegistration));
+
+            _ = transaction.HashDeleteAsync(key, field);
+
+            if (await transaction.ExecuteAsync())
+                return RegistrationRemoval.Removed;
         }
     }
 
-    private static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
+    /// <summary>
+    ///     Replaces the registration in the field of the hash with the changed one while it carries the same session cookie, on the same condition and with the same retries as <see cref="RemoveRegistrationWhichCarriesSessionCookie"/>, and returns whether it was replaced.
+    /// </summary>
+    private static async Task<bool> UpdateRegistrationWhichCarriesSessionCookie<TRegistration>(this IDatabase distributedCacheStore, RedisKey key, RedisValue field, TRegistration changedRegistration, Func<TRegistration, string> getSessionCookie)
+    {
+        while (true)
+        {
+            RedisValue serializedRegistration = await distributedCacheStore.HashGetAsync(key, field);
+
+            if (serializedRegistration.IsNull)
+                return false;
+
+            TRegistration? registration = JsonSerializer.Deserialize<TRegistration>(serializedRegistration.ToString());
+
+            if (registration is null || getSessionCookie(registration).Equals(getSessionCookie(changedRegistration)) is false)
+                return false;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(key, field, serializedRegistration));
+
+            _ = transaction.HashSetAsync(key, field, JsonSerializer.Serialize(changedRegistration));
+
+            if (await transaction.ExecuteAsync())
+                return true;
+        }
+    }
+
+    /// <summary>
+    ///     Adds the match server to the list of the manager which registered it, unless it is already there, and is tried again after any other change of the manager, so that a manager which registers again in the meantime keeps its new registration and lists the match server too.
+    /// </summary>
+    public static async Task AddMatchServerToItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
+    {
+        while (true)
+        {
+            // A Manager Is Registered Under The Host Account Of Its Match Servers
+            RedisValue serializedMatchServerManager = await distributedCacheStore.HashGetAsync(MatchServerManagersKey, matchServer.HostAccountName);
+
+            if (serializedMatchServerManager.IsNull)
+                return;
+
+            MatchServerManager? matchServerManager = JsonSerializer.Deserialize<MatchServerManager>(serializedMatchServerManager.ToString());
+
+            if (matchServerManager is null || matchServerManager.ID != matchServer.MatchServerManagerID || matchServerManager.MatchServerIDs.Add(matchServer.ID) is false)
+                return;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(MatchServerManagersKey, matchServer.HostAccountName, serializedMatchServerManager));
+
+            _ = transaction.HashSetAsync(MatchServerManagersKey, matchServer.HostAccountName, JsonSerializer.Serialize(matchServerManager));
+
+            if (await transaction.ExecuteAsync())
+                return;
+        }
+    }
+
+    private static async Task RemoveMatchServerFromItsManager(this IDatabase distributedCacheStore, MatchServer matchServer)
+    {
+        // Keep The Owning Manager's Child List Consistent By Removing This Server From It And Persisting The Change
+        // The Manager Is Left In Place Even When Its Last Server Is Removed, Because A Manager Legitimately Has No Servers While It Is Starting Up Or Respawning Them
+        // An Idle Manager With No Live Session Is Reaped Separately On Its Own Liveness
+        if (matchServer.MatchServerManagerID is not int matchServerManagerID)
+            return;
+
+        string matchServerField = ConstructMatchServerField(matchServer);
+
+        // The Change Is Written Only While No Registration Holds The Server ID, So That A Match Server Which Registered Again Under It In The Meantime Keeps Its Place In The List, And Is Tried Again After Any Other Change Of The Manager
+        while (await distributedCacheStore.HashExistsAsync(MatchServersKey, matchServerField) is false)
+        {
+            // A Manager Is Registered Under The Host Account Of Its Match Servers
+            RedisValue serializedMatchServerManager = await distributedCacheStore.HashGetAsync(MatchServerManagersKey, matchServer.HostAccountName);
+
+            if (serializedMatchServerManager.IsNull)
+                return;
+
+            MatchServerManager? matchServerManager = JsonSerializer.Deserialize<MatchServerManager>(serializedMatchServerManager.ToString());
+
+            if (matchServerManager is null || matchServerManager.ID != matchServerManagerID || matchServerManager.MatchServerIDs.Remove(matchServer.ID) is false)
+                return;
+
+            ITransaction transaction = distributedCacheStore.CreateTransaction();
+
+            transaction.AddCondition(Condition.HashEqual(MatchServerManagersKey, matchServer.HostAccountName, serializedMatchServerManager));
+            transaction.AddCondition(Condition.HashNotExists(MatchServersKey, matchServerField));
+
+            _ = transaction.HashSetAsync(MatchServerManagersKey, matchServer.HostAccountName, JsonSerializer.Serialize(matchServerManager));
+
+            if (await transaction.ExecuteAsync())
+                return;
+        }
+    }
+
+    private const string CopyOnWriteMastersKey = "COPY-ON-WRITE-MASTERS";
+
+    /// <summary>
+    ///     Stores the copy-on-write master (HON's "cowmaster") which a Linux match server manager forks its match servers from.
+    ///     A match server manager runs a single copy-on-write master, so the copy-on-write master is keyed by the host account name and replaces any previous one.
+    ///     Copy-on-write masters are stored apart from the match servers, so that no server list, matchmaking, or match server look-up ever finds one.
+    /// </summary>
+    public static async Task SetCopyOnWriteMaster(this IDatabase distributedCacheStore, CopyOnWriteMaster copyOnWriteMaster)
+    {
+        string serializedCopyOnWriteMaster = JsonSerializer.Serialize(copyOnWriteMaster);
+
+        await distributedCacheStore.HashSetAsync(CopyOnWriteMastersKey, [new HashEntry(copyOnWriteMaster.HostAccountName, serializedCopyOnWriteMaster)]);
+    }
+
+    /// <summary>
+    ///     Stores the copy-on-write master's changed registration, but only while the stored one still carries the session cookie with which it was read, so that a copy-on-write master which registered again in the meantime keeps its new registration, and one which shut down stays unregistered.
+    ///     Returns whether the changed registration was stored.
+    /// </summary>
+    public static async Task<bool> UpdateCopyOnWriteMasterRegistration(this IDatabase distributedCacheStore, CopyOnWriteMaster copyOnWriteMaster)
+        => await distributedCacheStore.UpdateRegistrationWhichCarriesSessionCookie(CopyOnWriteMastersKey, copyOnWriteMaster.HostAccountName, copyOnWriteMaster, registration => registration.Cookie);
+
+    public static async Task<List<CopyOnWriteMaster>> GetCopyOnWriteMasters(this IDatabase distributedCacheStore)
+    {
+        HashEntry[] serializedCopyOnWriteMasters = await distributedCacheStore.HashGetAllAsync(CopyOnWriteMastersKey);
+
+        List<CopyOnWriteMaster> copyOnWriteMasters = [.. serializedCopyOnWriteMasters
+            .Select(entry => JsonSerializer.Deserialize<CopyOnWriteMaster>(entry.Value.ToString())).OfType<CopyOnWriteMaster>()];
+
+        return copyOnWriteMasters;
+    }
+
+    public static async Task<CopyOnWriteMaster?> GetCopyOnWriteMasterBySessionCookie(this IDatabase distributedCacheStore, string sessionCookie)
+    {
+        List<CopyOnWriteMaster> copyOnWriteMasters = await distributedCacheStore.GetCopyOnWriteMasters();
+
+        CopyOnWriteMaster? copyOnWriteMaster = copyOnWriteMasters.SingleOrDefault(master => master.Cookie.Equals(sessionCookie));
+
+        return copyOnWriteMaster;
+    }
+
+    /// <summary>
+    ///     Removes the copy-on-write master of the host account, which happens once its heartbeat is stale, because it has no chat session to show that it is still running.
+    /// </summary>
+    public static async Task RemoveCopyOnWriteMaster(this IDatabase distributedCacheStore, string hostAccountName)
+        => await distributedCacheStore.HashDeleteAsync(CopyOnWriteMastersKey, hostAccountName);
+
+    /// <summary>
+    ///     Removes the copy-on-write master's registration, but only while it still carries the session cookie with which it was read, so that a copy-on-write master which registered again for the same host account in the meantime keeps its new registration.
+    /// </summary>
+    public static async Task<RegistrationRemoval> RemoveCopyOnWriteMasterRegistration(this IDatabase distributedCacheStore, CopyOnWriteMaster copyOnWriteMaster)
+        => await distributedCacheStore.RemoveRegistrationWhichCarriesSessionCookie<CopyOnWriteMaster>(CopyOnWriteMastersKey, copyOnWriteMaster.HostAccountName, copyOnWriteMaster.Cookie, registration => registration.Cookie);
+
+    internal static string ConstructMatchInformationKey(int matchID) => $@"MATCH-INFORMATION:[""{matchID}""]";
+
+    /// <summary>
+    ///     How long the match information of a match is kept once its match server has started its next match, which shows that the match has ended, or once the chat connection of its match server has closed, so that a leaver report which the match server sends again after a reconnection still finds the match.
+    ///     The registration of a match server which may be hosting is kept for as long without a chat connection, so that the match server can come back for as long as its match is known.
+    /// </summary>
+    public static readonly TimeSpan MatchInformationLifetimeAfterTheMatch = TimeSpan.FromHours(1);
 
     /// <summary>
     ///     Stores match information in the cache.
-    ///     This data is used for creating tentative matches and is removed once the associated tentative match is confirmed and materialises into a real match.
+    ///     The match information of a new match never expires, because a match has no time limit, and its kind must be known for every leaver report, however late in the match.
+    ///     It is removed once the statistics of the match have been stored, and it expires once the match server has started its next match, so that the match information of a match which never sends statistics does not outlive the server's next match.
+    ///     It also expires once the chat connection of the match server has closed, so that it does not outlive a match server which never comes back, but the match server's next accepted connection takes the expiry off the match information of its newest match, which may still be in progress.
+    ///     Storing it again, as every heartbeat of the match server does, keeps its expiry, if it has one.
     /// </summary>
     public static async Task SetMatchInformation(this IDatabase distributedCacheStore, MatchInformation matchInformation)
     {
         string serializedMatchInformation = JsonSerializer.Serialize(matchInformation);
 
-        // One Hour Is More Than Sufficient For Any Tentative Match To Materialise Into A Real Match; This Time Span Should Essentially Always Be Longer Than Any Possible/Realistic Queue Time
-        await distributedCacheStore.StringSetAsync(ConstructMatchInformationKey(matchInformation.MatchID), serializedMatchInformation, TimeSpan.FromHours(1));
+        await distributedCacheStore.StringSetAsync(ConstructMatchInformationKey(matchInformation.MatchID), serializedMatchInformation, Expiration.KeepTtl);
+    }
+
+    /// <summary>
+    ///     Makes the match information of every match which the match server has hosted expire, once <see cref="MatchInformationLifetimeAfterTheMatch"/> has passed, because a match server hosts one match at a time, so its next match shows that they have ended, and because a match server whose chat connection has closed may never come back to end them.
+    ///     Match information which already expires keeps its expiry, so that a later match never extends the life of an earlier one.
+    /// </summary>
+    public static async Task ExpireMatchInformationOfMatchServer(this IDatabase distributedCacheStore, int serverID)
+    {
+        foreach ((RedisKey key, _) in await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID))
+            await distributedCacheStore.KeyExpireAsync(key, MatchInformationLifetimeAfterTheMatch, ExpireWhen.HasNoExpiry);
+    }
+
+    /// <summary>
+    ///     Takes the expiry off the match information of the newest match which the match server has hosted, the only one which can still be in progress, because the match may have gone on while the chat connection of the match server was closed.
+    ///     The match information of its earlier matches keeps its expiry.
+    /// </summary>
+    public static async Task KeepMatchInformationOfNewestMatch(this IDatabase distributedCacheStore, int serverID)
+    {
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID);
+
+        if (entries.Count is 0)
+            return;
+
+        (RedisKey newestKey, _) = entries.MaxBy(entry => entry.MatchInformation.TimestampStarted);
+
+        await distributedCacheStore.KeyPersistAsync(newestKey);
     }
 
     /// <summary>
@@ -224,11 +468,21 @@ public static partial class DistributedCacheExtensions
     /// </summary>
     public static async Task<MatchInformation?> GetMatchInformationByMatchServerID(this IDatabase distributedCacheStore, int serverID)
     {
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = await distributedCacheStore.GetMatchInformationEntriesByMatchServerID(serverID);
+
+        return entries.Select(entry => entry.MatchInformation).OrderByDescending(match => match.TimestampStarted).FirstOrDefault();
+    }
+
+    /// <summary>
+    ///     Retrieves the match information of every match on the specified match server which is still in the distributed cache, each with its key.
+    /// </summary>
+    private static async Task<List<(RedisKey Key, MatchInformation MatchInformation)>> GetMatchInformationEntriesByMatchServerID(this IDatabase distributedCacheStore, int serverID)
+    {
         EndPoint endPoint = distributedCacheStore.Multiplexer.GetEndPoints().Single();
 
         IServer server = distributedCacheStore.Multiplexer.GetServer(endPoint);
 
-        List<MatchInformation> matches = [];
+        List<(RedisKey Key, MatchInformation MatchInformation)> entries = [];
 
         foreach (RedisKey key in server.Keys(pattern: "MATCH-INFORMATION:*"))
         {
@@ -240,12 +494,12 @@ public static partial class DistributedCacheExtensions
 
                 if (matchInformation is not null && matchInformation.ServerID == serverID)
                 {
-                    matches.Add(matchInformation);
+                    entries.Add((key, matchInformation));
                 }
             }
         }
 
-        return matches.OrderByDescending(match => match.TimestampStarted).FirstOrDefault();
+        return entries;
     }
 
     public static async Task<MatchInformation?> GetMatchInformationByMatchServerSessionCookie(this IDatabase distributedCacheStore, string sessionCookie)

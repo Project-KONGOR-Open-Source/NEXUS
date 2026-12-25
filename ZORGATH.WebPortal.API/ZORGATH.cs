@@ -7,8 +7,11 @@ public class ZORGATH
         // Create The Application Builder
         WebApplicationBuilder builder = WebApplication.CreateBuilder(arguments);
 
-        // Map User-Defined Configuration Section
-        builder.Services.Configure<OperationalConfiguration>(builder.Configuration.GetRequiredSection(OperationalConfiguration.ConfigurationSection));
+        // Map User-Defined Configuration Section, And Refuse To Start Without A JWT Signing Key, Which No Settings File Holds
+        builder.Services.AddOptions<OperationalConfiguration>()
+            .Bind(builder.Configuration.GetRequiredSection(OperationalConfiguration.ConfigurationSection))
+            .Validate(configuration => string.IsNullOrWhiteSpace(configuration.JWT.SigningKey) is false, @"JSON Web Token Signing Key Not Found (The Application Host Sets It At Startup)")
+            .ValidateOnStart();
 
         // Add Aspire Service Defaults
         builder.AddServiceDefaults();
@@ -43,6 +46,12 @@ public class ZORGATH
             options.AddMerrickInterceptors();
         });
 
+        // Add Distributed Cache, Which Holds The Message Of The Day's Events And The Announcement Board's Announcements; The Connection String Maps To The "distributed-cache" Resource Defined In ASPIRE.ApplicationHost
+        builder.AddRedisClient("DISTRIBUTED-CACHE");
+
+        // Register IDatabase From IConnectionMultiplexer
+        builder.Services.AddSingleton<IDatabase>(serviceProvider => serviceProvider.GetRequiredService<IConnectionMultiplexer>().GetDatabase());
+
         // Add Memory Cache Service
         builder.Services.AddMemoryCache();
 
@@ -50,24 +59,14 @@ public class ZORGATH
         builder.Services.AddRateLimiter(options =>
         {
             // Relaxed Limits For General API Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Relaxed, policy =>
-            {
-                policy.PermitLimit = 100;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 10;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
+            options.LimitRequests(requestsPerMinutePerClient: 100, requestsPerMinute: 5_000);
 
             // Strict Limits For Authentication And Other Sensitive Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Strict, policy =>
-            {
-                policy.PermitLimit = 5;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 0;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
+            options.AddClientPolicy(RateLimiterPolicies.Strict, requestsPerMinutePerClient: 5);
+
+            // The Web Portal Shows The Response's Text To The Visitor
+            options.OnRejected = async (context, cancellationToken) =>
+                await context.HttpContext.Response.WriteAsync("Too Many Requests; Please Wait A Minute And Try Again", cancellationToken);
         });
 
         // Add HTTP Request/Response Logging For Debugging In Development
@@ -85,8 +84,8 @@ public class ZORGATH
 
         // Set CORS Origins
         string[] corsOrigins = builder.Environment.IsDevelopment()
-            ? [ "https://localhost:5553",      "https://localhost:5554",  "http://localhost:5555", "https://localhost:5556",        "https://localhost:5557"    ]
-            : [ "https://database.kongor.net", "https://chat.kongor.net", "http://api.kongor.net", "https://portal.api.kongor.net", "https://portal.kongor.net" ];
+            ? [ "https://localhost:5553",      "https://localhost:5554",  "http://localhost:5555",  "https://localhost:5556",        "https://localhost:5557"    ]
+            : [ "https://database.kongor.net", "https://chat.kongor.net", "https://api.kongor.net", "https://portal.api.kongor.net", "https://portal.kongor.net" ];
 
         // Add CORS Policy To Allow Cross-Origin Requests
         builder.Services.AddCors(options =>
@@ -122,7 +121,7 @@ public class ZORGATH
                 // Configure JWT Validation Parameters
                 options.TokenValidationParameters = new TokenValidationParameters
                 {
-                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration.JWT.SigningKey)), // TODO: Put The Signing Key In A Secrets Vault
+                    IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(configuration.JWT.SigningKey)),
                     ValidateIssuerSigningKey = true,
                     ValidIssuer = configuration.JWT.Issuer,
                     ValidateIssuer = true,
@@ -211,24 +210,7 @@ public class ZORGATH
         }
 
         // Configure Forwarded Headers For Reverse Proxy Support
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            string proxy = Environment.GetEnvironmentVariable("INFRASTRUCTURE_GATEWAY") ?? throw new NullReferenceException("Infrastructure Gateway Is NULL");
-
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-
-            IPAddress[] proxyResolvedAddresses;
-
-            try { proxyResolvedAddresses = Dns.GetHostAddresses(proxy); }
-            catch (Exception exception) { throw new InvalidOperationException($@"Failed To Resolve Proxy Host ""{proxy}""", exception); }
-
-            foreach (IPAddress proxyResolvedAddress in proxyResolvedAddresses)
-                if (proxyResolvedAddress.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                    options.KnownProxies.Add(proxyResolvedAddress);
-
-            // Only Trust The Last Forwarded Header In The Chain
-            options.ForwardLimit = 1;
-        });
+        builder.Services.AddGatewayForwardedHeaders();
 
         // Build The Application
         WebApplication application = builder.Build();
@@ -275,8 +257,9 @@ public class ZORGATH
         // Enable Rate Limiting (Before Other Processing)
         application.UseRateLimiter();
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         // Automatically Redirect HTTP Requests To HTTPS
         application.UseHttpsRedirection();
@@ -316,8 +299,8 @@ public class ZORGATH
         // Map Aspire Default Health Check Endpoints
         application.MapDefaultEndpoints();
 
-        // Map MVC Controllers With Rate Limiting
-        application.MapControllers().RequireRateLimiting(RateLimiterPolicies.Relaxed);
+        // Map MVC Controllers
+        application.MapControllers();
 
         // Run The Application
         application.Run();

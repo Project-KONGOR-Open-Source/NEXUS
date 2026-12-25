@@ -1,0 +1,537 @@
+@attribute [Release("5.26.12.31", "2026-12-31")]
+
+<p>This is the first release of Heroes Of Newerth Version 5, and it follows Version 4.10.1. It changes how the game looks and sounds, what happens when somebody leaves a match, and how matches survive a problem on their match server.</p>
+
+<ReleaseSection Title="Highlights">
+    <ul>
+        <li><strong>A new look which you choose yourself.</strong> Nine ways to set the colours and the contrast, twelve visual styles, and finer shadows, water, lava, and metal.</li>
+        <li><strong>Vulkan.</strong> The game now draws with Vulkan on Windows and on Linux, and switches to another renderer automatically where Vulkan does not work.</li>
+        <li><strong>Clearer sound.</strong> The game plays at 48 kHz, and voice chat is clearer and has less delay.</li>
+        <li><strong>Replays keep working.</strong> Replays from Version 4.10.1 play in this version, and new releases no longer make your replays unplayable.</li>
+        <li><strong>Casual is back.</strong> Matchmaking offers Casual matches beside Normal ones again.</li>
+        <li><strong>Account levels and hero masteries.</strong> Your account level and the mastery levels of your heroes rise as you play, and the screen after a match shows by how much.</li>
+        <li><strong>New rules for leaving.</strong> A match lock brings you back to the match which you left, every leave counts, and players who are away are noticed sooner.</li>
+        <li><strong>More reliable matchmaking and reconnecting.</strong> Reconnecting to a match is more reliable, and players are released at once from a match which fails to start.</li>
+        <li><strong>A better game on Linux.</strong> With Vulkan, you get the same picture as on Windows, and the in-game browser works.</li>
+        <li><strong>Matches which survive a crash.</strong> When the match server manager or the match server launcher crashes, the matches on that machine continue.</li>
+        <li><strong>More for map makers.</strong> The map editor has exact commands, and is joined by a model viewer and a hero editor.</li>
+    </ul>
+</ReleaseSection>
+
+<ReleaseSection Title="Before You Start">
+    <ReleaseSection Title="For Players">
+        <ol>
+            <li><strong>Update the launcher.</strong> Start WILLOWMAKER, and accept the update to Version 3.0.0, which this version of the game needs. If you are new, download WILLOWMAKER from the <a href="/downloads">Downloads page</a>, and extract it into an empty directory.</li>
+            <li>
+                <strong>Copy what you want to keep.</strong> The game has a new user directory for your settings, replays, and logs, and does not move your files automatically. Copy what you need before you press "Play Heroes Of Newerth", and create the new directory if it is not there yet.
+                <ul>
+                    <li>On Windows, it is <code>HON</code> in your user profile, such as <code>C:\Users\&lt;name&gt;\HON</code>. It was <code>Heroes of Newerth x64</code> in your documents.</li>
+                    <li>On Linux, it is <code>.HON</code> in your home directory. It was <code>.Heroes of Newerth x64</code> or <code>.Heroes of Newerth</code> there.</li>
+                    <li>For your replays, copy the directory <code>client/replays</code> from the old place to the new one.</li>
+                    <li>For your settings and key bindings, copy the rest of the old <code>client</code> directory as well. Settings with a new default change to it once, and what you choose after that stays.</li>
+                </ul>
+            </li>
+            <li><strong>Press "Play Heroes Of Newerth".</strong> WILLOWMAKER then updates the game, or downloads all of it if you are new. The first start prepares the graphics for your computer, so the menus and the first load of each map take longer, and the first match can appear stuck for a few seconds while the new shaders recompile. Play a practice game before your first real match. Later starts are quick again.</li>
+            <li><strong>Keep your own mods and maps in <code>KONGOR/extensions</code></strong> in the game's directory. The launcher never touches what lies there, but it removes other files which do not belong to the game.</li>
+            <li><strong>If the game does not run smoothly,</strong> move the Graphics slider in the options, under Display, to High, Medium, or Low. The game now starts with its best settings.</li>
+            <li><strong>Check your system.</strong> The game runs on 64-bit Windows and 64-bit Linux, and macOS and 32-bit systems are no longer supported. On Linux, it needs OpenGL, X11 or XWayland, and the GNU C Library Version 2.35 or newer, which Ubuntu 22.04 and above have.</li>
+        </ol>
+    </ReleaseSection>
+
+    <ReleaseSection Title="For Match Server Hosts">
+        <ol>
+            <li><strong>Stop COMPEL, the match server launcher.</strong> Let the running matches finish, and press Ctrl+C. Do not close its window, because the match servers then keep running on Windows.</li>
+            <li>
+                <strong>Rename two settings in your <code>COMPEL.json</code>.</strong> COMPEL Version 3.0.0 ignores their old names without a message, which switches remote management off.
+                <ul>
+                    <li><code>ControlPlaneAuthenticationToken</code> is now <code>ManagementInterfaceAuthenticationToken</code>.</li>
+                    <li><code>ControlPlanePort</code> is now <code>ManagementInterfacePort</code>.</li>
+                </ul>
+            </li>
+            <li><strong>Start COMPEL in a terminal, and press U to update it to Version 3.0.0,</strong> which this version of the game needs. It keeps your settings, and then updates the match server automatically.</li>
+            <li><strong>Install what COMPEL lists</strong> at its first start, if anything is missing. On Windows, the match server needs a current Microsoft Visual C++ Redistributable (x64). On Linux, it needs the GNU C Library Version 2.35 or newer, the GCC runtime library, Ncurses, and Terminfo.</li>
+            <li><strong>Look for logs and replays in their new location:</strong> <code>HON</code> in the host account's profile on Windows, and <code>.HON</code> in the home directory on Linux. In it, <code>server</code> belongs to the match servers, and <code>server-manager</code> to the match server manager. Nothing is moved from the old location.</li>
+            <li><strong>On Linux, check <code>RuntimeArtefactsPath</code>.</strong> It was ignored before, and is followed now.</li>
+            <li><strong>If Windows Firewall asks about <code>hon.exe</code>, allow it.</strong> The match server's program has a new name, so a rule for the old one does not cover it. Your forwarded ports stay as they are.</li>
+        </ol>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Client">
+    <ReleaseSection Title="New Features">
+        <ReleaseSection Title="Graphics">
+            <p>The new settings are in the options, under Display, many of them on a new page, Effects. Each has a tip which says what it does. With OpenGL, and on very old graphics cards, most of them are hidden.</p>
+
+            <ul>
+                <li>
+                    <strong>Vulkan.</strong> Video Driver, under Video, chooses how the game draws. A change applies after a restart of the game.
+                    <ul>
+                        <li><strong>Vulkan</strong> (the default): the new renderer. It has every new effect, and needs a graphics driver which supports Vulkan Version 1.3.</li>
+                        <li><strong>DirectX 9</strong> (Windows only): the renderer which the game used until now. It has the new effects as well.</li>
+                        <li><strong>OpenGL</strong>: a fallback for graphics cards which can run neither. It has almost none of the new effects.</li>
+                    </ul>
+                    <p>Vulkan is new, and has been tested on only a few graphics cards so far. If it cannot start, the game restarts automatically with DirectX 9 on Windows, or with OpenGL on Linux, and tells you so. If you see a problem with Vulkan, please report it on <a href="https://discord.com/invite/N6pKzGDqUH" target="_blank">our Discord server</a> with the name of your graphics card, and choose another Video Driver until it is solved.</p>
+                </li>
+                <li>
+                    <strong>Tone Mapping.</strong> This drop-down under Effects sets the colours and the contrast of the whole game world. With any choice but Off, fire, spells, and other bright lights fade off smoothly instead of ending in flat patches of colour. The interface keeps its own colours.
+                    <ul>
+                        <li><strong>AgX Punchy</strong> (the default): strong, rich colours and clear contrast. Grass, armour, and spells stand out, and bright effects stay smooth.</li>
+                        <li><strong>AgX</strong>: the same without the extra colour and contrast. Soft, calm, and slightly pale, with gentle highlights.</li>
+                        <li><strong>ACES</strong>: the look of a modern film. Bright, with deep contrast, while fire and other strong lights burn towards white.</li>
+                        <li><strong>ACES Brightness Only</strong>: as bright and as rich in contrast as ACES, but every colour keeps its own tint, so fire stays orange instead of turning white.</li>
+                        <li><strong>PBR Neutral</strong>: vivid, saturated colours and deep shadows, with only the very brightest places softened.</li>
+                        <li><strong>Hable Filmic</strong>: a mild, classic film look. Close to the original, with slightly lifted shadows and soft highlights.</li>
+                        <li><strong>Tony McMapface</strong>: natural and restrained. Close to the original in ordinary light, while the brightest colours fade gently towards white.</li>
+                        <li><strong>Uchimura</strong>: clean and crisp. Bright highlights and vivid colours, with firm contrast.</li>
+                        <li><strong>Reinhard</strong>: the original colours, almost unchanged. It only holds back the brightest places.</li>
+                        <li><strong>Off</strong>: the original picture of the game, without tone mapping.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Visual Style.</strong> This drop-down under Effects changes the look of the game world on top of Tone Mapping. Health bars and the interface are not affected, no style shows more of what the Fog of War hides, and a unit which fades into stealth gets no outline.
+                    <ul>
+                        <li><strong>None</strong> (the default): the picture as it is.</li>
+                        <li><strong>Vibrant</strong>: lifts dull colours more than colours which are already strong, so the world looks livelier without looking garish.</li>
+                        <li><strong>Film Contrast</strong>: slightly darker shadows and slightly brighter lights, with the colours kept.</li>
+                        <li><strong>Bleach Bypass</strong>: harsh and washed out, with less colour and more contrast, as in a gritty war film.</li>
+                        <li><strong>Technicolor</strong>: the rich, warm colours of old three-strip colour film.</li>
+                        <li><strong>Storybook</strong>: a soft, warm illustration, with gentle steps of colour, light brown ink outlines, and a hint of paper.</li>
+                        <li><strong>Watercolour</strong>: pooled, bleeding paint on warm white paper, darker where two colours meet.</li>
+                        <li><strong>Comic</strong>: flat, bold colours, thick ink outlines, and halftone dots in the shadows.</li>
+                        <li><strong>Cel Shaded</strong>: the game's own picture, a little richer in colour, with thick, nearly black outlines.</li>
+                        <li><strong>Tilt Shift</strong>: makes the map look like a miniature, sharp across the middle of the screen and blurred above and below.</li>
+                        <li><strong>Silent Film</strong>: flickering black and white, with grain, faint scratches, and dark corners.</li>
+                        <li><strong>Underwater</strong>: a blue-green tint which deepens as you zoom out, a gentle waver, rippling sunlight on the ground, and rising bubbles. With OpenGL, only the bubbles show.</li>
+                        <li><strong>8-Bit</strong>: a retro look, with heroes, creeps, and buildings as flat figures which move in choppy steps, under the scan lines of an old television.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Light and glow,</strong> under Effects.
+                    <ul>
+                        <li><strong>Bloom</strong> is the glow around bright light. Wide, the default, glows only around things which are truly bright, such as fire and spells. Classic is the original bloom, which also lays a light haze over the whole world, and Off removes the glow.</li>
+                        <li><strong>Effect Brightness</strong> sets how brightly spells and fire shine, from 50% to 250%, with 150% as the default. Lower it to calm large team fights.</li>
+                        <li><strong>Exposure</strong> brightens or darkens the whole game world while Tone Mapping is on.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Shadows,</strong> under Advanced Options.
+                    <ul>
+                        <li><strong>Shadow Quality</strong> has a new highest step, Very High - 4096 px, which is the default.</li>
+                        <li><strong>Shadow Softness</strong> offers Sharp, Soft, and Softest (Contact Hardening). The last one is the default, and keeps a shadow crisp where it touches the ground and softer farther away.</li>
+                        <li><strong>Shadow Intensity</strong> sets how dark shadows are: 100% (the default), 75%, or 50%.</li>
+                        <li><strong>Shadow Distance</strong> sets how far from the camera shadows are drawn.</li>
+                        <li><strong>Contact Shadows</strong> adds the small shadows at the feet of heroes and around props. It is off by default.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Water, lava, and metal,</strong> under Advanced Options.
+                    <ul>
+                        <li><strong>Shader Quality</strong> has a new highest choice, High (Reflective Shine), which is the default. Metal armour, weapons, gold, and water catch the light with a realistic shine.</li>
+                        <li><strong>Lava</strong> offers Molten, the default, which is slow lava with a dark crust and glowing seams, and Classic, the lava as it was. With Molten, the pool of the Hellbourne fountain is matte, so that heroes in it are easy to see.</li>
+                        <li><strong>Water Depth</strong> makes shallow water clear and lets foam drift along the shore, and <strong>Water Caustics</strong> casts moving ribbons of sunlight onto the riverbed. Both are off by default, and need Shader Quality at High or above.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Shade, fog, and movement,</strong> under Effects.
+                    <ul>
+                        <li><strong>Ambient Occlusion</strong> adds soft shading where trees, buildings, and heroes touch the ground, from Faint (the default) to Strong.</li>
+                        <li><strong>Bounce Light</strong> lets sunlit ground tint the shade beside it. It is off by default.</li>
+                        <li><strong>Fog of War Edges</strong> draws the edge of the Fog of War as a soft gradient instead of a blocky one, and never shows more of what the fog hides. It is off by default.</li>
+                        <li><strong>Soft Particles</strong> fades smoke and fire where they meet the ground, instead of cutting a hard line through them. It is off by default.</li>
+                        <li><strong>Motion Blur</strong> blurs the game world along its movement, so that scrolling looks smoother. Subtle is the default, Strong looks like a film camera, and Off keeps every frame sharp. Health bars and the interface always stay sharp.</li>
+                        <li><strong>Sharpening</strong> is a slider which brings out fine detail, and it is on by default. Its type is FidelityFX CAS, the default, which avoids grain, or Simple, which is stronger.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Smoother edges,</strong> under Advanced Options. These can be combined with each other and with Anti-Aliasing.
+                    <ul>
+                        <li><strong>SMAA</strong> finds jagged edges in the finished picture and blends along them. It is off by default.</li>
+                        <li><strong>TAA</strong> blends each frame with the ones before it, for the steadiest edges and a slightly softer picture. It is off by default.</li>
+                        <li><strong>Smooth Tree Edges</strong> and <strong>Soft Foliage Edges</strong> smooth leaves and grass. Both are on by default, and the first one needs Anti-Aliasing.</li>
+                    </ul>
+                </li>
+                <li><strong>Scenery.</strong> Advanced Options also has Texture Sharpness, Full Model Detail, Foliage Distance, Terrain Blending, Terrain Variety, and Reflection Resolution. Vulkan draws distant ground a little softer than DirectX 9, and setting Texture Sharpness to Sharp compensates for this.</li>
+                <li><strong>Frame Rate Cap.</strong> This slider under Video sets the highest number of frames which the game draws in a second, from 30 to 1000, with 240 as the default. The game now stays within this limit, which it used to exceed.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Audio">
+            <ul>
+                <li><strong>48 kHz sound.</strong> The game plays its sound at 48 kHz, the rate which most sound cards and headsets use. Sound Quality has a new highest choice for it, High - 48 kHz, which is the default.</li>
+                <li><strong>Clearer voice chat.</strong> Voices are sent at 48 kHz instead of 16 kHz, and in much shorter packets, which reduces the delay. Short gaps caused by packet loss are concealed.</li>
+                <li>
+                    <strong>Two more settings on Windows.</strong> Linux already had them.
+                    <ul>
+                        <li><strong>Output System</strong> chooses how the game reaches your sound card: Autodetect (the default), WASAPI, DirectSound, or WinMM. If the game is silent or crackles, try another one.</li>
+                        <li><strong>Microphone Gain</strong> makes your voice louder or quieter for other players. The game no longer changes the microphone settings of Windows itself.</li>
+                    </ul>
+                </li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Interface">
+            <ul>
+                <li><strong>News on the home page.</strong> The project's news is back, as a row of picture cards which rotate automatically. A click on the middle card opens its article.</li>
+                <li><strong>Project KONGOR Announcement Board.</strong> The event window has become a board for announcements, with a tab for each one. It opens automatically after you log in when there is one which you have not read, and its button in the top bar opens it again.</li>
+                <li><strong>Links to the web portal.</strong> "Create Account" and "Reset Password" on the login screen open the right page of the web portal in your own browser. While a page is open in the in-game browser, Alt and Home together open the portal there.</li>
+                <li><strong>Interface Update Rate and Minimap Update Rate.</strong> Two sliders in the Interface options, under Miscellaneous, set how often the interface and the minimap are drawn in a match. The default for both is 60 times a second, where it was 20.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Matches And Replays">
+            <ul>
+                <li><strong>Replays keep playing after an update.</strong> Replays from Version 4.10.1 and from every release of Version 5 play in this version. A replay of any other version says which version it is from, and that it cannot play. The "Compatize" button has been removed, because it is no longer needed.</li>
+                <li><strong>A check before a replay plays.</strong> The game compares what the replay was made with to what you have, lists what is missing or has changed, and asks whether you want to continue.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Linux">
+            <ul>
+                <li><strong>The same graphics as on Windows.</strong> With Vulkan, Linux players get the same picture and nearly the same settings as on Windows, where many effects were missing with OpenGL.</li>
+                <li><strong>The in-game browser.</strong> It now works on Linux, so the news, the announcement board, and the other pages inside the game show there too. The animated background of the login screen plays as well.</li>
+                <li><strong>Crash reports.</strong> If the game crashes on Linux, it writes a crash report into your user directory, as it does on Windows.</li>
+            </ul>
+        </ReleaseSection>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ReleaseSection Title="Graphics">
+            <ul>
+                <li>
+                    <strong>The best settings by default.</strong> The game starts with its best settings instead of guessing them from the graphics card, and uses the highest level which your card supports. Compared with Version 4.10.1, these start higher:
+                    <ul>
+                        <li>Anti-Aliasing at the highest level of your graphics card, where it was off.</li>
+                        <li>Texture Filtering at Anisotropic 16x, where it was Trilinear.</li>
+                        <li>Shadow Quality and Water Quality at Very High, where they were at Medium and High.</li>
+                        <li>Reflections, Rim Lighting, and the Skybox on, where they were off.</li>
+                    </ul>
+                </li>
+                <li><strong>Vertical Sync is on by default.</strong> It stops the picture from tearing, and limits the frame rate to the refresh rate of your display. On Windows, Frame Queuing is on as well. If you want the shortest delay between mouse and screen, turn both off under Video.</li>
+                <li>
+                    <strong>The Graphics slider.</strong> Its levels now set the new effects too.
+                    <ul>
+                        <li><strong>Low</strong>: the original look, without the new effects and without shadows, for old computers.</li>
+                        <li><strong>Medium</strong>: AgX Punchy, wide bloom, sharpening, and Molten lava, with Medium shadows and no anti-aliasing.</li>
+                        <li><strong>High</strong>: adds Ambient Occlusion, Reflective Shine, soft High shadows, Motion Blur, reflections, and 4x anti-aliasing.</li>
+                        <li><strong>Ultra</strong> (the default): the settings with which the game starts. The effects which are off by default stay off here too.</li>
+                    </ul>
+                </li>
+                <li><strong>Weather Conditions.</strong> The setting moved from the Interface options to Effects, under Display, and gained Blood Rain, a dark red rain with splashes. Underwater is now a Visual Style.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Audio">
+            <ul>
+                <li><strong>Automatic switching of audio devices.</strong> While Playback Driver is set to Default Device, the game switches to the new device when you change the default device of your system, such as from speakers to a headset. It also remembers a device which you chose, and uses the default device while that one is unplugged.</li>
+                <li><strong>More sounds at once.</strong> Sound Channels starts at 256 instead of 128, so that sounds are less often dropped in large team fights.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Interface">
+            <ul>
+                <li><strong>Classic is the default game interface.</strong> The interface which you see during a match is Classic, where it was Razor. You can choose between Classic, Razor, and Sentinel in the Interface options, under Game Overlays.</li>
+                <li><strong>Release Notes.</strong> The changes of each version are now listed on this page of the web portal, and a button in the game's Release Notes window opens it. The change logs of older versions are still in that window, under History.</li>
+                <li><strong>An updated in-game browser.</strong> It displays modern web pages correctly, is more secure, and opens external links in your own browser.</li>
+                <li><strong>Languages.</strong> Multiple string tables have been updated. Texts which are not translated yet show in English.</li>
+                <li><strong>Latency and match IDs.</strong> The game says "Latency" where it said "Ping", and match IDs have ten digits everywhere.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Matches And Replays">
+            <ul>
+                <li>
+                    <strong>Simpler rules for leaving.</strong> The rules for getting a leave on your record are the same for everybody, and the game warns you of a leave only when you would get one. While the match is in progress, the match lock applies as well, which is described under Online Services.
+                    <ul>
+                        <li>Every player who is removed before a match ends gets a leave, also after a vote to kick.</li>
+                        <li>A match continues when a team has lost players, and leaving it still counts. The message that you may now leave freely has been removed. A team can concede instead.</li>
+                        <li>A team without any human players left concedes at once.</li>
+                        <li>Leaving a lobby before the match starts does not result in a penalty.</li>
+                    </ul>
+                </li>
+                <li>
+                    <strong>Away players are noticed sooner.</strong> After 30 seconds without a command, you get a yellow warning. A red countdown follows, and after a minute, you are marked as AFK and your team can vote to kick you. It used to take two and a half minutes.
+                    <ul>
+                        <li>Every command counts as activity, but moving the camera and selecting a unit do not.</li>
+                        <li>The timer is paused while your hero is dead, and while you load or are disconnected. A player who loads or is disconnected cannot be voted out.</li>
+                    </ul>
+                </li>
+                <li><strong>When everybody loses the connection.</strong> If all players of a match lose their connection at the same time and nobody reconnects, the match ends without a result and without leaves. If some reconnect, the match continues, and a player who cannot reconnect gets a leave only if they still had at least half of their time to reconnect.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Installation">
+            <ul>
+                <li><strong>A new kind of version number.</strong> Heroes Of Newerth is now Version 5, and the rest of a version's number is a date: the year, the month, and the day. The services accept only the current version of the game, and tell you which one is needed.</li>
+                <li><strong>Only the launcher updates the game.</strong> WILLOWMAKER checks every file whenever you press "Play Heroes Of Newerth", and replaces what is missing, damaged, or old, so this is also the way to repair the game. The game itself no longer does so.</li>
+                <li><strong>Crash reports stay on your computer.</strong> The report of the last crash stays in your user directory, with the log and the settings of that run, so that you can share it when you ask for help.</li>
+                <li><strong>A shorter program name.</strong> The game's program is now <code>hon.exe</code> on Windows, and <code>hon</code> on Linux, where there is no start script any more. If you made a shortcut to the old program yourself, create it again.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Linux">
+            <ul>
+                <li><strong>Full screen keeps your desktop resolution.</strong> The game no longer changes the resolution of your display. It covers the whole screen, and scales the resolution which you chose to it. Refresh Rate therefore offers only Automatic.</li>
+                <li><strong>Output System.</strong> The choices are Autodetect (the default), PulseAudio, which also covers PipeWire, ALSA, and JACK, which is new. OSS and OSSv4 have been removed.</li>
+            </ul>
+        </ReleaseSection>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ReleaseSection Title="Graphics">
+            <ul>
+                <li>Fixed the Apply button beside the Graphics slider, which had no effect.</li>
+                <li>Fixed the window of the game opening in the top left corner of the screen. It now opens in the middle of the display which you chose.</li>
+                <li>Fixed parts of some heroes, such as wings, turning white while they faded out with Shader Quality at Low.</li>
+                <li>Fixed two crashes: when the graphics card had no memory left for reflections or ripples on the water, and when a visual effect was missing one of its files.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Interface">
+            <ul>
+                <li>Fixed the player panel on the home screen staying empty for players who have not chosen an account icon.</li>
+                <li>Fixed the group panel drawing your own place as somebody else's when you are in a clan, and leaving out the picture of a player without an account icon.</li>
+                <li>Fixed the screen after a match covering the hero picking of your next match, not showing your custom account icon, and showing a wrong amount of account experience.</li>
+                <li>Fixed the first friend who goes offline not moving to the offline list.</li>
+                <li>Fixed the hero of the login screen showing twice for a moment when you log out.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Matches And Replays">
+            <ul>
+                <li><strong>Reconnecting to a match.</strong> Fixed the reconnect window showing a wrong time, and staying open after you were back in the match. You can now reconnect in every phase of hero picking.</li>
+                <li><strong>No more stuck players.</strong> Fixed players being held in the "match found" window or on the loading screen when a match failed to start, or when its match server refused it or was lost. They are now released, and can search again.</li>
+                <li><strong>The lobby opens at once.</strong> Fixed a wait before the lobby of a new match opened, because the match server asked a server which no longer exists.</li>
+                <li>Fixed practice games and replays not starting while another program, or a second game client, used the same port.</li>
+                <li>Fixed <code>/pingall</code> showing a tenth of the real packet loss.</li>
+            </ul>
+        </ReleaseSection>
+
+        <ReleaseSection Title="Linux">
+            <ul>
+                <li>Fixed a change of resolution sending you back to the login screen, and the picture not filling a window whose size had changed. A new resolution now applies at the next start of the game, as on Windows.</li>
+                <li>Fixed the game closing on Wayland desktops when it went to full screen at another resolution than that of the desktop.</li>
+                <li>Fixed the game closing at the start when the graphics driver refused Vertical Sync.</li>
+            </ul>
+        </ReleaseSection>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Client Launcher">
+    <p>The client launcher, WILLOWMAKER, goes from Version 2.2.0 to Version 3.0.0.</p>
+
+    <ReleaseSection Title="New Features">
+        <ul>
+            <li><strong>A check for what the game needs.</strong> Before it starts the game or the map editor, WILLOWMAKER checks that your computer has everything they need. If something is missing, a window says what it is, why the game needs it, and how to install it. Without the launcher, run <code>hon_check.exe</code> on Windows or <code>hon_check</code> on Linux.</li>
+            <li><strong>User Portal.</strong> A third drop-down sets the website which "Create Account" and "Reset Password" open. With the official services, there is nothing to change. For a self-hosted instance, enter the address of its own portal, or leave it blank.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ul>
+            <li><strong>HTTPS for self-hosted instances.</strong> If you play on a self-hosted instance, you can put <code>https://</code> in front of the address of its master server. Without it, the game uses plain HTTP, as before.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ul>
+            <li>Fixed the launcher staying open on Linux after it had started the game.</li>
+            <li>Fixed programs which come with the game not being allowed to run on Linux after an update.</li>
+            <li>Fixed the launcher failing to update itself on Windows when the path of its directory, or the name of the Windows user, had an apostrophe in it.</li>
+            <li>Fixed the launcher sometimes refusing to run after its first download had been interrupted. It now continues the download at the next start.</li>
+        </ul>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Online Services">
+    <ReleaseSection Title="New Features">
+        <ul>
+            <li>
+                <strong>Match Lock.</strong> If you leave a matchmaking match against other players while it is in progress, you cannot play another game for as long as the match keeps your place. Every attempt to play brings you back into it. The match lock ends with the match at the latest.
+                <ul>
+                    <li>It applies to all of your accounts. On another account, a message names the one which is in the match.</li>
+                    <li>You can return from another computer as well, for example after yours has failed. If the game still runs on the first one, close it there.</li>
+                    <li>While a member of your group has a match lock, the group cannot search for a match, and everybody in it is told why.</li>
+                </ul>
+            </li>
+            <li><strong>Casual matches are back.</strong> Matchmaking on the Forests of Caldavar offers Casual beside Normal again. Casual matches have faster experience gain and reduced death penalties. They have a rating, a rank, and statistics of their own, which the statistics pages show as "Season Casual".</li>
+            <li>
+                <strong>Account levels.</strong> Your account level now rises as you play, and the screen after a match shows by how much. The more experience your hero earns in a match, the more account experience you earn.
+                <ul>
+                    <li>Normal matches on the Forests of Caldavar give the full amount of account experience, and Casual and Mid Wars matches give half of it.</li>
+                    <li>Rift Wars, public games, and matches against bots do not increase your account experience.</li>
+                    <li>The level belongs to you, and is the same on all of your accounts.</li>
+                </ul>
+            </li>
+            <li>
+                <strong>Hero masteries.</strong> Every hero has a mastery level of its own, up to level 15, which rises as you play matches with that hero. The hero picker and the screen after a match show it. The higher your hero's level in a match, the more mastery experience you earn.
+                <ul>
+                    <li>Normal matches on the Forests of Caldavar give the full amount of mastery experience, and Casual and Mid Wars matches give half of it. Rift Wars, public games, and matches against bots do not increase your mastery experience.</li>
+                    <li>Every mastery level has a reward, such as an account icon of the hero, a discount coupon for one of the hero's avatars, silver coins, Plinko tickets, or a cosmetic upgrade for the hero.</li>
+                    <li>The mastery levels of all your heroes add up to your overall mastery level, which has rewards of its own. You claim them in your profile, under Mastery.</li>
+                    <li>Every hero at level 15 adds bonus mastery experience to your matches with other heroes.</li>
+                    <li>After a match, a Mastery Boost doubles the mastery experience which you earned in it, and a Super Mastery Boost takes the hero to the next mastery level.</li>
+                </ul>
+            </li>
+            <li><strong>Brazil.</strong> It can now be chosen as a region on every matchmaking map.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ul>
+            <li><strong>HTTPS.</strong> The game, both launchers, and the match servers now reach the official services over HTTPS, so your login is encrypted.</li>
+            <li><strong>Details of your computer.</strong> The login now sends the same details on Linux as on Windows: the address of the network adapter, the operating system, the processor, the graphics card, and the amount of memory. They are kept with your account.</li>
+            <li><strong>One login at a time.</strong> Logging in on another computer logs you out on the first one, which now says so. A game in progress there continues.</li>
+            <li><strong>Ranks.</strong> Your rank for the season shows only once your placement matches are done, and it is the same everywhere: in your statistics, in a group, and after a match. Immortal players see their real position on the leaderboard, where everybody was shown as number 1.</li>
+            <li><strong>Groups are told why they cannot search.</strong> The reason comes before anything loads, and names the member who is still in a game or has a match lock.</li>
+            <li><strong>Match history.</strong> It lists only the matches of the kind which you have chosen.</li>
+            <li><strong>Clans always have a leader.</strong> When a clan's leader leaves, another member takes over. When the last member leaves, the clan's name and tag can be used again.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ul>
+            <li><strong>Matchmaking.</strong> Fixed players not being sent to a match which had been found for them, because their connection dropped or their group changed at that moment. If a player leaves on purpose at that moment, the match is cancelled for everybody after a short wait. Fixed "No Servers Found" appearing while a match server was still being looked for.</li>
+            <li>
+                <strong>Groups.</strong> Fixed several faults with groups:
+                <ul>
+                    <li>a group not being able to search again after it had played a match;</li>
+                    <li>a player joining a group which was loading or searching, which left everybody waiting on the loading screen;</li>
+                    <li>nothing happening when you accepted an invitation to a group which no longer existed;</li>
+                    <li>a player losing their group when they could not join another one, or being taken out of the next group after leaving one;</li>
+                    <li>a group staying on the screen after you had left it, and "Group Disbanded" appearing when it was not.</li>
+                </ul>
+            </li>
+            <li><strong>Clans.</strong> Fixed new members not seeing which clan they had joined, or who is in it, until the next login. Fixed a changed clan tag not being shown to others until they logged in again, a clan being created twice, and messages to the clan reaching players who had left it.</li>
+            <li><strong>Friends.</strong> Fixed friends being added or removed for only one of the two players, and changes to the list not taking effect until the next login.</li>
+            <li><strong>Chat channels.</strong> Fixed players being listed twice, once with and once without their clan tag, clan tags disappearing, and the list of members being out of date for a player who had just joined.</li>
+            <li><strong>Statistics and coins.</strong> Fixed statistics being lost or miscounted when two reports arrived at the same moment, and the coins for a match not fitting the size of your group.</li>
+        </ul>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Match Server">
+    <ReleaseSection Title="New Features">
+        <ul>
+            <li><strong>Matches survive a crash of the match server manager.</strong> The match servers continue to run, a new match server manager reconnects to them a few seconds later, and players who lose their connection can still rejoin. Before, a crash ended every match on the machine.</li>
+            <li>
+                <strong>Commands for running match servers on Linux.</strong> <code>console.sh</code>, in the installation directory, reaches the match server manager and every match server while they run. It needs <code>socat</code>, and must be run by the user who runs COMPEL.
+                <ul>
+                    <li><code>console.sh</code> lists the consoles which are open.</li>
+                    <li><code>console.sh &lt;console&gt;</code> follows one console and sends what you type, until you press Ctrl+D.</li>
+                    <li><code>console.sh &lt;console&gt; &lt;command&gt;</code> sends one command and shows its response.</li>
+                </ul>
+            </li>
+            <li>
+                <strong>Letting matches finish before a stop.</strong> The match server manager's console has clearer commands for closing match servers without ending their matches.
+                <ul>
+                    <li><code>ManagerDrainMatchServers</code> closes idle match servers at once, and each other one when its match ends. It replaces <code>ManagerStartReset</code>.</li>
+                    <li><code>ManagerDrainMatchServersAndShutDown</code> does the same, and then ends the match server manager, which COMPEL starts again. It replaces <code>ManagerStartShutdown</code>.</li>
+                    <li><code>ManagerCancelMatchServerDrain</code> is new. It cancels the drain, and starts the closed match servers again.</li>
+                </ul>
+            </li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ul>
+            <li><strong>The operating system assigns the processors.</strong> Match servers are no longer each bound to one processor. If you start COMPEL with a limit, by <code>taskset</code> on Linux or <code>start /affinity</code> on Windows, every match server keeps to it.</li>
+            <li><strong>Clearer logs.</strong> Each match server has a log of its own for every start, on Windows too, so a restart no longer overwrites the log of a crash. Passwords are hidden, and the reason is shown when the online services refuse a match server. A crash on Linux now leaves a crash report, as on Windows.</li>
+            <li><strong>Fewer programs.</strong> The match server's program is now <code>hon.exe</code> on Windows and <code>hon</code> on Linux. The old updater, crash uploader, and proxy programs have been removed, and so have the 32-bit programs on Linux.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ul>
+            <li><strong>Joining match servers on Linux.</strong> Fixed players being unable to join match servers on Linux while COMPEL's proxy was on, which is its default.</li>
+            <li>Fixed match servers not coming back after their first match on Linux, and crashed ones not being replaced while COMPEL's proxy was on.</li>
+            <li>Fixed a match server which lost its connection to the online services for a moment being locked out for minutes. It can now reconnect, finish its match, and have the result recorded.</li>
+            <li>Fixed match servers being treated as crashed on Linux machines which had been running for a long time, and a restarted match server manager waiting for about a minute until its port was free.</li>
+            <li>Fixed a match server or a match server manager continuing to run when it could not open its port. It now ends, and COMPEL names the port.</li>
+        </ul>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Match Server Launcher">
+    <p>The match server launcher, COMPEL, goes from Version 2.1.0 to Version 3.0.0.</p>
+
+    <ReleaseSection Title="New Features">
+        <ul>
+            <li><strong>COMPEL starts again after a crash.</strong> It restarts in the same window within seconds, and reconnects to the match servers which are still running, so no match ends. COMPEL therefore appears as two processes.</li>
+            <li><strong>The <code>MasterServer</code> setting.</strong> It says where COMPEL and its match servers find the master server. The default is <code>https://api.kongor.net</code>, the official master server, so there is nothing to add. To run match servers for a self-hosted instance, set it to the address of its master server, with <code>https://</code> in front of it if the instance uses HTTPS.</li>
+            <li><strong>A check for what the match server needs.</strong> Before it first starts the match server manager, COMPEL checks that everything is installed. If something is missing, COMPEL names it, says how to install it, and does not start the match server manager.</li>
+            <li><strong>Several installations on one machine.</strong> One user can run several installations, each from its own directory, and stopping one leaves the matches of the others alone. Each needs its own host account, <code>PortRangeOffset</code>, <code>ManagementInterfacePort</code>, and <code>RuntimeArtefactsPath</code>, and the offset must be larger than the first installation's <code>Instances</code>.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ul>
+            <li>
+                <strong>Settings.</strong> A setting which is missing from your <code>COMPEL.json</code> uses its default. An update keeps your own file. The one in the download of COMPEL Version 3.0.0 has all of the settings, each with its description.
+                <ul>
+                    <li><code>Gateway</code> is only the address at which players reach your match servers. Before, <code>localhost</code> also meant a local master server, which <code>MasterServer</code> now names.</li>
+                    <li><code>RuntimeArtefactsPath</code>, the place of logs and replays, works on Linux as well.</li>
+                    <li><code>PortRangeOffset</code> also moves the match server manager's own port, which needs no forwarding.</li>
+                    <li><code>Password</code> and <code>ServerNamePrefix</code> may contain spaces, quotation marks, and other special characters.</li>
+                </ul>
+            </li>
+            <li><strong>An orderly stop.</strong> Ctrl+C, Ctrl+Break, or a stop signal closes everything in order, and COMPEL waits until the replays are written. Matches in progress still end, and nobody gets a leave for it. Closing the window ends everything within seconds, so a replay may be cut short.</li>
+            <li><strong>No update while matches are running.</strong> If match servers are still running when COMPEL starts again after a crash, it changes no files. The update follows at your next stop and start.</li>
+            <li><strong>Waiting for the master server.</strong> When the master server cannot be reached, COMPEL waits and tries again instead of closing.</li>
+            <li><strong>COMPEL's terminal on Linux.</strong> It shows only COMPEL's own lines, and <code>console.sh</code> reaches everything else. The end of the terminal session still stops every match, so run COMPEL in <code>tmux</code> or as a service.</li>
+            <li><strong>Any directory on Windows.</strong> COMPEL runs from any path. Before, the path had to contain a space.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ul>
+            <li>Fixed returning players and spectators being refused when many connections came from one shared local or relay address.</li>
+            <li>Fixed match servers running on after COMPEL's window was closed on Windows.</li>
+            <li>Fixed COMPEL starting the match server manager again and again without saying why it had ended.</li>
+            <li>Fixed COMPEL sometimes refusing to run after its first download had been interrupted. It now continues the download at the next start.</li>
+        </ul>
+    </ReleaseSection>
+</ReleaseSection>
+
+<ReleaseSection Title="Modding">
+    <ReleaseSection Title="New Features">
+        <ul>
+            <li>
+                <strong>Exact map editing with commands.</strong> The map editor's console has more than 30 new commands which read and change a map by exact values, where the mouse is not exact enough. <code>MapHelp</code> lists all of them, and every edit can be undone.
+                <ul>
+                    <li>Place, move, turn, scale, and delete entities, and set each of their fields.</li>
+                    <li>Set the height of the ground, the cliffs, and the textures of single tiles.</li>
+                    <li>Set the borders of the camera, and take a picture of the map without the editor's interface.</li>
+                    <li>List what a map can hold, such as entity types, models, textures, trees, sounds, and effects.</li>
+                </ul>
+            </li>
+            <li><strong>Change lists.</strong> <code>MapApplyEdits</code> applies a whole text file of map edits as one step. If one line fails, nothing changes, and one undo takes everything back.</li>
+            <li><strong>Scripts can control the map editor.</strong> Scripts and other programs on your own computer can send commands to the map editor and read its responses, when the launcher starts it or when you start it with <code>-controlplane</code>. A PowerShell module for this lies in the <code>tools</code> directory of the game client. Nobody can reach the map editor over the network.</li>
+            <li>
+                <strong>Model viewer and hero editor.</strong> Two tools join the map editor in the <code>tools</code> directory, on Windows and on Linux.
+                <ul>
+                    <li>The model viewer shows the game's models, plays their animations and effects, and changes the light on them.</li>
+                    <li>The hero editor writes the values of every hero, ability, and item into text files which you can read. It does not change them.</li>
+                </ul>
+            </li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Updates">
+        <ul>
+            <li><strong><code>KONGOR/extensions</code> is the place for everything you add:</strong> mods, maps, and bots. What lies there comes before the game's own files. It now also works on match servers, and when the game is started without the launcher.</li>
+            <li><strong>Your own maps are kept.</strong> The map editor saves your maps with <code>map_</code> in front of their names, so they never replace the maps of the game, and the launcher no longer deletes them. When a map is finished, move it to <code>KONGOR/extensions/maps</code>, and take <code>map_</code> off its name.</li>
+            <li><strong>The map editor has moved.</strong> It starts from the launcher, or with <code>tools/map_editor.exe</code> on Windows and <code>tools/map_editor</code> on Linux. Its settings are in <code>map-editor</code> in your user directory, where they were in <code>editor</code>.</li>
+            <li><strong>The same map on Windows and Linux.</strong> A map which is saved on Linux is exactly the same as one saved on Windows.</li>
+        </ul>
+    </ReleaseSection>
+
+    <ReleaseSection Title="Bug Fixes">
+        <ul>
+            <li>Fixed the ground changing its height a little whenever a map was saved.</li>
+            <li>Fixed a new map taking over settings from the map which was open before it, and losing its number of players when it was saved.</li>
+            <li>Fixed a failed save damaging your map, for example when the disk was full.</li>
+            <li>Fixed the map editor showing something different from the saved map: light and grass after a change of the ground, fog and water after a change of an entity's type, and the skin and the grid position of a new entity.</li>
+            <li>Fixed the map editor crashing when you opened a file as a tree definition which was not one.</li>
+        </ul>
+    </ReleaseSection>
+</ReleaseSection>

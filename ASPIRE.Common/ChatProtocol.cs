@@ -276,6 +276,7 @@ public static class ChatProtocol
         public const ushort NET_CHAT_GS_REMOTE_COMMAND                     = 0x1504; // Execute A Command On The Match Server
         public const ushort NET_CHAT_GS_OPTIONS                            = 0x1505; // Options To Set CVARs
         public const ushort NET_CHAT_GS_DYNAMIC_PRODUCTS                   = 0x1506;
+        public const ushort NET_CHAT_GS_LEAVER_RECORDED                    = 0x1507; // Acknowledge That A Reported Leaver Was Handled, So That The Match Server Does Not Send The Report Again After Its Next Reconnection To The Chat Server
     }
 
     public static class ServerManagerToChatServer
@@ -417,7 +418,9 @@ public static class ChatProtocol
         TMMFTJR_BANNED,             // The Account Is Banned From Matchmaking
         TMMFTJR_LOBBY_FULL,
         TMMFTJR_WRONG_PASSWORD,
-        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE
+        TMMFTJR_CAMPAIGN_NOT_ELIGIBLE,
+        TMMFTJR_MATCH_LOCK,         // The User Is Locked To A Match In Progress
+        TMMFTJR_GROUP_DISBANDED     // The Matchmaking Group Does Not Exist Any More
     };
 
     public enum ScheduledMatchUpdateType
@@ -449,7 +452,7 @@ public static class ChatProtocol
 
         /// <summary>
         ///     Server is running and ready but has no active match.
-        ///     World is either not loaded, or loaded but has zero connected clients.
+        ///     World is not loaded, and no client is connected or still connecting; a loaded world is ACTIVE, even with zero connected clients.
         ///     Server is listening and can accept connections.
         ///     Expected state for "CowMaster" (Copy-on-Write master) servers.
         ///     Can transition to ACTIVE when clients connect.
@@ -465,7 +468,7 @@ public static class ChatProtocol
 
         /// <summary>
         ///     Server has an active match session running.
-        ///     Either the world is loaded with connected clients, or clients are in the lobby.
+        ///     Either the world is loaded, even with zero connected clients, or clients are connected or still connecting while the world is not loaded.
         ///     Match may or may not have started (m_bMatchStarted distinguishes between "lobby" and "active" in HTTP responses).
         ///     Normal operational state during gameplay.
         /// </summary>

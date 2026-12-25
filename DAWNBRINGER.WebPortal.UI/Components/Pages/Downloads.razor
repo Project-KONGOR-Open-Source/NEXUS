@@ -1,5 +1,7 @@
 @page "/downloads"
 
+@inject LauncherReleaseService LauncherReleaseService
+
 <PageTitle>Downloads - Project KONGOR</PageTitle>
 
 <MudContainer MaxWidth="MaxWidth.Large" Class="px-4 px-sm-6 pt-8">
@@ -8,92 +10,129 @@
     <MudStack AlignItems="AlignItems.Center" Spacing="2" Class="mb-6 animate-fade-in">
         <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
             <MudIcon Icon="@Icons.Material.Filled.Download" Size="Size.Large" Color="Color.Primary" />
-            <MudText Typo="Typo.h4" Class="section-header">Downloads</MudText>
+            <MudText Typo="Typo.h4" HtmlTag="h1" Class="section-header">Downloads</MudText>
         </MudStack>
-        <MudText Typo="Typo.body1" Align="Align.Center" Color="Color.Secondary" Style="max-width: 600px;">
-            Everything you need to play Heroes Of Newerth or host your own match servers.
-            Choose the tools and distributions for your platform.
-        </MudText>
     </MudStack>
 
-    @* Launcher Section *@
-    <MudCard Class="glass-card pa-6 mb-6 animate-fade-in-delay-1" Elevation="0">
-        <MudCardContent>
-            <MudStack Spacing="2">
-                <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                    <MudIcon Icon="@Icons.Material.Filled.RocketLaunch" Size="Size.Medium" Color="Color.Primary" />
-                    <MudText Typo="Typo.h5">Launcher</MudText>
-                </MudStack>
-                <MudText Typo="Typo.body1">
-                    Lightweight tools for launching the game client or match server. The launcher handles updates,
-                    configuration, and starting the application. Requires the corresponding distribution to be installed.
-                </MudText>
-            </MudStack>
-        </MudCardContent>
-        <MudCardActions Class="gap-2">
-            <MudButton Href="https://github.com/Project-KONGOR-Open-Source/WILLOWMAKER/releases/latest" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Material.Filled.SportsEsports">
-                Game Client Launcher
-            </MudButton>
-            <MudButton Href="https://github.com/Project-KONGOR-Open-Source/COMPEL/releases/latest" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Material.Filled.Dns">
-                Match Server Launcher
-            </MudButton>
-        </MudCardActions>
-    </MudCard>
+    @* Launchers By Platform *@
+    <MudGrid Spacing="4" Class="animate-fade-in-delay-1">
+        @foreach (Platform platform in Platforms)
+        {
+            <MudItem xs="12" md="6">
+                <MudCard Class="glass-card pa-4" Elevation="0" Style="height: 100%;">
+                    <MudCardContent>
+                        <MudStack Spacing="4">
+                            <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                <MudIcon Icon="@platform.Icon" Size="Size.Large" Color="Color.Primary" />
+                                <MudText Typo="Typo.h5" HtmlTag="h2">@platform.Name</MudText>
+                            </MudStack>
+
+                            @foreach (Launcher launcher in Launchers)
+                            {
+                                LauncherRelease? release = Releases.GetValueOrDefault(launcher.Name);
+
+                                LauncherDownload download = LauncherDownload.Choose(launcher.Name, release, platform.Identifier, "x64");
+                                LauncherDownload downloadForARM64 = LauncherDownload.Choose(launcher.Name, release, platform.Identifier, "arm64");
+
+                                <MudStack Spacing="1" Class="glass-card-inner rounded pa-4">
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
+                                        <MudIcon Icon="@launcher.Icon" Size="Size.Medium" Color="Color.Primary" />
+                                        <MudText Typo="Typo.h6" HtmlTag="h3">@launcher.Title</MudText>
+                                    </MudStack>
+                                    <MudText Typo="Typo.body2">@launcher.Description</MudText>
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        @(release is null ? launcher.Name : $"{launcher.Name} Version {release.Version}")
+                                    </MudText>
+                                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="4" Class="mt-2 flex-wrap">
+                                        <MudButton Href="@download.URL" Target="@GetTarget(download)" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button"
+                                                   StartIcon="@Icons.Material.Filled.Download" aria-label="@GetLabel($"Download {launcher.Name} For {platform.Name}", download)">
+                                            @GetLabel("Download", download)
+                                        </MudButton>
+                                        <MudLink Href="@downloadForARM64.URL" Target="@GetTarget(downloadForARM64)" Typo="Typo.body2"
+                                                 aria-label="@GetLabel($"ARM64: Download {launcher.Name} For {platform.Name}", downloadForARM64)">
+                                            @GetLabel("ARM64", downloadForARM64)
+                                        </MudLink>
+                                    </MudStack>
+                                </MudStack>
+                            }
+                        </MudStack>
+                    </MudCardContent>
+                </MudCard>
+            </MudItem>
+        }
+    </MudGrid>
 
     <hr class="section-divider" />
 
-    @* Distributions Row *@
+    @* First Steps *@
     <MudGrid Spacing="4" Class="animate-fade-in-delay-2">
-        @* Game Client Distribution *@
         <MudItem xs="12" md="6">
             <MudCard Class="glass-card pa-4" Elevation="0" Style="height: 100%;">
                 <MudCardContent>
-                    <MudStack Spacing="2">
-                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                            <MudIcon Icon="@Icons.Material.Filled.SportsEsports" Size="Size.Medium" Color="Color.Primary" />
-                            <MudText Typo="Typo.h5">Game Client Distribution</MudText>
-                        </MudStack>
-                        <MudText Typo="Typo.body1">
-                            The complete game client files required to play Heroes Of Newerth.
-                            Download the distribution for your operating system.
-                        </MudText>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+                        <MudIcon Icon="@Icons.Material.Filled.SportsEsports" Size="Size.Medium" Color="Color.Primary" />
+                        <MudText Typo="Typo.h5" HtmlTag="h2">How To Start Playing</MudText>
                     </MudStack>
+                    <ol class="steps">
+                        <li>If you do not have an account yet, <MudLink Href="/email/register">register</MudLink> with your email address, and create one with the link which you are sent.</li>
+                        <li>Download the client launcher, and extract it into an empty directory.</li>
+                        <li>Start WILLOWMAKER, and press "Play Heroes Of Newerth". It downloads the game, and then starts it.</li>
+                    </ol>
                 </MudCardContent>
-                <MudCardActions Class="flex-wrap gap-2">
-                    <MudButton Href="https://drive.proton.me/urls/TGJHBP4QV0#EZhpvXMk2YFB" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Custom.Brands.MicrosoftWindows" Size="Size.Small">
-                        Windows
-                    </MudButton>
-                    <MudButton Href="https://drive.proton.me/urls/WF9BS2PCHC#55DTLzEbSM7b" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Custom.Brands.Linux" Size="Size.Small">
-                        Linux
-                    </MudButton>
-                    <MudButton Href="https://drive.proton.me/urls/95EWAJN9HW#IQnQkLNEmPwu" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Custom.Brands.Apple" Size="Size.Small">
-                        macOS
-                    </MudButton>
-                </MudCardActions>
             </MudCard>
         </MudItem>
 
-        @* Match Server Distribution *@
         <MudItem xs="12" md="6">
             <MudCard Class="glass-card pa-4" Elevation="0" Style="height: 100%;">
                 <MudCardContent>
-                    <MudStack Spacing="2">
-                        <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2">
-                            <MudIcon Icon="@Icons.Material.Filled.Dns" Size="Size.Medium" Color="Color.Primary" />
-                            <MudText Typo="Typo.h5">Match Server Distribution</MudText>
-                        </MudStack>
-                        <MudText Typo="Typo.body1">
-                            The complete match server files required to host game servers.
-                            Download the distribution for your operating system.
-                        </MudText>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+                        <MudIcon Icon="@Icons.Material.Filled.Dns" Size="Size.Medium" Color="Color.Primary" />
+                        <MudText Typo="Typo.h5" HtmlTag="h2">How To Host Match Servers</MudText>
                     </MudStack>
+                    <ol class="steps">
+                        <li>Ask an administrator for an authorisation token, and add a host account with it in your <MudLink Href="/account/tools">account tools</MudLink>.</li>
+                        <li>Download the match server launcher, and extract it into an empty directory.</li>
+                        <li>Enter the user name and the password of the host account in <code>COMPEL.json</code>, which lies beside the launcher and describes each of its settings.</li>
+                        <li>Start COMPEL. It downloads the match server, and then runs your match servers.</li>
+                        <li>Let players reach the <MudLink Href="@($"{KnowledgeBase}/compel#ports")" Target="_blank">ports</MudLink> of your match servers from the internet.</li>
+                    </ol>
+                </MudCardContent>
+            </MudCard>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudCard Class="glass-card pa-4" Elevation="0" Style="height: 100%;">
+                <MudCardContent>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+                        <MudIcon Icon="@Icons.Material.Filled.FactCheck" Size="Size.Medium" Color="Color.Primary" />
+                        <MudText Typo="Typo.h5" HtmlTag="h2">What You Need</MudText>
+                    </MudStack>
+                    <ul class="steps">
+                        <li>A computer with 64-bit Windows or 64-bit Linux. The launchers themselves need nothing else to be installed.</li>
+                        <li>Before it starts the game or the match servers, each launcher checks that your system has everything they need. If something is missing, it names it, and says how to install it.</li>
+                        <li>An empty directory for each launcher, which it then fills with the files it downloads. A launcher does not run next to anything else, such as your downloads, and it removes files which are not part of its installation, so keep your own files somewhere else.</li>
+                    </ul>
+                </MudCardContent>
+            </MudCard>
+        </MudItem>
+
+        <MudItem xs="12" md="6">
+            <MudCard Class="glass-card pa-4" Elevation="0" Style="height: 100%;">
+                <MudCardContent>
+                    <MudStack Row="true" AlignItems="AlignItems.Center" Spacing="2" Class="mb-4">
+                        <MudIcon Icon="@Icons.Material.Filled.MenuBook" Size="Size.Medium" Color="Color.Primary" />
+                        <MudText Typo="Typo.h5" HtmlTag="h2">Read More</MudText>
+                    </MudStack>
+                    <MudText Typo="Typo.body1">
+                        The guides describe each launcher and its settings.
+                    </MudText>
                 </MudCardContent>
                 <MudCardActions Class="flex-wrap gap-2">
-                    <MudButton Href="https://drive.proton.me/urls/YRDWW35GDG#1SiknIwCH7rn" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Custom.Brands.MicrosoftWindows" Size="Size.Small">
-                        Windows
+                    <MudButton Href="@($"{KnowledgeBase}/willowmaker")" Target="_blank" Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Filled.OpenInNew">
+                        WILLOWMAKER Guide
                     </MudButton>
-                    <MudButton Href="https://drive.proton.me/urls/46F7CDK4J8#4W1x0JYEvtBG" Target="_blank" Variant="Variant.Filled" Color="Color.Primary" Class="glow-button" StartIcon="@Icons.Custom.Brands.Linux" Size="Size.Small">
-                        Linux
+                    <MudButton Href="@($"{KnowledgeBase}/compel")" Target="_blank" Variant="Variant.Outlined" Color="Color.Primary" EndIcon="@Icons.Material.Filled.OpenInNew">
+                        COMPEL Guide
                     </MudButton>
                 </MudCardActions>
             </MudCard>
@@ -101,3 +140,43 @@
     </MudGrid>
 
 </MudContainer>
+
+@code {
+    private const string KnowledgeBase = "https://codex.kongor.net/docs/utilities";
+
+    private sealed record Platform(string Name, string Identifier, string Icon);
+
+    private sealed record Launcher(string Name, string Title, string Description, string Icon);
+
+    private static readonly Platform[] Platforms =
+    [
+        new ("Windows", "windows", Icons.Custom.Brands.MicrosoftWindows),
+        new ("Linux", "linux", Icons.Custom.Brands.Linux)
+    ];
+
+    private static readonly Launcher[] Launchers =
+    [
+        new ("WILLOWMAKER", "Client Launcher", "For playing. It downloads the game, keeps it up to date, and starts it.", Icons.Material.Filled.SportsEsports),
+        new ("COMPEL", "Match Server Launcher", "For hosting. It downloads the match server, keeps it up to date, and runs your match servers.", Icons.Material.Filled.Dns)
+    ];
+
+    private Dictionary<string, LauncherRelease?> Releases { get; } = [];
+
+    // The Page Shows At Once With Links To The Release Pages, And Each Launcher's Files Take Their Place When Its Newest Release Is Known
+    protected override async Task OnInitializedAsync()
+        => await Task.WhenAll(Launchers.Select(ShowNewestRelease));
+
+    private async Task ShowNewestRelease(Launcher launcher)
+    {
+        Releases[launcher.Name] = await LauncherReleaseService.GetNewestRelease(launcher.Name);
+
+        StateHasChanged();
+    }
+
+    private static string GetLabel(string text, LauncherDownload download)
+        => download.IsFile ? $"{text} ({download.Size})" : text;
+
+    // A File Is Downloaded In Place, While The Release Page Is Another Site
+    private static string? GetTarget(LauncherDownload download)
+        => download.IsFile ? null : "_blank";
+}

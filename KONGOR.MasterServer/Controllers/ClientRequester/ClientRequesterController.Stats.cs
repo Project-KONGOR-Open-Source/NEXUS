@@ -94,7 +94,7 @@ public partial class ClientRequesterController
         if (account is null)
             return NotFound($@"Account With Name ""{accountName}"" Was Not Found");
 
-        // Match IDs Are Not Chronological, So The Most Recent Matches Are Resolved By The Recorded Timestamp Rather Than By The Largest Match ID
+        // The Most Recent Matches Are Resolved By The Recorded Timestamp
         List<int> matchIDs = await MerrickContext.MatchParticipantStatistics
             .Where(participant => participant.AccountID == account.ID)
             .Join(MerrickContext.MatchStatistics, participant => participant.MatchID, match => match.MatchID, (participant, match) => match)
@@ -114,7 +114,7 @@ public partial class ClientRequesterController
 
     /// <summary>
     ///     Returns a paginated overview of recent match history for the specified account.
-    ///     Supports different table types: "player" (public matches), "campaign" and "campaign_casual" (ranked/casual matchmaking).
+    ///     Supports different table types: "player" (public matches), "campaign" and "campaign_casual" (ranked/casual matchmaking), and "other" (every other kind of match).
     ///     Each entry contains the match ID, outcome, team, hero information, duration, map, and datetime.
     /// </summary>
     private async Task<IActionResult> GetMatchHistoryOverview()
@@ -135,11 +135,20 @@ public partial class ClientRequesterController
         if (table is null)
             return BadRequest(@"Missing Value For Form Parameter ""table""");
 
+        AccountStatisticsType[] statisticsTypes = table switch
+        {
+            "player"          => [AccountStatisticsType.Public],
+            "campaign"        => [AccountStatisticsType.Matchmaking],
+            "campaign_casual" => [AccountStatisticsType.MatchmakingCasual],
+            "other"           => [AccountStatisticsType.Cooperative, AccountStatisticsType.MidWars, AccountStatisticsType.RiftWars],
+            _                 => throw new ArgumentOutOfRangeException(nameof(table), table, $@"Unsupported Value For Form Parameter ""table"": ""{table}""")
+        };
+
         int limit = int.TryParse(Request.Form["num"], out int parsedLimit) ? parsedLimit : 100;
 
-        // Retrieve The Most Recent Match Entries For The Account, Joined With Match Statistics For Map And Datetime
+        // Retrieve The Most Recent Match Entries Of The Requested Kind For The Account, Joined With Match Statistics For Map And Datetime
         List<(MatchParticipantStatistics Participant, MatchStatistics Match)> matchEntries = await MerrickContext.MatchParticipantStatistics
-            .Where(participant => participant.AccountID == account.ID)
+            .Where(participant => participant.AccountID == account.ID && participant.StatisticsType != null && statisticsTypes.Contains(participant.StatisticsType.Value))
             .Join(MerrickContext.MatchStatistics, participant => participant.MatchID, match => match.MatchID, (participant, match) => new { Participant = participant, Match = match })
             .OrderByDescending(entry => entry.Match.TimestampRecorded)
             .Take(limit)
@@ -238,8 +247,14 @@ public partial class ClientRequesterController
         int rankedWins = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out AccountStatistics? rankedStatistics) ? rankedStatistics.MatchesWon : 0;
         int rankedLosses = statisticsByType.TryGetValue(AccountStatisticsType.Matchmaking, out _) ? rankedStatistics?.MatchesLost ?? 0 : 0;
 
+        if (rankedStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.Matchmaking, account.ID);
+
         int casualWins = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out AccountStatistics? casualStatistics) ? casualStatistics.MatchesWon : 0;
         int casualLosses = statisticsByType.TryGetValue(AccountStatisticsType.MatchmakingCasual, out _) ? casualStatistics?.MatchesLost ?? 0 : 0;
+
+        if (casualStatistics is null)
+            Logger.LogError("[BUG] No {StatisticsType} Statistics Found For Account ID {AccountID}", AccountStatisticsType.MatchmakingCasual, account.ID);
 
         ShowSimpleStatsResponse response = new ()
         {
@@ -255,7 +270,7 @@ public partial class ClientRequesterController
                 RankedMatchesWon = rankedWins,
                 RankedMatchesLost = rankedLosses,
                 WinStreak = 0, // TODO: Implement Win Streak Tracking
-                InPlacementPhase = (rankedStatistics?.IsInPlacementPhase ?? false) ? 1 : 0,
+                InPlacementPhase = (rankedStatistics?.IsInPlacementPhase ?? true) ? 1 : 0,
                 CurrentMedal = (int) (rankedStatistics?.CurrentMedal() ?? Rank.NO_MEDAL)
             },
             SimpleCasualSeasonStats = new SimpleSeasonStats
@@ -263,7 +278,7 @@ public partial class ClientRequesterController
                 RankedMatchesWon = casualWins,
                 RankedMatchesLost = casualLosses,
                 WinStreak = 0, // TODO: Implement Win Streak Tracking
-                InPlacementPhase = (casualStatistics?.IsInPlacementPhase ?? false) ? 1 : 0,
+                InPlacementPhase = (casualStatistics?.IsInPlacementPhase ?? true) ? 1 : 0,
                 CurrentMedal = (int) (casualStatistics?.CurrentMedal() ?? Rank.NO_MEDAL)
             },
             MVPAwardsCount = aggregatedAwards.MVPAwards,
@@ -336,7 +351,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-            CampaignStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
+
+            CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -345,7 +362,9 @@ public partial class ClientRequesterController
         {
             AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
+
+            CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
             return Ok(PhpSerialization.Serialize(response));
         }
@@ -394,7 +413,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.MatchmakingCasual];
 
-                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
+
+                CampaignCasualStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -403,7 +424,9 @@ public partial class ClientRequesterController
             {
                 AccountStatistics statistics = statisticsByType[AccountStatisticsType.Matchmaking];
 
-                CampaignStatisticsResponse response = new (account, statistics, aggregates);
+                int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(statistics, HttpContext.RequestAborted);
+
+                CampaignStatisticsResponse response = new (account, statistics, aggregates, leaderboardPosition);
 
                 return Ok(PhpSerialization.Serialize(response));
             }
@@ -423,7 +446,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"No Session Found For Cookie ""{cookie}""");
+            return Unauthorized("No Session Found For The Cookie");
 
         Account? account = await MerrickContext.Accounts
             .SingleOrDefaultAsync(account => account.Name.Equals(accountName));
@@ -734,7 +757,7 @@ public partial class ClientRequesterController
         if (matchInformation is null)
             return new NotFoundObjectResult("Match Information Not Found");
 
-        MatchSummary matchSummary = new (matchStatistics, allPlayerStatistics, matchInformation);
+        MatchSummary matchSummary = new (matchStatistics, allPlayerStatistics, matchInformation, Request.Scheme);
 
         List<int> otherPlayerAccountIDs = [.. allPlayerStatistics.Select(statistics => statistics.AccountID).Where(id => id != account.ID)];
 
@@ -763,11 +786,13 @@ public partial class ClientRequesterController
 
             AccountStatistics matchmakingStatistics = accountStatistics.Single(statistics => statistics.Type == AccountStatisticsType.Matchmaking);
 
+            int? leaderboardPosition = await MerrickContext.GetLeaderboardPosition(currentMatchTypeStatistics, HttpContext.RequestAborted);
+
             // Use PrimaryMatchPlayerStatistics With Additional Information For The Primary (Requesting) Player And MatchPlayerStatistics With The Standard Amount Of Information For Secondary Players
             matchPlayerStatistics[playerStatistics.AccountID] = playerStatistics.AccountID == account.ID
-                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                ? new MatchPlayerStatisticsWithMatchPerformanceData(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier }
-                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics)
+                : new MatchPlayerStatistics(matchInformation, playerAccount, playerStatistics, currentMatchTypeStatistics, publicMatchStatistics, matchmakingStatistics, leaderboardPosition)
                     { HeroIdentifier = playerStatistics.HeroIdentifier };
 
             List<string> inventory = playerStatistics.Inventory ?? [];
@@ -877,7 +902,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)
@@ -918,7 +943,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"Unrecognised Cookie ""{cookie}""");
+            return Unauthorized("Unrecognised Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)

@@ -1,6 +1,4 @@
-﻿using System.Globalization;
-
-namespace KONGOR.MasterServer.Models.RequestResponse.Store;
+﻿namespace KONGOR.MasterServer.Models.RequestResponse.Store;
 
 public class StoreItemDiscountCoupon
 {

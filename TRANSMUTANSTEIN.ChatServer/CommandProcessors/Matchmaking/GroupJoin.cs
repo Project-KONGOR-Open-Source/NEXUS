@@ -1,15 +1,24 @@
 namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Matchmaking;
 
 [ChatCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_GROUP_JOIN)]
-public class GroupJoin(MerrickContext merrick) : IAsynchronousCommandProcessor<ClientChatSession>
+public class GroupJoin(MerrickContext merrick, MatchLockService matchLockService) : IAsynchronousCommandProcessor<ClientChatSession>
 {
     public async Task Process(ClientChatSession session, ChatBuffer buffer)
     {
         GroupJoinRequestData requestData = new (buffer);
 
-        await MatchmakingGroup
-            .GetByMemberAccountName(requestData.InviteIssuerName)
-            .Join(session, merrick);
+        if (await matchLockService.Enforce(session, matchmaking: true))
+            return;
+
+        // A Player Can Accept An Invite Long After It Was Sent, When Its Issuer Is In No Group Any More
+        if (MatchmakingService.GetMatchmakingGroup(requestData.InviteIssuerName) is not { } group)
+        {
+            MatchmakingGroup.RefuseJoin(session, ChatProtocol.TMMFailedToJoinReason.TMMFTJR_GROUP_DISBANDED);
+
+            return;
+        }
+
+        await group.Join(session, merrick);
     }
 }
 

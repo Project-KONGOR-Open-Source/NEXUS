@@ -3,61 +3,55 @@ namespace KONGOR.MasterServer.Controllers.ServerRequester;
 public partial class ServerRequesterController
 {
     /// <summary>
-    ///     Resolves account IDs to their corresponding session cookies.
-    ///     Called by the match server to map a list of account IDs to their active session cookies.
+    ///     Answers the match server's periodic duplicate session check ("CGameServer::GetAccountAuth"), which posts the account IDs of its players as "aids[]" in the request body.
+    ///     For each account which the asking match server has served, and whose game cookie was since issued for another match server, the reply holds that game cookie in "aids2gcookie", and the session cookie stored with it in "aids2cookie".
+    ///     The match server removes a player whose game cookie differs from its own, and charges them with a leave, so that a player who has joined another game is removed from the match which they left.
+    ///     Every other account is left out of both lists, which the match server leaves alone: the master server cannot know which game cookie the match server holds, so a game cookie issued again for the asking match server, after its record was lost, after a reconnection which dropped before the match server took it, or after the player returned from another match server, could otherwise read as another match.
+    ///     Leaving those accounts out also means that NEXUS never causes the match server's duplicate-login kick of a player still in its match, which would count toward the engine's kick ban.
     /// </summary>
     private async Task<IActionResult> HandleAccountIDsToCookie()
     {
+        // Only A Registered Match Server May Map Account IDs To Session Cookies, Because A Session Cookie Which Is Still Live Authenticates Its Account
+        // Anything Else Is Rejected With Plain Text, And Never With "auth_failure", Because The Match Server Checks This Reply From Inside Its Game Frame, Where Acting Upon An Authentication Failure Before The Match Starts Frees The Game While The Frame Is Still Running
         string? session = Request.Form["session"];
 
         if (session is null)
             return BadRequest(@"Missing Value For Form Parameter ""session""");
+
+        MatchServer? matchServer = await DistributedCache.GetMatchServerBySessionCookie(session);
+
+        if (matchServer is null)
+            return Unauthorized("No Match Server Could Be Found For The Session Cookie");
+
+        // A Value Which Is Not An Account ID Is Skipped Rather Than Failing The Whole Check, And An Account Asked About More Than Once Is Answered Once
+        List<int> requestedAccountIDs = [.. Request.Form["aids[]"]
+            .Select(accountIDValue => int.TryParse(accountIDValue, NumberStyles.None, CultureInfo.InvariantCulture, out int accountID) ? accountID : 0)
+            .Where(accountID => accountID > 0)
+            .Distinct()];
+
+        // Only The Accounts Which The Asking Match Server Has Served Are Answered, So That No Match Server Can Read The Session Cookies Of Accounts Which Never Connected To It
+        List<int> accountIDs = await DistributedCache.GetAccountsConnectedToMatchServer(matchServer.ID, requestedAccountIDs);
 
         Dictionary<string, object> response = [];
 
         Dictionary<string, string> clientCookies = [];
         Dictionary<string, string> gameCookies = [];
 
-        EndPoint endPoint = DistributedCache.Multiplexer.GetEndPoints().Single();
-        IServer distributedCacheServer = DistributedCache.Multiplexer.GetServer(endPoint);
-
-        Dictionary<string, string> accountNameToCookie = [];
-
-        // Build A Reverse Map Of Account Name → Session Cookie By Scanning All Active Session Cookies
-        foreach (RedisKey key in distributedCacheServer.Keys(pattern: "ACCOUNT-SESSION-COOKIE:*"))
+        foreach (int accountID in accountIDs)
         {
-            RedisValue cachedValue = await DistributedCache.StringGetAsync(key);
+            GameCookie? gameCookie = await DistributedCache.GetStoredGameCookie(accountID);
 
-            if (cachedValue.IsNullOrEmpty is false)
-            {
-                Match match = AccountSessionCookieKeyPattern().Match(key.ToString());
-
-                if (match.Success)
-                    accountNameToCookie[cachedValue.ToString()] = match.Groups[1].Value;
-            }
-        }
-
-        foreach (string key in Request.Query.Keys.Where(key => AccountIDsQueryParameterPattern().IsMatch(key)))
-        {
-            string? accountIDValue = Request.Query[key];
-
-            if (string.IsNullOrWhiteSpace(accountIDValue))
+            // The Match Server Removes A Listed Player Whose Cookie Is Empty, While It Leaves Alone An Account Which Is Not Listed, So An Account Without A Readable Game Cookie Is Left Out Of Both Lists
+            if (gameCookie is null)
                 continue;
 
-            if (int.TryParse(accountIDValue, out int accountID) is false || accountID is 0)
+            // Only A Game Cookie Issued For Another Registered Match Server Shows That The Player Has Joined Another Game
+            if (gameCookie.ServerID is null || gameCookie.ServerID == matchServer.ID)
                 continue;
 
-            Account? account = await MerrickContext.Accounts
-                .SingleOrDefaultAsync(account => account.ID == accountID);
-
-            if (account is null)
-                continue;
-
-            if (accountNameToCookie.TryGetValue(account.Name, out string? cookie) is false)
-                continue;
-
-            clientCookies[accountID.ToString()] = cookie;
-            gameCookies[accountID.ToString()] = cookie;
+            // The Match Server Pairs Both Lists By Position Rather Than By Account ID, So Both Hold The Same Accounts In The Same Order
+            clientCookies.Add(accountID.ToString(), gameCookie.SessionCookie);
+            gameCookies.Add(accountID.ToString(), gameCookie.Cookie);
         }
 
         response["aids2cookie"] = clientCookies;
@@ -95,8 +89,9 @@ public partial class ServerRequesterController
 
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
+        // Never Answer "auth_failure" Here, Because The Match Server Checks This Reply From Inside Its Loop Over Its Clients, Where Acting Upon An Authentication Failure Before The Match Starts Deletes The Calling Client
         if (accountName is null)
-            return Unauthorized($@"No Valid Session Cookie Could Be Found For Cookie ""{cookie}""");
+            return Unauthorized("No Valid Session Could Be Found For The Cookie");
 
         Account? account = await MerrickContext.Accounts
             .Include(account => account.User)
@@ -129,12 +124,4 @@ public partial class ServerRequesterController
 
         return Ok(PhpSerialization.Serialize(response));
     }
-
-    // Matches The Key Format: ACCOUNT-SESSION-COOKIE:["{cookie}"]
-    [GeneratedRegex(@"^ACCOUNT-SESSION-COOKIE:\[""(.+)""\]$")]
-    private static partial Regex AccountSessionCookieKeyPattern();
-
-    // Matches The Query Parameter Format: aids[{index}]
-    [GeneratedRegex(@"^aids\[\d+\]$")]
-    private static partial Regex AccountIDsQueryParameterPattern();
 }

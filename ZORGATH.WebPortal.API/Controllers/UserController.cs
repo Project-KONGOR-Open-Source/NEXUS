@@ -3,7 +3,6 @@
 [ApiController]
 [Route("[controller]")]
 [Consumes("application/json")]
-[EnableRateLimiting(RateLimiterPolicies.Strict)]
 public class UserController(MerrickContext databaseContext, ILogger<UserController> logger, IEmailService emailService, IOptions<OperationalConfiguration> configuration, IWebHostEnvironment hostEnvironment) : ControllerBase
 {
     private MerrickContext MerrickContext { get; } = databaseContext;
@@ -13,6 +12,7 @@ public class UserController(MerrickContext databaseContext, ILogger<UserControll
     private IWebHostEnvironment HostEnvironment { get; } = hostEnvironment;
 
     [HttpPost("Register", Name = "Register User And Main Account")]
+    [EnableRateLimiting(RateLimiterPolicies.Strict)]
     [AllowAnonymous]
     [ProducesResponseType(typeof(GetBasicUserDTO), StatusCodes.Status201Created)]
     [ProducesResponseType(typeof(string), StatusCodes.Status400BadRequest)]
@@ -109,6 +109,7 @@ public class UserController(MerrickContext databaseContext, ILogger<UserControll
     }
 
     [HttpPost("LogIn", Name = "Log In User")]
+    [EnableRateLimiting(RateLimiterPolicies.Strict)]
     [AllowAnonymous]
     [ProducesResponseType(typeof(GetAuthenticationTokenDTO), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(string), StatusCodes.Status401Unauthorized)]
@@ -180,7 +181,7 @@ public class UserController(MerrickContext databaseContext, ILogger<UserControll
             audience: Configuration.JWT.Audience,
             claims: allTokenClaims,
             expires: DateTimeOffset.UtcNow.AddHours(Configuration.JWT.DurationInHours).DateTime,
-            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Configuration.JWT.SigningKey)), SecurityAlgorithms.HmacSha256) // TODO: Put The Signing Key In A Secrets Vault
+            signingCredentials: new SigningCredentials(new SymmetricSecurityKey(Encoding.UTF8.GetBytes(Configuration.JWT.SigningKey)), SecurityAlgorithms.HmacSha256)
         );
 
         string jwt = new JwtSecurityTokenHandler().WriteToken(token);

@@ -15,6 +15,10 @@ public sealed class MerrickContext : DbContext
     public const string StatisticsSchema = "stat";
     public const string MiscellaneousSchema = "misc";
 
+    public const string MatchIDSequence = "MatchIDs";
+
+    public const string AccountClanForeignKey = "ClanID";
+
     public DbSet<Account> Accounts => Set<Account>();
     public DbSet<AccountStatistics> AccountStatistics => Set<AccountStatistics>();
     public DbSet<Clan> Clans => Set<Clan>();
@@ -22,6 +26,7 @@ public sealed class MerrickContext : DbContext
     public DbSet<HeroGuide> HeroGuides => Set<HeroGuide>();
     public DbSet<Mastery> Masteries => Set<Mastery>();
     public DbSet<MasteryRewards> MasteryRewards => Set<MasteryRewards>();
+    public DbSet<MatchLeave> MatchLeaves => Set<MatchLeave>();
     public DbSet<MatchStatistics> MatchStatistics => Set<MatchStatistics>();
     public DbSet<MatchParticipantStatistics> MatchParticipantStatistics => Set<MatchParticipantStatistics>();
     public DbSet<Message> Messages => Set<Message>();
@@ -35,6 +40,7 @@ public sealed class MerrickContext : DbContext
         base.OnModelCreating(builder);
 
         ConfigureSchemas(builder);
+        ConfigureSequences(builder);
 
         ConfigureRoles(builder.Entity<Role>());
         ConfigureUsers(builder.Entity<User>());
@@ -59,6 +65,7 @@ public sealed class MerrickContext : DbContext
         builder.Entity<HeroGuide>().ToTable("HeroGuides", MiscellaneousSchema);
         builder.Entity<Mastery>().ToTable("Masteries", StatisticsSchema);
         builder.Entity<MasteryRewards>().ToTable("MasteryRewards", StatisticsSchema);
+        builder.Entity<MatchLeave>().ToTable("MatchLeaves", StatisticsSchema);
         builder.Entity<MatchParticipantStatistics>().ToTable("MatchParticipantStatistics", StatisticsSchema);
         builder.Entity<MatchStatistics>().ToTable("MatchStatistics", StatisticsSchema);
         builder.Entity<Message>().ToTable("Messages", CoreSchema);
@@ -66,6 +73,12 @@ public sealed class MerrickContext : DbContext
         builder.Entity<Role>().ToTable("Roles", AuthenticationSchema);
         builder.Entity<Token>().ToTable("Tokens", AuthenticationSchema);
         builder.Entity<User>().ToTable("Users", CoreSchema);
+    }
+
+    private static void ConfigureSequences(ModelBuilder builder)
+    {
+        // The Match Server And The Game Client Hold A Match ID In A 32-Bit Integer
+        builder.HasSequence<int>(MatchIDSequence, StatisticsSchema).StartsAt(1);
     }
 
     private static void ConfigureRoles(EntityTypeBuilder<Role> builder)
@@ -140,6 +153,14 @@ public sealed class MerrickContext : DbContext
             StringListValueComparer
         );
 
+        // The Index Below Holds Only Leaders, So It Cannot Serve The Queries For The Members Of A Clan As The One Which It Would Otherwise Replace Does
+        builder.HasIndex(AccountClanForeignKey);
+
+        // A Clan Has At Most One Leader, And The "ClanLeadershipInterceptor" Sees To It That It Has At Least One
+        builder.HasIndex(AccountClanForeignKey, nameof(Account.ClanTier))
+            .IsUnique()
+            .HasFilter($"[{nameof(Account.ClanTier)}] = {(int) ClanTier.Leader}");
+
         builder.OwnsMany(account => account.BannedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
         builder.OwnsMany(account => account.FriendedPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
         builder.OwnsMany(account => account.IgnoredPeers, ownedNavigationBuilder => { ownedNavigationBuilder.ToJson(); });
@@ -155,10 +176,10 @@ public sealed class MerrickContext : DbContext
 
     private static void ConfigureAccountStatistics(EntityTypeBuilder<AccountStatistics> builder)
     {
-        builder.OwnsOne(statistics => statistics.HeroStatistics, ownedNavigationBuilder =>
+        builder.ComplexProperty(statistics => statistics.HeroStatistics, complexPropertyBuilder =>
         {
-            ownedNavigationBuilder.ToJson();
-            ownedNavigationBuilder.OwnsMany(summary => summary.Heroes);
+            complexPropertyBuilder.ToJson();
+            complexPropertyBuilder.ComplexCollection(summary => summary.Heroes);
         });
 
         builder.OwnsOne(statistics => statistics.AwardStatistics, ownedNavigationBuilder =>
@@ -177,9 +198,10 @@ public sealed class MerrickContext : DbContext
                 collection => collection.Aggregate(0, (accumulatedHashCode, value) => HashCode.Combine(accumulatedHashCode, value.GetHashCode())), collection => collection.ToList())
         );
 
-        builder.OwnsMany(statistics => statistics.ItemHistory, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
+        builder.ComplexCollection(statistics => statistics.ItemHistory, complexCollectionBuilder => complexCollectionBuilder.ToJson());
         builder.OwnsMany(statistics => statistics.AbilityHistory, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
         builder.OwnsOne(statistics => statistics.MasteryProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
+        builder.OwnsOne(statistics => statistics.AccountProgression, ownedNavigationBuilder => ownedNavigationBuilder.ToJson());
     }
 
     private static void ConfigureMatchStatistics(EntityTypeBuilder<MatchStatistics> builder)

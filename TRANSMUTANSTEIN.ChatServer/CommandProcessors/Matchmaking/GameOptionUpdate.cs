@@ -15,7 +15,8 @@ public class GameOptionUpdate : ISynchronousCommandProcessor<ClientChatSession>
 
         if (group is null)
         {
-            Log.Error("[BUG] No Matchmaking Group Found For Account ID {AccountID}", session.Account.ID);
+            // TODO: Make The Interface Check The Party Again Before It Sends Its Delayed Group Update, Because "mapselection_v2.lua" Sends It Even When The Player Has Left The Party In The Meantime
+            Log.Information("No Matchmaking Group Found For Account ID {AccountID}", session.Account.ID);
 
             return;
         }

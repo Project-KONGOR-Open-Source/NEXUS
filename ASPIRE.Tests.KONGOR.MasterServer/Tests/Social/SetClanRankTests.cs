@@ -175,6 +175,101 @@ public sealed class SetClanRankTests(KONGORIntegrationWebApplicationFactory webA
         await Assert.That(messages.Any(message => message.Subject.Equals("You Are Now The Clan Leader"))).IsTrue();
     }
 
+    [Test]
+    [Arguments("Officer")]
+    [Arguments("Member")]
+    public async Task A_Leader_Cannot_Change_Their_Own_Rank(string rank)
+    {
+        (string leaderCookie, int leaderID) = await SeedSession($"ownrank.leader.{rank}@kongor.com", "OwnRankLeader");
+        (string _, int officerID) = await SeedSession($"ownrank.officer.{rank}@kongor.com", "OwnRankOfficer");
+
+        int clanID = await CreateClan("Own Rank Clan", "OWNR", (leaderID, ClanTier.Leader), (officerID, ClanTier.Officer));
+
+        IDictionary<object, object> body = await SetClanRank(leaderCookie, leaderID, clanID, rank);
+
+        await Assert.That(body).ContainsKey("error");
+
+        Account leader = await LoadAccountWithClan(leaderID);
+
+        await Assert.That(leader.ClanTier).IsEqualTo(ClanTier.Leader);
+    }
+
+    [Test]
+    public async Task A_Successor_Whose_Account_Is_Older_Than_The_Leader_Inherits_The_Clan()
+    {
+        // The Successor's Row Is Updated In The Same Save As The Leader's, And Must Not Become A Second Leader Of The Clan On The Way
+        (string _, int officerID) = await SeedSession("older.officer@kongor.com", "OlderOfficer");
+        (string leaderCookie, int leaderID) = await SeedSession("older.leader@kongor.com", "OlderLeader");
+
+        int clanID = await CreateClan("Older Clan", "OLDR", (leaderID, ClanTier.Leader), (officerID, ClanTier.Officer));
+
+        IDictionary<object, object> body = await SetClanRank(leaderCookie, leaderID, clanID, "Remove");
+
+        await Assert.That(body["set_rank"]).IsEqualTo("Member updated.");
+
+        Account officer = await LoadAccountWithClan(officerID);
+
+        await Assert.That(officer.ClanTier).IsEqualTo(ClanTier.Leader);
+    }
+
+    [Test]
+    public async Task The_Name_And_Tag_Of_A_Disbanded_Clan_Can_Be_Used_Again()
+    {
+        (string leaderCookie, int leaderID) = await SeedSession("reuse.leader@kongor.com", "ReuseLeader");
+        (string _, int founderID) = await SeedSession("reuse.founder@kongor.com", "ReuseFounder");
+
+        int disbandedClanID = await CreateClan("Reused Clan", "REUS", (leaderID, ClanTier.Leader));
+
+        await SetClanRank(leaderCookie, leaderID, disbandedClanID, "Remove");
+
+        int clanID = await CreateClan("Reused Clan", "REUS", (founderID, ClanTier.Leader));
+
+        using (Assert.Multiple())
+        {
+            await Assert.That(await ClanExists(disbandedClanID)).IsFalse();
+            await Assert.That(await ClanExists(clanID)).IsTrue();
+        }
+    }
+
+    [Test]
+    public async Task A_Leader_And_Their_Successor_Leaving_At_The_Same_Time_Leave_The_Clan_With_A_Leader()
+    {
+        const int clanCount = 10;
+
+        List<(string LeaderCookie, int LeaderID, string OfficerCookie, int OfficerID, int MemberID, int ClanID)> clans = [];
+
+        for (int index = 0; index < clanCount; index++)
+        {
+            (string leaderCookie, int leaderID) = await SeedSession($"race.leader.{index}@kongor.com", $"RaceLeader{index}");
+            (string officerCookie, int officerID) = await SeedSession($"race.officer.{index}@kongor.com", $"RaceOfficer{index}");
+            (string _, int memberID) = await SeedSession($"race.member.{index}@kongor.com", $"RaceMember{index}");
+
+            int clanID = await CreateClan($"Race Clan {index}", $"RC{index}", (leaderID, ClanTier.Leader), (officerID, ClanTier.Officer), (memberID, ClanTier.Member));
+
+            clans.Add((leaderCookie, leaderID, officerCookie, officerID, memberID, clanID));
+        }
+
+        await Task.WhenAll(clans.SelectMany(clan => new[]
+        {
+            SetClanRank(clan.LeaderCookie, clan.LeaderID, clan.ClanID, "Remove"),
+            SetClanRank(clan.OfficerCookie, clan.OfficerID, clan.ClanID, "Remove")
+        }));
+
+        using (Assert.Multiple())
+        {
+            foreach ((string _, int leaderID, string _, int officerID, int memberID, int clanID) in clans)
+            {
+                await Assert.That((await LoadAccountWithClan(leaderID)).Clan).IsNull();
+                await Assert.That((await LoadAccountWithClan(officerID)).Clan).IsNull();
+
+                Account member = await LoadAccountWithClan(memberID);
+
+                await Assert.That(member.Clan?.ID).IsEqualTo(clanID);
+                await Assert.That(member.ClanTier).IsEqualTo(ClanTier.Leader);
+            }
+        }
+    }
+
     private async Task<(string Cookie, int AccountID)> SeedSession(string emailAddress, string accountName)
     {
         SRPAuthenticationService service = new (webApplicationFactory);

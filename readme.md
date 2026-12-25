@@ -139,6 +139,31 @@ dotnet run --project ASPIRE.ApplicationHost --launch-profile "ASPIRE.Application
 
 <br/>
 
+Serve HTTPS In Development
+
+By default, the master server serves plain HTTP only. If the environment variable `DEVELOPMENT_HTTPS` is `true` when the application host starts, then the master server also serves HTTPS on port `5549`, with the ASP.NET Core development certificate, and plain HTTP keeps working as before. The variable has no effect in production, where the gateway terminates TLS.
+
+```powershell
+# In The Context Of The Solution Directory
+$env:DEVELOPMENT_HTTPS = "true"
+aspire run
+```
+
+> [!IMPORTANT]
+> The port must not be held back by Windows, otherwise the master server does not start at all, not even for plain HTTP. The port can be reserved with the commands below, which require an elevated terminal.
+
+```powershell
+# Reserve The Development HTTPS Port
+net stop winnat
+netsh int ipv4 add excludedportrange protocol=tcp startport=5549 numberofports=1 store=persistent
+net start winnat
+```
+
+> [!NOTE]
+> Apart from its in-game browser, the game does not trust the certificates which the operating system trusts, but only the ones in its own list, which is the `ca-bundle.crt` file in its root directory. It therefore accepts the development certificate only once the certificate has been added to that file, which is best done in a separate copy of the game that is kept for testing. The certificate is exported by executing `dotnet dev-certs https --export-path {FILE} --format PEM`.
+
+<br/>
+
 Create A Database Schema Migration
 
 1. in the context of the solution directory, restore the Entity Framework Core CLI and the Aspire CLI by executing `dotnet tool restore`

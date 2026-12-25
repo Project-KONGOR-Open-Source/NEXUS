@@ -38,57 +38,57 @@ public class PatcherController(ILogger<PatcherController> logger, IDatabase dist
 
             else // If The Cookie Fails Client Session Validation And Doesn't Belong To A Recognised Match Server Or Match Server Manager, Log A Warning With The Request Context And Return An Unauthorized Response
             {
-                string cookie = string.IsNullOrEmpty(form.Cookie) ? "EMPTY" : form.Cookie;
-
                 string requestContext = JsonSerializer.Serialize(new
                 {
-                    form.Update,
-                    form.PatchVersion,
                     form.CurrentPatchVersion,
                     form.OperatingSystem,
-                    form.Architecture,
                     RemoteEndpoint = $"{remoteIPAddress}:{Request.HttpContext.Connection.RemotePort}",
                     UserAgent = Request.Headers.UserAgent.ToString()
                 });
 
-                Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Requested Patch Information With Forged Cookie ""{Cookie}""" + Environment.NewLine + @"Request Context: {RequestContext}",
-                    remoteIPAddress, cookie, requestContext);
+                Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Requested Patch Information With An Unrecognised Cookie" + Environment.NewLine + @"Request Context: {RequestContext}",
+                    remoteIPAddress, requestContext);
 
-                return Unauthorized($@"Unrecognised Cookie ""{form.Cookie}""");
+                return Unauthorized("Unrecognised Cookie");
             }
         }
 
-        (string, string)[] supported =
+        string[] supported =
         [
-            // Client Distribution Identifiers And Their Corresponding Supported Architectures
-            ("wac", "x86_64"),
-            ("lac", "x86-biarch"),
-            ("mac", "universal-64"),
+            // Client Distribution Identifiers
+            "wac",
+            "lac",
 
-            // Server Distribution Identifiers And Their Corresponding Supported Architectures
-            ("was-crIac6LASwoafrl8FrOa", "x86_64"),
-            ("las-crIac6LASwoafrl8FrOa", "x86-biarch")
+            // Server Distribution Identifiers
+            "was-crIac6LASwoafrl8FrOa",
+            "las-crIac6LASwoafrl8FrOa"
         ];
 
-        if (supported.Contains((form.OperatingSystem, form.Architecture)).Equals(false))
-            return BadRequest($@"Unsupported Requester: Operating System ""{form.OperatingSystem}"", Architecture ""{form.Architecture}""");
+        if (supported.Contains(form.OperatingSystem).Equals(false))
+            return BadRequest($@"Unsupported Requester: Operating System ""{form.OperatingSystem}""");
 
-        // The Requester's Current Version Number Needs To Include The Revision Number Even If It Is Zero (e.g. "4.10.1.0" Rather Than Just "4.10.1")
-        PatchDetails currentPatch = PatchHandlers.GetPatchDetails(form.OperatingSystem, form.CurrentPatchVersion);
+        // The Requester Names Its Current Version, Which Must Be The Distributions' Version, Because NEXUS Accepts No Other
+        PatchDetails? currentPatch = PatchHandlers.GetPatchDetails(form.OperatingSystem, form.CurrentPatchVersion);
 
-        // Unlike The Requester's Current Version Number, The Revision Number Is Excluded From The Latest Version Number Of The Requester's Distribution If It Is Zero (e.g. "4.10.1.0" Becomes Just "4.10.1")
-        PatchDetails latestPatch = PatchHandlers.GetLatestPatchDetails(form.OperatingSystem);
+        // The Latest Version Of The Requester's Distribution, Which Is The Same Version
+        PatchDetails? latestPatch = PatchHandlers.GetLatestPatchDetails(form.OperatingSystem);
+
+        if (currentPatch is null || latestPatch is null)
+        {
+            Logger.LogWarning(@"Rejected Patch Request For Distribution ""{Distribution}"": Version ""{Version}"" Is Not The Expected Version ""{ExpectedVersion}""", form.OperatingSystem, form.CurrentPatchVersion, Distributions.Version);
+
+            return BadRequest($@"Unsupported Requester: Distribution ""{form.OperatingSystem}"", Version ""{form.CurrentPatchVersion}""");
+        }
 
         LatestPatchResponse response = new ()
         {
-            PatchVersion = currentPatch.FullVersion,
-            CurrentPatchVersion = currentPatch.FullVersion,
+            PatchVersion = currentPatch.Version,
+            CurrentPatchVersion = currentPatch.Version,
             CurrentManifestArchiveSHA1Hash = currentPatch.ManifestArchiveSHA1Hash,
             CurrentManifestArchiveSizeInBytes = currentPatch.ManifestArchiveSizeInBytes,
             PatchDetails = new PatchDetailsForResponse
             {
                 OperatingSystem = form.OperatingSystem,
-                Architecture = form.Architecture,
                 PatchVersion = latestPatch.Version,
                 LatestPatchVersion = latestPatch.Version,
                 LatestManifestArchiveSHA1Hash = latestPatch.ManifestArchiveSHA1Hash,

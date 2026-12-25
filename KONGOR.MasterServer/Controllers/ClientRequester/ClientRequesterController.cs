@@ -29,8 +29,8 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     {
         string? function = Request.Query["f"].SingleOrDefault() ?? Request.Form["f"].SingleOrDefault();
 
-        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup Without A Session Cookie Because The Original API Did Not Authenticate It
-        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick";
+        // Authentication Establishes The Session, And The Client Sends The Recent Matches Lookup And The Request For A Clan's Members Without A Session Cookie Because The Original API Did Not Authenticate Them
+        bool endpointRequiresCookieValidation = function is not "auth" and not "pre_auth" and not "srpAuth" and not "grab_last_matches_from_nick" and not "clan_list";
         bool accountSessionCookieIsValid = (await DistributedCache.ValidateAccountSessionCookie(Request.Form["cookie"].ToString() ?? "NULL")).IsValid;
 
         if (endpointRequiresCookieValidation.Equals(true) && accountSessionCookieIsValid.Equals(false))
@@ -38,11 +38,19 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             string remoteIPAddress = Request.HttpContext.Connection.RemoteIpAddress?.MapToIPv4().ToString() ?? "UNKNOWN";
             string cookie = string.IsNullOrEmpty(Request.Form["cookie"].ToString()) ? "EMPTY" : Request.Form["cookie"].ToString();
 
+            // A Logout Of A Session Which Ended Already, Such As By A Newer Login Of The Account On Another Machine, Is Expected And Is Not Evidence Of Abuse
+            if (function is "logout")
+            {
+                Logger.LogInformation(@"IP Address ""{IPAddress}"" Has Logged Out Of A Session Which Has Already Ended", remoteIPAddress);
+
+                return Unauthorized("Unrecognised Cookie");
+            }
+
             // The Forged Cookie Is Logged In Full On Purpose, Because An Invalid Cookie Is Not A Secret And Is Evidence Of Abuse
             Logger.LogWarning(@"IP Address ""{IPAddress}"" Has Made A Client Request With Forged Cookie ""{Cookie}""" + Environment.NewLine + @"Request Context: {RequestContext}",
                 remoteIPAddress, cookie, SerialiseRequestContext());
 
-            return Unauthorized($@"Unrecognised Cookie ""{Request.Form["cookie"]}""");
+            return Unauthorized("Unrecognised Cookie");
         }
 
         if (endpointRequiresCookieValidation.Equals(false) && accountSessionCookieIsValid.Equals(true))
@@ -64,7 +72,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
 
     /// <summary>
     ///     Serialises the context of the current request (function, query string, form data, remote endpoint, and user agent) for diagnostic logging.
-    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie or a live SRP exchange, either of which could otherwise be replayed by anybody with access to the logs.
+    ///     The values of credential-bearing parameters are masked, because the logged request may carry a valid session cookie, a live SRP exchange, or a password, any of which could otherwise be used by anybody with access to the logs.
     /// </summary>
     private string SerialiseRequestContext()
     {
@@ -81,11 +89,11 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     }
 
     /// <summary>
-    ///     Masks the value of a request parameter if it carries credential material: the session cookie, or the SRP exchange parameters "A" and "proof".
+    ///     Masks the value of a request parameter if it carries credential material: the session cookie, the SRP exchange parameters "A" and "proof", or a password or its hash, under any of the names which the client, the match server, and the match server manager give it.
     ///     Empty values are preserved, so that a missing credential remains distinguishable from a masked one.
     /// </summary>
     private static string MaskCredentialBearingParameterValue(string parameterName, string parameterValue)
-        => parameterName is ("cookie" or "A" or "proof") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
+        => parameterName is ("cookie" or "A" or "proof" or "password" or "pass" or "old_password" or "new_password" or "confirm_password") && parameterValue.Length > 0 ? "REDACTED" : parameterValue;
 
     private async Task<IActionResult> HandleClientRequest()
     {
@@ -102,7 +110,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             "take_mastery_reward"           => await TakeMasteryReward(),
             "boost_match_mastery"           => await BoostMatchMastery(),
             "client_events_info"            => GetClientEventsInformation(),
-            "get_special_messages"          => GetSpecialMessages(),
+            "get_special_messages"          => await GetSpecialMessages(),
             "claim_season_rewards"          => ClaimSeasonRewards(),
             "get_products"                  => GetProducts(),
             "get_upgrades"                  => await GetUpgrades(),
@@ -124,6 +132,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
             "clear_rooms"                   => await ClearAutoConnectChatChannels(),
 
             // clans
+            "clan_list"                     => await GetClanMembers(),
             "set_rank"                      => await SetClanRank(),
 
             // notifications
@@ -170,7 +179,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
 
     /// <summary>
     ///     Returns client events information as a JSON response.
-    ///     The client uses this to populate the HoN Event notification panel with revival events, newbie events, and other promotional content.
+    ///     The client uses this to populate the Project KONGOR Announcement Board with revival events, newbie events, and other promotional content.
     ///     Currently returns an empty events object as the revival and newbie event systems are not yet implemented.
     /// </summary>
     private IActionResult GetClientEventsInformation()
@@ -188,32 +197,38 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
     }
 
     /// <summary>
-    ///     Returns special messages to be displayed in the client's HoN Event notification panel.
-    ///     Messages are loaded from the announcements configuration file. Each message URL points to the
-    ///     master server's announcements endpoint, which serves an HTML page embedding the configured external URL
-    ///     in an iframe that the client's embedded web browser can render.
-    ///     The client generates an MD5 hash from the title, URL, and date to track which messages have already been seen.
+    ///     The date sent with the list of special messages, which never changes.
+    ///     The client fingerprints each message as an MD5 hash of its title, its address, and this date, and pops the Project KONGOR Announcement Board up only for fingerprints the account has not read.
+    ///     A fingerprint changes whenever the title, the address, or this date changes, which makes the announcement pop up again.
     /// </summary>
-    private IActionResult GetSpecialMessages()
+    public const string SpecialMessagesListDate = "2026-11-02";
+
+    /// <summary>
+    ///     Returns the announcements to list on the client's Project KONGOR Announcement Board: every published, unexpired announcement in the distributed cache, newest first.
+    ///     Each message's address points at the master server's announcement page, by the announcement's identity and with its published time.
+    /// </summary>
+    private async Task<IActionResult> GetSpecialMessages()
     {
-        string date = DateTimeOffset.UtcNow.ToString("yyyy-MM-dd");
+        DateTimeOffset now = DateTimeOffset.UtcNow;
         string baseURL = $"{Request.Scheme}://{Request.Host}";
 
-        List<Dictionary<string, object>> messages = JSONConfiguration.AnnouncementsConfiguration.SpecialMessages
-            .Select((specialMessage, index) => new Dictionary<string, object>
-            {
-                ["message_id"] = index + 1,
-                ["title"]      = specialMessage.Title,
-                ["url"]        = $"{baseURL}/announcements/{index}",
-                ["start_time"] = date,
-                ["end_time"]   = string.Empty,
-                ["left_secs"]  = 0
-            })
-            .ToList();
+        List<Announcement> announcements = [.. (await DistributedCache.GetAnnouncements())
+            .Where(announcement => announcement.Published <= now && announcement.Expires > now)
+            .OrderByDescending(announcement => announcement.Published)];
+
+        List<Dictionary<string, object>> messages = [.. announcements.Select((announcement, index) => new Dictionary<string, object>
+        {
+            ["message_id"] = index + 1,
+            ["title"]      = announcement.Title,
+            ["url"]        = $"{baseURL}/announcements/{announcement.ID}?published={announcement.Published.ToUnixTimeSeconds()}",
+            ["start_time"] = announcement.Published.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["end_time"]   = announcement.Expires.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            ["left_secs"]  = (int) (announcement.Expires - now).TotalSeconds
+        })];
 
         Dictionary<string, object> response = new ()
         {
-            ["date"] = date,
+            ["date"] = SpecialMessagesListDate,
             ["messages"] = messages,
             ["vested_threshold"] = 5
         };

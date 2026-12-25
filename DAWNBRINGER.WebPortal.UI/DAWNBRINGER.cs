@@ -46,6 +46,18 @@ public class DAWNBRINGER
             client.BaseAddress = new Uri("https+http://web-portal-api");
         });
 
+        // Configure Named HTTP Client For The Releases Of The Launchers, Which GitHub Publishes
+        builder.Services.AddHttpClient(LauncherReleaseService.HTTPClientName, client =>
+        {
+            client.BaseAddress = new Uri("https://api.github.com/repos/Project-KONGOR-Open-Source/");
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("DAWNBRINGER"); // GitHub Refuses Requests Which Do Not Name A User Agent
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
+
+        // Keep The Newest Releases Of The Launchers For All Visitors
+        builder.Services.AddSingleton(TimeProvider.System);
+        builder.Services.AddSingleton<LauncherReleaseService>();
+
         // Add Authentication And Authorization Services
         builder.Services.AddAuthentication();
         builder.Services.AddAuthorization();
@@ -60,8 +72,14 @@ public class DAWNBRINGER
         // Add Cascading Authentication State For The Entire Application
         builder.Services.AddCascadingAuthenticationState();
 
+        // Configure Forwarded Headers For Reverse Proxy Support
+        builder.Services.AddGatewayForwardedHeaders();
+
         // Build The Application
         WebApplication application = builder.Build();
+
+        // Enable Forwarded Headers Middleware For Reverse Proxy Support
+        application.UseForwardedHeaders();
 
         // Configure Development-Specific Middleware
         if (application.Environment.IsDevelopment())
@@ -76,8 +94,9 @@ public class DAWNBRINGER
             application.UseExceptionHandler("/error");
         }
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         // Automatically Redirect HTTP Requests To HTTPS
         application.UseHttpsRedirection();

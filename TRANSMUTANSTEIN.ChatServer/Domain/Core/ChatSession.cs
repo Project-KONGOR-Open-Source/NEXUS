@@ -227,7 +227,10 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
             if (HostEnvironment.IsDevelopment())
                 Log.Debug("Processing Command {Command} ({CommandName})", $"0x{command:X4}", commandType.Name);
 
-            if (GetCommandTypeInstance(commandType) is { } commandTypeInstance)
+            // The Command Resolves Its Services From Its Own Scope, Which Releases The Services That It Owns, Such As The Database Context, Once The Command Has Finished
+            await using AsyncServiceScope commandServices = ServiceProvider.CreateAsyncScope();
+
+            if (GetCommandTypeInstance(commandServices.ServiceProvider, commandType) is { } commandTypeInstance)
             {
                 try
                 {
@@ -247,8 +250,17 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
 
                 catch (Exception exception)
                 {
-                    Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes: {PayloadHex}",
-                        $"0x{command:X4}", commandType.Name, segment.Length, segment.ToHexString());
+                    if (commandType.IsDefined(typeof(CarriesSecretAttribute), inherit: false))
+                    {
+                        Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes, Which Are Left Out Because They Hold A Secret",
+                            $"0x{command:X4}", commandType.Name, segment.Length);
+                    }
+
+                    else
+                    {
+                        Log.Error(exception, @"[BUG] Unhandled Exception Processing Command {Command} ({CommandName}); Payload {PayloadLength} Bytes: {PayloadHex}",
+                            $"0x{command:X4}", commandType.Name, segment.Length, segment.ToHexString());
+                    }
                 }
             }
 
@@ -299,9 +311,9 @@ public class ChatSession(ConnectionContext connection, IServiceProvider serviceP
         return type;
     }
 
-    private CommandProcessorInstance? GetCommandTypeInstance(Type type)
+    private CommandProcessorInstance? GetCommandTypeInstance(IServiceProvider commandServices, Type type)
     {
-        object instance = ActivatorUtilities.CreateInstance(ServiceProvider, type);
+        object instance = ActivatorUtilities.CreateInstance(commandServices, type);
 
         Type? syncInterface = type.GetInterfaces()
             .SingleOrDefault(interfaceType => interfaceType.IsGenericType && interfaceType.GetGenericTypeDefinition() == typeof(ISynchronousCommandProcessor<>));

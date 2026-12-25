@@ -22,7 +22,7 @@ public static class SRPAuthenticationHandlers
             LeaverThreshold = ".05", // TODO: Set Per Partition Of Games Played (e.g. under 50 games = 20%, between 50 and 100 games = 10%, over 100 games = 5%)
             HasSubAccounts = parameters.Account.User.Accounts.Any(account => account.IsMain.Equals(false)),
             IsSubAccount = parameters.Account.IsMain.Equals(false),
-            ICBURL = Environment.GetEnvironmentVariable("APPLICATION_URL") ?? throw new NullReferenceException("Application URL Is NULL"),
+            ICBURL = parameters.MasterServerAddress,
             AuthenticationHash = ComputeChatServerCookieHash(parameters.Account.ID, parameters.ClientIPAddress, cookie),
             ChatServerIPAddress = parameters.ChatServer.Address,
             ChatServerPort = parameters.ChatServer.Port.ToString(),
@@ -33,7 +33,7 @@ public static class SRPAuthenticationHandlers
             CustomIconSlotID = SetCustomIconSlotID(parameters.Account),
             CurrentSeason = SeasonInformation.CurrentSeasonIndex.ToString(),
             MuteExpiration = 0, // TODO: Implement Account Muting As Part Of The Karma System
-            FriendAccountList = SetFriendAccountList(parameters.Account),
+            FriendAccountList = SetFriendAccountList(parameters.Account, parameters.FriendClanTags),
             IgnoredAccountsList = SetIgnoredAccountsList(parameters.Account),
             BannedAccountsList = SetBannedAccountsList(parameters.Account),
             ClanRoster = SetClanRoster(parameters.ClanRoster),
@@ -53,7 +53,7 @@ public static class SRPAuthenticationHandlers
     # region Secure Remote Password Magic Strings
 
     // Thank you, Anton Romanov (aka Theli), for making these values public: https://github.com/theli-ua/pyHoNBot/blob/cabde31b8601c1ca55dc10fcf663ec663ec0eb71/hon/masterserver.py#L37.
-    // The first magic string is also present in the k2_x64 DLL of the Windows client, between offsets 0xF2F4D0 and 0xF2F4D0.
+    // The first magic string is also present in the k2 DLL of the Windows client.
     // It is not clear how the second magic string was obtained.
     // Project KONGOR would have not been possible without having these values in the public domain.
 
@@ -81,13 +81,22 @@ public static class SRPAuthenticationHandlers
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(magickedMagickedPasswordHashHash))).ToLower();
     }
 
+    /// <summary>
+    ///     Decides whether a login of an account of the type affects the other accounts of its user as well: it retires their logins, and it ends their chat sessions.
+    ///     Every guest account shares one user, as does every staff account, so the other accounts of such a user belong to other players, and each guest or staff account stands alone.
+    ///     This is not the match lock's exemption (<see cref="MatchLock.IsExempt"/>), which keeps guest and staff accounts out of the match lock altogether, although it rests on the same shared users.
+    /// </summary>
+    public static bool LoginAffectsOtherAccounts(AccountType accountType) => accountType is not (AccountType.Guest or AccountType.Staff);
+
     public class StageTwoResponseParameters()
     {
         public required Account Account { get; set; }
+        public required Dictionary<int, string> FriendClanTags { get; set; }
         public required Dictionary<AccountStatisticsType, AccountStatistics> Statistics { get; set; }
         public required List<Account> ClanRoster { get; set; }
         public required string ServerProof { get; set; }
         public required string ClientIPAddress { get; set; }
+        public required string MasterServerAddress { get; set; }
         public required (string Address, int Port) ChatServer { get; set; }
         public required List<Notification> Notifications { get; set; }
     }
@@ -125,9 +134,9 @@ public static class SRPAuthenticationHandlers
         return [.. account.GetDefaultChatChannels(), .. savedChannels];
     }
 
-    private static Dictionary<string, Dictionary<string, FriendAccount>> SetFriendAccountList(Account account)
+    private static Dictionary<string, Dictionary<string, FriendAccount>> SetFriendAccountList(Account account, Dictionary<int, string> friendClanTags)
         => new () { { account.ID.ToString(), account.FriendedPeers.ToDictionary(friend => friend.ID.ToString(),
-            friend => new FriendAccount { ID = friend.ID.ToString(), Name = friend.Name, Group = friend.FriendGroup, ClanTag = friend.ClanTag ?? string.Empty } ) } };
+            friend => new FriendAccount { ID = friend.ID.ToString(), Name = friend.Name, Group = friend.FriendGroup, ClanTag = friendClanTags.GetValueOrDefault(friend.ID, string.Empty) } ) } };
 
     private static Dictionary<string, List<IgnoredAccount>> SetIgnoredAccountsList(Account account)
         => new () { { account.ID.ToString(), account.IgnoredPeers

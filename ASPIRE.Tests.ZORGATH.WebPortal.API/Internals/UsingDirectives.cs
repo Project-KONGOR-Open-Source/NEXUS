@@ -1,7 +1,10 @@
+global using ASPIRE.Common.Constants;
+
 global using ASPIRE.Tests.Infrastructure.Container;
 global using ASPIRE.Tests.Infrastructure.DependencyInversion;
 global using ASPIRE.Tests.Infrastructure.Factory;
 global using ASPIRE.Tests.Infrastructure.Hooks;
+global using ASPIRE.Tests.Utilities.Logging;
 
 global using ASPIRE.Tests.ZORGATH.WebPortal.API.Infrastructure;
 global using ASPIRE.Tests.ZORGATH.WebPortal.API.Models;
@@ -16,20 +19,28 @@ global using MERRICK.DatabaseContext.Entities.Utility;
 global using MERRICK.DatabaseContext.Enumerations;
 global using MERRICK.DatabaseContext.Persistence;
 
+global using Microsoft.AspNetCore.Authorization;
 global using Microsoft.AspNetCore.Hosting;
 global using Microsoft.AspNetCore.Http;
 global using Microsoft.AspNetCore.Mvc;
 global using Microsoft.AspNetCore.Mvc.Testing;
 global using Microsoft.EntityFrameworkCore;
+global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;
 global using Microsoft.Extensions.DependencyInjection.Extensions;
 global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Options;
 global using Microsoft.IdentityModel.Tokens;
 
+global using StackExchange.Redis;
+
 global using System.Collections.Concurrent;
 global using System.IdentityModel.Tokens.Jwt;
+global using System.Net;
+global using System.Net.Http.Json;
+global using System.Reflection;
 global using System.Security.Claims;
+global using System.Security.Cryptography;
 global using System.Text;
 global using System.Text.Json;
 

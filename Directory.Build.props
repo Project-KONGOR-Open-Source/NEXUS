@@ -21,12 +21,12 @@
 
     <PropertyGroup>
         <TargetFramework>net11.0</TargetFramework>
-        <LangVersion>preview</LangVersion>
+        <LangVersion>latest</LangVersion>
         <RollForward>major</RollForward>
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
         <WarningsAsErrors>nullable</WarningsAsErrors>
-        <Version>2.1.0</Version>
+        <Version>3.0.0</Version>
     </PropertyGroup>
 
     <ItemGroup>

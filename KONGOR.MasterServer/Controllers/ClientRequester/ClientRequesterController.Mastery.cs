@@ -16,7 +16,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"No Session Found For Cookie ""{cookie}""");
+            return Unauthorized("No Session Found For The Cookie");
 
         Account? account = await MerrickContext.Accounts
             .SingleOrDefaultAsync(account => account.Name.Equals(accountName));
@@ -56,7 +56,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"No Session Found For Cookie ""{cookie}""");
+            return Unauthorized("No Session Found For The Cookie");
 
         // Error Code 2 Matches The Original API's "Input Parameter Error" Code
         if (int.TryParse(Request.Form["level"], out int level).Equals(false))
@@ -146,7 +146,7 @@ public partial class ClientRequesterController
         string? accountName = await DistributedCache.GetAccountNameForSessionCookie(cookie);
 
         if (accountName is null)
-            return Unauthorized($@"No Session Found For Cookie ""{cookie}""");
+            return Unauthorized("No Session Found For The Cookie");
 
         // Error Code 2 Matches The Original API's "Input Parameter Error" Code
         if (int.TryParse(Request.Form["match_id"], out int matchID).Equals(false))

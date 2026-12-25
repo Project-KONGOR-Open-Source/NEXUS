@@ -1,6 +1,7 @@
 ﻿namespace MERRICK.DatabaseContext.Entities.Statistics;
 
 [Index(nameof(AccountID), nameof(Type), IsUnique = true)]
+[Index(nameof(Type), nameof(SkillRating))]
 public class AccountStatistics
 {
     [Key]
@@ -67,6 +68,38 @@ public class AccountStatistics
     ///     The current season medal of this statistics row, which is <see cref="Rank.NO_MEDAL"/> until the placement phase is complete.
     /// </summary>
     public Rank CurrentMedal() => IsInPlacementPhase ? Rank.NO_MEDAL : RankExtensions.GetRank(SkillRating);
+
+    /// <summary>
+    ///     The season medal of this statistics row before its latest match, which is <see cref="Rank.NO_MEDAL"/> when that match completed the placement phase.
+    /// </summary>
+    public Rank MedalBefore(MatchParticipantStatistics latestMatch)
+        => IsInPlacementPhase || CompletedPlacementPhase(latestMatch) ? Rank.NO_MEDAL : RankExtensions.GetRank(SkillRating - latestMatch.RankedSkillRatingChange);
+
+    /// <summary>
+    ///     The number of the latest match in the season, counting only the matches which the participant did not disconnect from, or 0 for queues that do not track placement matches.
+    ///     It is the number of recorded results during the placement phase, <see cref="ExpectedPlacementMatchCount"/> for the match which completed the placement phase, and always higher than that for every later match.
+    /// </summary>
+    public int SeasonMatchNumber(MatchParticipantStatistics latestMatch)
+    {
+        if (PlacementMatchesData is null)
+            return 0;
+
+        if (IsInPlacementPhase)
+            return PlacementMatchesData.Length;
+
+        return CompletedPlacementPhase(latestMatch) ? ExpectedPlacementMatchCount : Math.Max(CompletedMatches, ExpectedPlacementMatchCount + 1);
+    }
+
+    /// <summary>
+    ///     Whether the latest match of this statistics row completed the placement phase.
+    ///     Every match which the participant did not disconnect from is a placement match until there are <see cref="ExpectedPlacementMatchCount"/> of them, so the latest match completed the placement phase when there are exactly that many.
+    /// </summary>
+    private bool CompletedPlacementPhase(MatchParticipantStatistics latestMatch) => latestMatch.Disconnected is not 1 && CompletedMatches is ExpectedPlacementMatchCount;
+
+    /// <summary>
+    ///     The number of matches which the participant did not disconnect from.
+    /// </summary>
+    private int CompletedMatches => MatchesPlayed - MatchesDisconnected;
 
     /// <summary>
     ///     The highest season medal reached by this statistics row, which is raised whenever a match raises the current medal above it, and is not lowered by rating losses.

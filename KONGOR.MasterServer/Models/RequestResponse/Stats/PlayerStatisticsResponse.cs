@@ -741,6 +741,30 @@ public class PlayerStatisticsResponse(Account account, AccountStatistics statist
     public int GameTokens { get; init; } = 100; // TODO: Implement Game Token Tracking
 
     /// <summary>
+    ///     Total campaign games played in the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_games_played")]
+    public string CurrentSeasonCampaignGamesPlayed { get; init; } = aggregates.CampaignGamesPlayed.ToString();
+
+    /// <summary>
+    ///     Total disconnections in campaign games from the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_discos")]
+    public string CurrentSeasonCampaignDisconnections { get; init; } = aggregates.CampaignDisconnections.ToString();
+
+    /// <summary>
+    ///     Total casual campaign games played in the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_cs_games_played")]
+    public string CurrentSeasonCasualGamesPlayed { get; init; } = aggregates.CampaignCasualGamesPlayed.ToString();
+
+    /// <summary>
+    ///     Total disconnections in casual campaign games from the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_cs_discos")]
+    public string CurrentSeasonCasualDisconnections { get; init; } = aggregates.CampaignCasualDisconnections.ToString();
+
+    /// <summary>
     ///     Controls the visual appearance of tournament/seasonal buildings (towers, barracks, etc.) in matches.
     /// </summary>
     [PHPProperty("season_level")]

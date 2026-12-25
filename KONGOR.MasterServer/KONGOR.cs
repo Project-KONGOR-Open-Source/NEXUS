@@ -50,7 +50,8 @@ public class KONGOR
         });
 
         // Add Distributed Cache; The Connection String Maps To The "distributed-cache" Resource Defined In ASPIRE.ApplicationHost
-        builder.AddRedisClient("DISTRIBUTED-CACHE");
+        // The Exceptions Of Its Client Name No Keys, Because A Session Cookie Is A Part Of Some Keys, And The Exceptions Are Logged
+        builder.AddRedisClient("DISTRIBUTED-CACHE", configureOptions: options => options.IncludeDetailInExceptions = false);
 
         // Register IDatabase From IConnectionMultiplexer
         builder.Services.AddSingleton<IDatabase>(serviceProvider => serviceProvider.GetRequiredService<IConnectionMultiplexer>().GetDatabase());
@@ -73,28 +74,8 @@ public class KONGOR
         builder.Services.AddScoped<HeroUsageStatisticsService>();
 
         // Add Rate Limiting Service To Protect Against Abuse And DoS Attacks
-        builder.Services.AddRateLimiter(options =>
-        {
-            // Relaxed Limits For General API Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Relaxed, policy =>
-            {
-                policy.PermitLimit = 100;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 10;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
-
-            // Strict Limits For Authentication And Other Sensitive Endpoints
-            options.AddSlidingWindowLimiter(policyName: RateLimiterPolicies.Strict, policy =>
-            {
-                policy.PermitLimit = 5;
-                policy.Window = TimeSpan.FromMinutes(1);
-                policy.SegmentsPerWindow = 6; // 10 Seconds Per Sliding Window Segment
-                policy.QueueLimit = 0;
-                policy.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            });
-        });
+        // The Limit Of A Client Leaves Room For A Household Of Players, And For A Host Which Runs Many Match Servers Behind One Address
+        builder.Services.AddRateLimiter(options => options.LimitRequests(requestsPerMinutePerClient: 600, requestsPerMinute: 30_000));
 
         // Add HTTP Request/Response Logging For Debugging In Development
         if (builder.Environment.IsDevelopment())
@@ -141,24 +122,7 @@ public class KONGOR
         });
 
         // Configure Forwarded Headers For Reverse Proxy Support
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            string proxy = Environment.GetEnvironmentVariable("INFRASTRUCTURE_GATEWAY") ?? throw new NullReferenceException("Infrastructure Gateway Is NULL");
-
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-
-            IPAddress[] proxyResolvedAddresses;
-
-            try { proxyResolvedAddresses = Dns.GetHostAddresses(proxy); }
-            catch (Exception exception) { throw new InvalidOperationException($@"Failed To Resolve Proxy Host ""{proxy}""", exception); }
-
-            foreach (IPAddress proxyResolvedAddress in proxyResolvedAddresses)
-                if (proxyResolvedAddress.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                    options.KnownProxies.Add(proxyResolvedAddress);
-
-            // Only Trust The Last Forwarded Header In The Chain
-            options.ForwardLimit = 1;
-        });
+        builder.Services.AddGatewayForwardedHeaders();
 
         // Build The Application
         WebApplication application = builder.Build();
@@ -210,20 +174,33 @@ public class KONGOR
             RequestPath = "/swagger"
         });
 
+        // Serve The Web Portal's Fonts, Copied Into The Output, To The Message Of The Day And The Announcement Pages
+        application.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(Path.Combine(AppContext.BaseDirectory, "Resources", "Fonts")),
+            RequestPath = "/fonts"
+        });
+
+        OperationalConfiguration operationalConfiguration = application.Services.GetRequiredService<IOptions<OperationalConfiguration>>().Value;
+
         // Serve CDN Files From A Local Directory, When Configured
-        LocalCDNFileHandler.Use(application, application.Services.GetRequiredService<IOptions<OperationalConfiguration>>().Value.CDN);
+        LocalCDNFileHandler.Use(application, operationalConfiguration.CDN);
+
+        if (string.IsNullOrWhiteSpace(operationalConfiguration.PortalURL))
+            application.Logger.LogWarning(@"The Setting ""{Section}:{Setting}"" Is Not Set, So The Message Of The Day Does Not Link To The Web Portal", OperationalConfiguration.ConfigurationSection, nameof(OperationalConfiguration.PortalURL));
 
         // Enable Rate Limiting (Before Other Processing)
         application.UseRateLimiter();
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         /*
             Service-Wide HTTP-To-HTTPS Redirection By Means Of "application.UseHttpsRedirection()" Is Not Used Here
-            The Game Client, Match Servers, And Match Server Manager Communicate Over Plain HTTP And Do Not Follow Redirects, So A Blanket Redirect Would Only Break Them
+            The Game Client, Match Servers, And Match Server Manager Communicate Over Plain HTTP Unless They Are Told To Use HTTPS, And Do Not Follow Redirects, So A Blanket Redirect Would Only Break Them
             This Service Always Listens On HTTP And Honours The Forwarded "X-Forwarded-Proto" Scheme
-            TLS, Where It Is Used, Is Terminated By The Fronting Gateway Rather Than By This Service (That Gateway Is A Separate Host In Production, And The Local Machine In Development)
+            TLS, Where It Is Used, Is Terminated By The Fronting Gateway, Or, In Development And Only When Switched On, By This Service With The Development Certificate
         */
 
         // Add Security Headers Middleware
@@ -249,8 +226,8 @@ public class KONGOR
         // Map Aspire Default Health Check Endpoints
         application.MapDefaultEndpoints();
 
-        // Map MVC Controllers With Rate Limiting
-        application.MapControllers().RequireRateLimiting(RateLimiterPolicies.Relaxed);
+        // Map MVC Controllers
+        application.MapControllers();
 
         // Run The Application
         application.Run();

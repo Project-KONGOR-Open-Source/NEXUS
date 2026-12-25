@@ -64,41 +64,6 @@
     border-color: rgba(var(--kongor-primary-rgb), 0.25) !important;
 }
 
-/* --- Timeline Cards ---------------------------------------- */
-
-.timeline-card {
-    background: var(--kongor-timeline-surface) !important;
-    border: 1px solid rgba(var(--kongor-primary-rgb), 0.15) !important;
-    transition: transform var(--kongor-transition-speed) ease,
-                box-shadow var(--kongor-transition-speed) ease,
-                border-color var(--kongor-transition-speed) ease;
-}
-
-.timeline-card:hover {
-    transform: translateY(-3px);
-    box-shadow: 0 6px 24px rgba(var(--kongor-primary-rgb), 0.12);
-    border-color: rgba(var(--kongor-primary-rgb), 0.25) !important;
-}
-
-.mud-timeline-modifiers .mud-timeline-item-content .timeline-card::before {
-    top: calc(50% - 17px) !important;
-    border-top: 17px solid transparent !important;
-    border-bottom: 17px solid transparent !important;
-    border-right: 17px solid rgba(var(--kongor-primary-rgb), 0.15) !important;
-}
-
-.mud-timeline-modifiers .mud-timeline-item-content .timeline-card::after {
-    border-right: 17px solid var(--kongor-timeline-surface) !important;
-}
-
-.mud-timeline-position-alternate .mud-timeline-item:nth-child(2n+1):not(.mud-timeline-item-start) .timeline-card::before {
-    left: -17px !important;
-}
-
-.mud-timeline-position-alternate .mud-timeline-item:nth-child(2n):not(.mud-timeline-item-end) .timeline-card::before {
-    right: -17px !important;
-}
-
 /* --- AppBar & Navigation ----------------------------------- */
 
 .kongor-appbar {
@@ -280,6 +245,176 @@ h1:focus {
     animation-iteration-count: infinite;
 }
 
+/* --- Lists Of Steps ---------------------------------------- */
+
+.steps {
+    padding-left: 1.25rem;
+    line-height: 1.65;
+}
+
+.steps li {
+    margin-bottom: 0.75rem;
+}
+
+.steps li::marker {
+    color: var(--kongor-primary);
+}
+
+/* --- Release Notes ----------------------------------------- */
+
+/* The blur of the glass cards is left out here, because a release can be many screens tall. */
+.release-panels .release-panel {
+    background: rgba(var(--kongor-surface-rgb), 0.85);
+    border: 1px solid rgba(var(--kongor-primary-rgb), 0.15);
+    border-radius: 8px;
+}
+
+.release-panels .release-panel + .release-panel {
+    margin-top: 16px;
+}
+
+/* The contents can only stay in view if no box around them scrolls by itself. */
+.release-panel .mud-collapse-entered .mud-collapse-wrapper {
+    overflow: visible;
+}
+
+.release-panel,
+.release-heading {
+    scroll-margin-top: 80px;
+}
+
+.release-article {
+    display: grid;
+    gap: 1.5rem;
+}
+
+.release-contents ul {
+    list-style: none;
+}
+
+.release-contents > ul {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(9rem, 1fr));
+    gap: 1rem;
+}
+
+.release-contents li ul {
+    margin-top: 0.25rem;
+    padding-left: 0.75rem;
+    border-left: 1px solid rgba(var(--kongor-primary-rgb), 0.25);
+}
+
+.release-contents-link {
+    display: block;
+    padding: 0.15rem 0;
+    font-size: 0.875rem;
+    line-height: 1.4;
+    color: var(--mud-palette-text-secondary);
+}
+
+.release-contents > ul > li > .release-contents-link {
+    font-weight: 500;
+    color: var(--mud-palette-text-primary);
+}
+
+.release-contents-link:hover,
+.release-contents-link:focus-visible,
+.release-text a {
+    color: var(--kongor-primary);
+}
+
+.release-contents-link:focus-visible,
+.release-text a:hover,
+.release-text a:focus-visible {
+    text-decoration: underline;
+}
+
+.release-text {
+    min-width: 0;
+    max-width: 46rem;
+    line-height: 1.65;
+    overflow-wrap: break-word;
+}
+
+.release-text p,
+.release-text ul,
+.release-text ol {
+    margin-bottom: 1rem;
+}
+
+.release-text ul,
+.release-text ol {
+    padding-left: 1.25rem;
+}
+
+.release-text li {
+    margin-bottom: 0.5rem;
+}
+
+.release-text li > ul,
+.release-text li > ol,
+.release-text li > p {
+    margin-top: 0.5rem;
+    margin-bottom: 0;
+}
+
+.release-text li::marker {
+    color: var(--kongor-primary);
+}
+
+.steps code,
+.release-text code {
+    padding: 0.1em 0.35em;
+    border-radius: 4px;
+    background: rgba(var(--kongor-primary-rgb), 0.1);
+    font-family: "Ubuntu Mono", monospace;
+    font-size: 0.92em;
+}
+
+.release-heading {
+    margin: 1.5rem 0 0.75rem;
+}
+
+.release-text h3 {
+    margin-top: 2.5rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid rgba(var(--kongor-primary-rgb), 0.25);
+    color: var(--kongor-primary);
+}
+
+.release-text h5 {
+    font-size: 1.125rem;
+    font-weight: 700;
+}
+
+.release-return {
+    font-size: 0.875rem;
+}
+
+@media (min-width: 960px) {
+    .release-article {
+        grid-template-columns: 13rem minmax(0, 46rem);
+        justify-content: center;
+        gap: 3rem;
+    }
+
+    .release-contents {
+        position: sticky;
+        top: 80px;
+        align-self: start;
+        max-height: calc(100vh - 96px);
+        overflow-y: auto;
+    }
+
+    .release-contents > ul {
+        grid-template-columns: 1fr;
+    }
+
+    .release-return {
+        display: none;
+    }
+}
+
 /* --- Footer ------------------------------------------------ */
 
 .kongor-footer {
@@ -319,4 +454,3 @@ h1:focus {
 .animate-fade-in-delay-1 { animation: kongor-fade-in 0.5s ease-out 0.1s both; }
 .animate-fade-in-delay-2 { animation: kongor-fade-in 0.5s ease-out 0.2s both; }
 .animate-fade-in-delay-3 { animation: kongor-fade-in 0.5s ease-out 0.3s both; }
-.animate-fade-in-delay-4 { animation: kongor-fade-in 0.5s ease-out 0.4s both; }

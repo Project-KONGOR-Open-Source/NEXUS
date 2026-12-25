@@ -33,13 +33,8 @@ public class ClanDemoteNotify : ISynchronousCommandProcessor<ClientChatSession>
         broadcast.WriteInt8(Convert.ToByte(ClanTier.Member));
         broadcast.WriteInt32(session.Account.ID);
 
-        foreach (Account clanMember in session.Account.Clan.Members)
-        {
-            ClientChatSession? memberSession = Context.ClientChatSessions.Values
-                .SingleOrDefault(chatSession => chatSession.Account.ID == clanMember.ID);
-
-            memberSession?.Send(broadcast);
-        }
+        foreach (ClientChatSession memberSession in Context.GetClanSessions(session.Account.Clan.ID))
+            memberSession.Send(broadcast);
     }
 }
 

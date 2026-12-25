@@ -28,6 +28,28 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     public HashSet<int> CurrentChannels { get; set; } = [];
 
     /// <summary>
+    ///     Holds <see cref="PendingMatchLockReturn"/>, which is read and replaced from any thread.
+    /// </summary>
+    private MatchLockReturn? PendingReturn;
+
+    /// <summary>
+    ///     The return of this session's player to their locked match which is under way, or <see langword="null"/> when there is none.
+    ///     It is only ever replaced through <see cref="TryReplacePendingMatchLockReturn"/>, and the session's cleanup ends it.
+    /// </summary>
+    public MatchLockReturn? PendingMatchLockReturn => Volatile.Read(ref PendingReturn);
+
+    /// <summary>
+    ///     The address of the match server in the latest game which the client reported joining on this chat connection, or <see langword="null"/> before any and after it reported leaving.
+    ///     A game client which is already connected to a match server reports joining it as soon as its chat connection is accepted, before it reports logging in.
+    /// </summary>
+    public string? ReportedGameServerAddress { get; set; }
+
+    /// <summary>
+    ///     Whether the client has reported joining a game on this chat connection, and has not reported leaving it since.
+    /// </summary>
+    public bool ReportedJoiningGame => ReportedGameServerAddress is not null;
+
+    /// <summary>
     ///     Surfaces the authenticated account's identifier to the base session, so that it can be pushed into the ambient log context while commands are processed.
     /// </summary>
     protected override int? LoggingAccountID => Account?.ID;
@@ -141,7 +163,7 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
         // The Match Server Should Already Be Set From PrepareToJoinMatch
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_IN_GAME, Metadata.MatchServerConnectedTo);
 
-        string matchDescription = matchID >= 0 ? $"Match {matchID}" : "A Match";
+        string matchDescription = matchID >= 0 ? $"Match {matchID:D10}" : "A Match";
 
         // Broadcast A Join Message To The Terminal, With The Player's Name, The Match They Joined, And The Region They Are In
         Terminal.Broadcast(@$"Player ""{Account.Name}"" Joined {matchDescription} In Region ""{GameRegions.NormaliseServerLocation(Metadata.MatchServerConnectedTo?.Location ?? string.Empty)}""", Terminal.UsersInMatchesPerRegion());
@@ -293,10 +315,104 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
+    ///     Sends the client to the match of a match server, which the game client connects to unless it is already connected to a match server.
+    ///     A reminder repeats an earlier request, and the game client acts on both alike, telling them apart only when it reports which one it acted on.
+    /// </summary>
+    public ClientChatSession SendAutoMatchConnect(MatchType arrangedMatchType, int matchID, string serverAddress, ushort serverPort, bool reminder)
+    {
+        ChatBuffer connect = new ();
+
+        connect.WriteCommand(ChatProtocol.Command.CHAT_CMD_AUTO_MATCH_CONNECT);
+        connect.WriteInt8((byte) arrangedMatchType);       // The Arranged Match Type, As A "MatchType" Value, Which Mirrors The Game Client's "EArrangedMatchType"
+        connect.WriteInt32(matchID);                       // The Match Server's Match ID
+        connect.WriteString(serverAddress);                // The Match Server's IP Address
+        connect.WriteInt16(unchecked((short) serverPort)); // The Match Server's Port, Which The Game Client Reads As Unsigned, So A Port Above The Signed Range Is Reinterpreted Rather Than Rejected
+
+        // A Random Integer To Prevent Routers/Firewalls From Dropping Packets As Duplicates When Multiple Players Share The Same IP Address
+        // A Value Of 0xFFFFFFFF (uint(-1) Which Wraps Around By Overflow) Indicates A Connection Reminder Rather Than The Initial Connection Request
+        connect.WriteInt32(reminder ? -1 : Random.Shared.Next());
+
+        Send(connect);
+
+        return this;
+    }
+
+    /// <summary>
+    ///     Tells the game client that the match server of its match could not be joined, which takes it off the "match found" screen and asks its player to queue again ("CChatManager::HandleServerNotIdle").
+    ///     The game client leaves its group on this without telling the chat server, and ignores it while it is connected to a match server.
+    /// </summary>
+    public ClientChatSession SendMatchServerNotIdle(MatchType arrangedMatchType, int matchupID, string serverAddress, ushort serverPort)
+    {
+        ChatBuffer notIdle = new ();
+
+        notIdle.WriteCommand(ChatProtocol.Command.CHAT_CMD_SERVER_NOT_IDLE);
+        notIdle.WriteInt8((byte) arrangedMatchType);       // The Arranged Match Type, As In "AUTO_MATCH_CONNECT"
+        notIdle.WriteInt32(matchupID);                     // The Matchup ID, Which The Game Client Only Logs
+        notIdle.WriteString(serverAddress);                // The Match Server's IP Address, Without Which The Game Client Ignores The Message
+        notIdle.WriteInt16(unchecked((short) serverPort)); // The Match Server's Port, Without Which The Game Client Ignores The Message
+
+        Send(notIdle);
+
+        return this;
+    }
+
+    /// <summary>
+    ///     Sends a notice, which the game client shows as a server message from the given sender.
+    /// </summary>
+    public ClientChatSession SendNotice(string senderName, string message)
+    {
+        ChatBuffer notice = new ();
+
+        notice.WriteCommand(ChatProtocol.Command.CHAT_CMD_MESSAGE_ALL);
+        notice.WriteString(senderName); // Sender's Name
+        notice.WriteString(message);    // Message Content
+
+        Send(notice);
+
+        return this;
+    }
+
+    /// <summary>
+    ///     Tells the game client that it cannot join matchmaking because its user is locked to a match in progress, which the game client shows as its "Match Lock" popup.
+    ///     The game client leaves its group on this reply without telling the chat server ("CChatManager::HandleTMMJoinFailed"), and reads nothing after this reason, because the lock ends with its match rather than at a time which the popup could count down to.
+    /// </summary>
+    public ClientChatSession SendMatchLockRefusal()
+    {
+        ChatBuffer failure = new ();
+
+        failure.WriteCommand(ChatProtocol.Matchmaking.NET_CHAT_CL_TMM_FAILED_TO_JOIN);
+        failure.WriteInt8(Convert.ToByte(ChatProtocol.TMMFailedToJoinReason.TMMFTJR_MATCH_LOCK)); // Failure Reason
+
+        Send(failure);
+
+        return this;
+    }
+
+    /// <summary>
+    ///     Replaces the pending return to the locked match with the replacement, but only while the pending return is still the expected one, and cancels the expected return when it is replaced.
+    ///     Returns whether the pending return was replaced.
+    /// </summary>
+    public bool TryReplacePendingMatchLockReturn(MatchLockReturn? expected, MatchLockReturn? replacement)
+    {
+        if (Interlocked.CompareExchange(ref PendingReturn, replacement, expected) != expected)
+            return false;
+
+        expected?.Cancel();
+
+        return true;
+    }
+
+    /// <summary>
     ///     Tracks whether the per-account cleanup performed by <see cref="CleanUpSession"/> has already run for this session.
     ///     Required because both <see cref="Terminate"/> and <see cref="OnDisconnected"/> route through the same cleanup, and only one of them should take effect.
     /// </summary>
     private int CleanupCompleted;
+
+    /// <summary>
+    ///     Whether the per-account cleanup of this session has begun, after which nothing may be added which that cleanup removes, such as a place in a matchmaking group.
+    ///     It is read with a full memory fence, so that whoever adds such a thing first and reads this second is either found by the cleanup or finds that it has begun.
+    /// </summary>
+    internal bool CleanupHasBegun => Interlocked.CompareExchange(ref CleanupCompleted, 0, 0) is 1;
 
     /// <summary>
     ///     Performs the idempotent per-account in-memory cleanup associated with this chat session ending.
@@ -324,12 +440,15 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
         // Remove Any Pending Clan Creations Founded By This Account
         PendingClan.Creations.TryRemove(Account.ID, out _);
 
+        // End Any Pending Return To A Locked Match, Which Stops Its Reminders
+        Interlocked.Exchange(ref PendingReturn, null)?.Cancel();
+
         // Send Disconnection Notification To Online Peers (Friends And Clan Members)
         UpdateStatus(ChatProtocol.ChatClientStatus.CHAT_CLIENT_STATUS_DISCONNECTED);
 
-        // Remove The Chat Session From The Chat Sessions Collection
-        if (Context.ClientChatSessions.TryRemove(Account.Name, out ClientChatSession? _) is false)
-            Log.Error(@"Failed To Remove Chat Session For Account Name ""{AccountName}""", Account.Name);
+        // Remove The Chat Session From The Chat Sessions Collection, But Only If The Entry Still Maps To This Exact Session, Because The Account Can Have Logged In Again Meanwhile
+        if (Context.ClientChatSessions.TryRemove(new KeyValuePair<string, ClientChatSession>(Account.Name, this)) is false)
+            Log.Debug(@"Chat Session For Account Name ""{AccountName}"" Was Already Superseded", Account.Name);
 
         // Record The Last-Active Timestamp; The Account Entity Was Loaded On A Long-Disposed Handshake Context, So Issue A Direct Update Via A Fresh Scope
         // Fire-And-Forget Because The Cleanup Path Is Synchronous And This Telemetry Write Must Not Block The Disconnect
@@ -413,17 +532,27 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     }
 
     /// <summary>
-    ///     Checks if the specified account is a friend or clan member of this client.
-    ///     Used to determine if messages from muted/blocking users should still be delivered.
+    ///     Checks if the player of the specified session is a friend or clan member of this client.
+    ///     Used to mark the friends and clan members of each recipient in a matchmaking group's update.
     /// </summary>
-    /// <param name="accountID">The account ID to check.</param>
-    /// <returns><see langword="true"/> if the account is a friend or clan member, <see langword="false"/> otherwise.</returns>
-    public bool IsFriendOrClanMember(int accountID)
+    /// <param name="chatSession">The chat session of the player to check.</param>
+    /// <returns><see langword="true"/> if the player is a friend or clan member, <see langword="false"/> otherwise.</returns>
+    public bool IsFriendOrClanMember(ClientChatSession chatSession)
     {
-        bool isFriend = Account.FriendedPeers.Any(friend => friend.ID == accountID);
-        bool isClanMember = Account.Clan?.Members.Any(member => member.ID == accountID) ?? false;
+        bool isFriend = Account.FriendedPeers.Any(friend => friend.ID == chatSession.Account.ID);
+        bool isClanMember = Account.Clan is { } clan && chatSession.Account.Clan?.ID == clan.ID;
 
         return isFriend || isClanMember;
+    }
+
+    /// <summary>
+    ///     Gets the sessions of all friends and clan members that are currently online, each of them once.
+    /// </summary>
+    private List<ClientChatSession> GetFriendAndClanMemberSessions()
+    {
+        List<ClientChatSession> clanSessions = Account.Clan is { } clan ? Context.GetClanSessions(clan.ID) : [];
+
+        return [.. Context.GetFriendSessions(Account).Union(clanSessions)];
     }
 
     /// <summary>
@@ -433,13 +562,6 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     /// </summary>
     private void BroadcastConnectionStatusUpdate(ChatProtocol.ChatClientStatus status, MatchServer? matchServer = null)
     {
-        List<int> clanMemberIDs = [.. Account.Clan?.Members.Select(clanMember => clanMember.ID) ?? []];
-        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
-
-        List<ClientChatSession> onlinePeerSessions = [.. Context.ClientChatSessions.Values
-            .Where(chatSession => friendIDs.Any(friendID => friendID == chatSession.Account.ID) || clanMemberIDs.Any(clanMemberID => clanMemberID == chatSession.Account.ID))
-            .Select(chatSession => chatSession).Distinct()]; // Get All Online Friends And Clan Members
-
         ChatBuffer update = new ();
 
         update.WriteCommand(ChatProtocol.Command.CHAT_CMD_UPDATE_STATUS);
@@ -507,7 +629,7 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
 
         update.WriteInt32(Account.AscensionLevel); // Client's Ascension Level
 
-        foreach (ClientChatSession onlinePeerSession in onlinePeerSessions)
+        foreach (ClientChatSession onlinePeerSession in GetFriendAndClanMemberSessions())
             onlinePeerSession.Send(update);
     }
 
@@ -517,16 +639,11 @@ public class ClientChatSession(ConnectionContext connection, IServiceProvider se
     /// </summary>
     private void ReceiveFriendAndClanMemberConnectionStatus()
     {
-        List<int> clanMemberIDs = [.. Account.Clan?.Members.Select(clanMember => clanMember.ID) ?? []];
-        List<int> friendIDs = [.. Account.FriendedPeers.Select(friend => friend.ID)];
+        List<ClientChatSession> onlinePeerSessions = [.. GetFriendAndClanMemberSessions()
+            .Where(chatSession => chatSession.Metadata.ClientChatModeState is not ChatProtocol.ChatModeType.CHAT_MODE_INVISIBLE)];
 
-        Log.Debug(@"Sending Initial Status To ""{AccountName}"": FriendCount={FriendCount}, ClanMemberCount={ClanMemberCount}",
-            Account.Name, friendIDs.Count, clanMemberIDs.Count);
-
-        List<ClientChatSession> onlinePeerSessions = Context.ClientChatSessions.Values
-            .Where(chatSession => friendIDs.Any(friendID => friendID == chatSession.Account.ID) || clanMemberIDs.Any(clanMemberID => clanMemberID == chatSession.Account.ID))
-            .Where(chatSession => chatSession.Metadata.ClientChatModeState is not ChatProtocol.ChatModeType.CHAT_MODE_INVISIBLE)
-            .Select(chatSession => chatSession).Distinct().ToList(); // Get All Online Friends And Clan Members That Are Not Invisible
+        Log.Debug(@"Sending Initial Status To ""{AccountName}"": OnlinePeerCount={OnlinePeerCount}",
+            Account.Name, onlinePeerSessions.Count);
 
         ChatBuffer update = new ();
 

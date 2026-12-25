@@ -14,6 +14,14 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
 
         if (matchServer is null)
         {
+            // A Match Server Which Shuts Down Sends A Last IDLE Or SLEEPING Status, Which Its "shutdown" Request To The Master Server Can Overtake, So That Its Registration Is Already Gone
+            if (requestData.ServerID == session.Metadata?.ServerID && requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_IDLE or ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING)
+            {
+                Log.Information(@"The Status Update ""{Status}"" Of Match Server ID ""{MatchServerID}"" Was Ignored, Because Its Registration Was Already Gone, As It Can Be When A Match Server Shuts Down", requestData.Status, requestData.ServerID);
+
+                return;
+            }
+
             string? remoteEndPoint = session.RemoteEndPoint?.ToString();
 
             Log.Error(@"[BUG] Received Status Update For Unknown Match Server ID ""{MatchServerID}""" + Environment.NewLine + @"RemoteEndPoint: ""{RemoteEndPoint}"", Name: ""{MatchServerName}"", Address: ""{MatchServerAddress}:{MatchServerPort}"", HostName: ""{MatchServerHostName}"", MatchID: ""{MatchID}"", SlaveID: ""{SlaveID}"", Status: {Status}",
@@ -32,19 +40,20 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         matchServer.Status = requestData.Status;
 
         // Update Distributed Cache
-        await distributedCacheStore.SetMatchServer(matchServer.HostAccountName, matchServer);
+        if (await distributedCacheStore.UpdateMatchServerRegistration(matchServer) is false)
+        {
+            Log.Information(@"The Status Update Of Match Server ID ""{MatchServerID}"" Was Not Recorded, Because Its Registration Was Gone Or No Longer Carried The Session Cookie With Which It Was Read", requestData.ServerID);
+
+            return;
+        }
 
         Log.Information(@"Updated Status For Match Server ID ""{MatchServerID}"" To ""{Status}""", requestData.ServerID, requestData.Status);
 
-        // A KILLED Match Server Has Been Intentionally Terminated With No Respawn
-        // So We Remove It From The Pool And Distributed Cache Immediately Rather Than Waiting For Its Connection To Drop
-        if (requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_KILLED)
+        // A Match Server Reports IDLE Or SLEEPING Only Once It Has Reset, So A Match It Announced Is Over Even When Its Abandonment Never Arrived, As When Its Process Was Killed Mid-Match And Then Respawned
+        if (requestData.Status is ChatProtocol.ServerStatus.SERVER_STATUS_IDLE or ChatProtocol.ServerStatus.SERVER_STATUS_SLEEPING)
         {
-            Log.Information(@"Match Server ID ""{MatchServerID}"" Reported Status KILLED And Will Be Removed From The Pool", requestData.ServerID);
-
-            await session.Terminate(distributedCacheStore);
-
-            return;
+            foreach (MatchmakingMatch releasedMatch in MatchmakingService.CleanUpAnnouncedMatchesForServer(session.Metadata.ServerID))
+                Log.Warning(@"Released Match GUID {MatchGUID} From Match Server ID ""{MatchServerID}"", Which Reported ""{Status}"" Without Abandoning It", releasedMatch.GUID, session.Metadata.ServerID, requestData.Status);
         }
 
         // Broadcast The Status Update To The Terminal
@@ -53,9 +62,8 @@ public class ServerStatus(IDatabase distributedCacheStore) : IAsynchronousComman
         /*
             Availability For Match Allocation Is Driven By The Recorded Status
             Matchmaking Only Selects Match Servers Reported As IDLE (See "FindAvailableServerWithSession")
-            So An ACTIVE Or CRASHED Server Is Naturally Excluded, While Its Match Data Remains Available Via The Hydrated Session Metadata
-            A CRASHED Server Is Retained Because It May Respawn And Report IDLE Again
-            A Server That Genuinely Goes Away Is Removed By The Disconnect Cleanup And The "StaleHostReaper"
+            So An ACTIVE Server Is Naturally Excluded, While Its Match Data Remains Available Via The Hydrated Session Metadata
+            A Server That Goes Away Is Removed By Its "shutdown" Request To The Master Server When It Exits In An Orderly Way, And Otherwise By The "StaleHostReaper" Once It Has Had No Chat Session For Its Grace Period, Which Is Longer While It May Be Hosting
         */
     }
 }

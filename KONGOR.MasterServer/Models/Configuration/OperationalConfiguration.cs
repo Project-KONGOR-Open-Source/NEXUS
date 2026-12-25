@@ -5,6 +5,11 @@ public class OperationalConfiguration
     public const string ConfigurationSection = "Operational";
 
     public required OperationalConfigurationCDN CDN { get; set; }
+
+    /// <summary>
+    ///     The address of the web portal, which the messages of the day link to, or <see langword="null"/> if there is no web portal to link to.
+    /// </summary>
+    public string? PortalURL { get; set; }
 }
 
 public class OperationalConfigurationCDN

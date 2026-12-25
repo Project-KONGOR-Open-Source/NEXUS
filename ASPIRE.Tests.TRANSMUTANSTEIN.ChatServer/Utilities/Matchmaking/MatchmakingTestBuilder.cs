@@ -28,7 +28,7 @@ internal static class MatchmakingTestBuilder
     /// </summary>
     public static MatchmakingGroupInformation NormalRankedInformation() => new ()
     {
-        ClientVersion   = "4.10.1.0",
+        ClientVersion   = Distributions.Version,
         GroupType       = ChatProtocol.TMMType.TMM_TYPE_PVP,
         GameType        = ChatProtocol.TMMGameType.TMM_GAME_TYPE_NORMAL,
         MapName         = "caldavar",
@@ -45,7 +45,7 @@ internal static class MatchmakingTestBuilder
     /// </summary>
     public static MatchmakingGroupInformation CoopInformation() => new ()
     {
-        ClientVersion   = "4.10.1.0",
+        ClientVersion   = Distributions.Version,
         GroupType       = ChatProtocol.TMMType.TMM_TYPE_COOP,
         GameType        = ChatProtocol.TMMGameType.TMM_GAME_TYPE_CASUAL,
         MapName         = "caldavar",
@@ -60,15 +60,15 @@ internal static class MatchmakingTestBuilder
     /// <summary>
     ///     Constructs a single-member group (a solo queuer) with the supplied TMR and queue-start offset.
     /// </summary>
-    public static MatchmakingGroup BuildSoloGroup(double tmr, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int totalMatchCount = 100)
+    public static MatchmakingGroup BuildSoloGroup(double tmr, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int gameTypeMatchCount = 100)
     {
-        return BuildGroup([tmr], queuedMinutesAgo, information, totalMatchCount);
+        return BuildGroup([tmr], queuedMinutesAgo, information, gameTypeMatchCount);
     }
 
     /// <summary>
     ///     Constructs a group with the supplied member TMRs. The first TMR becomes the leader.
     /// </summary>
-    public static MatchmakingGroup BuildGroup(IReadOnlyList<double> memberTMRs, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int totalMatchCount = 100)
+    public static MatchmakingGroup BuildGroup(IReadOnlyList<double> memberTMRs, double queuedMinutesAgo = 0, MatchmakingGroupInformation? information = null, int gameTypeMatchCount = 100)
     {
         information ??= NormalRankedInformation();
 
@@ -82,28 +82,58 @@ internal static class MatchmakingTestBuilder
 
             ClientChatSession session = CreateNullSession(accountID, accountName);
 
-            MatchmakingGroupMember member = new (session)
-            {
-                Slot                     = Convert.ToByte(index + 1),
-                IsLeader                 = index == 0,
-                IsReady                  = true,
-                IsInGame                 = false,
-                IsEligibleForMatchmaking = true,
-                LoadingPercent           = 100,
-                GameModeAccess           = string.Empty,
-                TMR                      = memberTMRs[index],
-                CasualTMR                = memberTMRs[index],
-                TotalMatchCount          = totalMatchCount,
-                GameTypeMatchCount       = totalMatchCount
-            };
-
-            members.Add(member);
+            members.Add(BuildMember(session, index, memberTMRs[index], gameTypeMatchCount));
         }
 
         DateTimeOffset? queueStartTime = queuedMinutesAgo >= 0
             ? DateTimeOffset.UtcNow - TimeSpan.FromMinutes(queuedMinutesAgo)
             : null;
 
+        return AssembleGroup(members, information, queueStartTime);
+    }
+
+    /// <summary>
+    ///     Constructs a group of the supplied chat sessions at <see cref="BaselineTMR"/>, queued from now. The first session becomes the leader.
+    ///     Integration tests pass the sessions of authenticated clients, so that the chat server can send the members what it sends real players.
+    /// </summary>
+    public static MatchmakingGroup BuildGroup(IReadOnlyList<ClientChatSession> sessions, MatchmakingGroupInformation information)
+    {
+        List<MatchmakingGroupMember> members = [.. sessions.Select((session, index) => BuildMember(session, index, BaselineTMR, gameTypeMatchCount: 100))];
+
+        return AssembleGroup(members, information, DateTimeOffset.UtcNow);
+    }
+
+    /// <summary>
+    ///     Builds a one-versus-one match of two solo players, assigned to the given match server and in the given state.
+    /// </summary>
+    public static MatchmakingMatch BuildMatchOnServer(int serverID, MatchmakingMatchState state)
+    {
+        MatchmakingTeam legionTeam = MatchmakingTeam.FromGroups([BuildSoloGroup(BaselineTMR)], teamSize: 1);
+        MatchmakingTeam hellbourneTeam = MatchmakingTeam.FromGroups([BuildSoloGroup(BaselineTMR)], teamSize: 1);
+
+        MatchmakingMatch match = MatchmakingMatch.FromTeams(legionTeam, hellbourneTeam);
+
+        match.AssignedServerID = serverID;
+        match.State = state;
+
+        return match;
+    }
+
+    private static MatchmakingGroupMember BuildMember(ClientChatSession session, int index, double tmr, int gameTypeMatchCount) => new (session)
+    {
+        Slot                     = Convert.ToByte(index + 1),
+        IsLeader                 = index == 0,
+        IsReady                  = true,
+        IsInGame                 = false,
+        IsEligibleForMatchmaking = true,
+        LoadingPercent           = 100,
+        GameModeAccess           = string.Empty,
+        TMR                      = tmr,
+        GameTypeMatchCount       = gameTypeMatchCount
+    };
+
+    private static MatchmakingGroup AssembleGroup(List<MatchmakingGroupMember> members, MatchmakingGroupInformation information, DateTimeOffset? queueStartTime)
+    {
         MatchmakingGroup group = (MatchmakingGroup)Activator.CreateInstance(typeof(MatchmakingGroup), nonPublic: true)!;
 
         group.Members        = members;

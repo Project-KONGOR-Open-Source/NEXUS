@@ -46,19 +46,44 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
     }
 
     /// <summary>
+    ///     Creates an account of the user of the main account, which is not the user's main account, and which logs in with the user's password.
+    /// </summary>
+    public async Task<Account> CreateSubAccount(Account mainAccount, string subAccountName)
+    {
+        using IServiceScope scope = webApplicationFactory.Services.CreateScope();
+
+        MerrickContext merrickContext = scope.ServiceProvider.GetRequiredService<MerrickContext>();
+
+        User user = await merrickContext.Users.SingleAsync(user => user.Accounts.Any(account => account.ID == mainAccount.ID));
+
+        Account subAccount = new ()
+        {
+            Name = subAccountName,
+            User = user,
+            IsMain = false
+        };
+
+        user.Accounts.Add(subAccount);
+
+        await merrickContext.SaveChangesAsync();
+
+        return subAccount;
+    }
+
+    /// <summary>
     ///     Creates an account and then performs the complete SRP authentication flow against it.
     /// </summary>
-    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password)
+    public async Task<SRPAuthenticationData> AuthenticateWithSRP(string emailAddress, string accountName, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null, string? forwardedScheme = null)
     {
         (Account account, string _) = await CreateAccountWithSRPCredentials(emailAddress, accountName, password);
 
-        return await PerformFullAuthentication(account, password);
+        return await PerformFullAuthentication(account, password, userAgent, systemInformation, systemInformationHashes, forwardedScheme);
     }
 
     /// <summary>
     ///     Performs the complete SRP authentication flow without creating an account first.
     /// </summary>
-    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password)
+    public async Task<SRPAuthenticationData> PerformFullAuthentication(Account account, string password, string? userAgent = null, string? systemInformation = null, string? systemInformationHashes = null, string? forwardedScheme = null)
     {
         using IServiceScope scope = webApplicationFactory.Services.CreateScope();
 
@@ -73,7 +98,11 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
 
         HttpClient httpClient = webApplicationFactory.CreateClient();
 
-        httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "S2 Games/Heroes Of Newerth/4.10.1.0/wac/x86_64");
+        // The Game Client's User Agent, At The Distributions' Version, Unless A Test Names Another
+        httpClient.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", userAgent ?? $"S2 Games | Heroes Of Newerth | {Distributions.Version} | WAC");
+
+        if (forwardedScheme is not null)
+            httpClient.DefaultRequestHeaders.Add("X-Forwarded-Proto", forwardedScheme);
 
         SrpParameters parameters = SrpParameters.Create<System.Security.Cryptography.SHA256>
             (SRPAuthenticationSessionDataStageOne.SafePrimeNumber, SRPAuthenticationSessionDataStageOne.MultiplicativeGroupGenerator);
@@ -88,7 +117,7 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
         {
             { "login", account.Name },
             { "A", clientEphemeral.Public },
-            { "SysInfo", "MAC123|system|info|data|testhash" }
+            { "SysInfo", systemInformation ?? "MAC123|system|info|data|testhash" }
         };
 
         FormUrlEncodedContent preAuthContent = new (preAuthFormData);
@@ -132,7 +161,7 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
             { "MajorVersion", "4" },
             { "MinorVersion", "10" },
             { "MicroVersion", "1" },
-            { "SysInfo", "testhash|testhash|testhash|testhash|testhash" }
+            { "SysInfo", systemInformationHashes ?? "testhash|testhash|testhash|testhash|testhash" }
         };
 
         FormUrlEncodedContent authContent = new (authFormData);
@@ -163,6 +192,8 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
         string name = stageTwoData["nickname"] as string ?? throw new NullReferenceException("Name Is NULL");
         string email = stageTwoData["email"] as string ?? throw new NullReferenceException("Email Is NULL");
         List<string>? chatChannels = (stageTwoData["chatrooms"] as IEnumerable<object>)?.Cast<string>().ToList();
+        IDictionary<object, object>? accountInformation = (stageTwoData["infos"] as IEnumerable<object>)?.Cast<IDictionary<object, object>>().Single();
+        IDictionary<object, object>? friends = (stageTwoData["buddy_list"] as IDictionary<object, object>)?.Values.Single() as IDictionary<object, object>;
 
         return new SRPAuthenticationData
         {
@@ -172,7 +203,10 @@ public sealed class SRPAuthenticationService(KONGORIntegrationWebApplicationFact
             Cookie = cookie,
             Name = name,
             Email = email,
-            ChatChannels = chatChannels
+            ChatChannels = chatChannels,
+            CustomIconAddress = stageTwoData["icb_url"] as string,
+            AccountInformation = accountInformation,
+            Friends = friends
         };
     }
 

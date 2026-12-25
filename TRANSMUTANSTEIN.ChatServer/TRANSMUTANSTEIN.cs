@@ -105,7 +105,8 @@ public class TRANSMUTANSTEIN
         });
 
         // Add Distributed Cache; The Connection String Maps To The "distributed-cache" Resource Defined In ASPIRE.ApplicationHost
-        builder.AddRedisClient("DISTRIBUTED-CACHE");
+        // The Exceptions Of Its Client Name No Keys, Because A Session Cookie Is A Part Of Some Keys, And The Exceptions Are Logged
+        builder.AddRedisClient("DISTRIBUTED-CACHE", configureOptions: options => options.IncludeDetailInExceptions = false);
 
         // Register IDatabase From IConnectionMultiplexer
         builder.Services.AddSingleton<IDatabase>(serviceProvider => serviceProvider.GetRequiredService<IConnectionMultiplexer>().GetDatabase());
@@ -116,11 +117,21 @@ public class TRANSMUTANSTEIN
         // Register Flood Prevention Service
         builder.Services.AddSingleton<FloodPreventionService>();
 
+        // Register The Match Server Reconnect Query That Asks Match Servers Whether A Player's Slot Can Still Be Reclaimed
+        builder.Services.AddSingleton<MatchServerReconnectQuery>();
+
+        // Register The Match Lock Service That Verifies A Match Lock Before Its Player Is Sent Back To The Locked Match
+        builder.Services.AddSingleton<MatchLockService>();
+
         // Register Account Logout Subscriber Service That Consumes Force-Logout Signals Published By The Master Server
         builder.Services.AddHostedService<LogoutMonitor>();
 
+        // Register Match Lock Refusal Subscriber Service That Consumes The Master Server's Refusals Of Locked Players' Client Connections, Which Match Servers Do Not Report Over Chat
+        builder.Services.AddHostedService<MatchLockRefusalMonitor>();
+
         // Register The Stale Host Reaper That Removes Cached Match Servers And Managers With No Live Chat Session
-        builder.Services.AddHostedService<StaleHostReaper>();
+        builder.Services.AddSingleton<StaleHostReaper>();
+        builder.Services.AddHostedService(serviceProvider => serviceProvider.GetRequiredService<StaleHostReaper>());
 
         // Register The General Chat Channel Compactor That Consolidates The Members Of The General Channels Into As Few Channels As They Need
         builder.Services.AddHostedService<GeneralChatChannelCompactor>();
@@ -132,24 +143,7 @@ public class TRANSMUTANSTEIN
         builder.Services.AddHealthChecks().AddCheck<ChatServerHealthCheck>("TRANSMUTANSTEIN Chat Server Health Check");
 
         // Configure Forwarded Headers For Reverse Proxy Support
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            string proxy = Environment.GetEnvironmentVariable("INFRASTRUCTURE_GATEWAY") ?? throw new NullReferenceException("Infrastructure Gateway Is NULL");
-
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-
-            IPAddress[] proxyResolvedAddresses;
-
-            try { proxyResolvedAddresses = Dns.GetHostAddresses(proxy); }
-            catch (Exception exception) { throw new InvalidOperationException($@"Failed To Resolve Proxy Host ""{proxy}""", exception); }
-
-            foreach (IPAddress proxyResolvedAddress in proxyResolvedAddresses)
-                if (proxyResolvedAddress.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                    options.KnownProxies.Add(proxyResolvedAddress);
-
-            // Only Trust The Last Forwarded Header In The Chain
-            options.ForwardLimit = 1;
-        });
+        builder.Services.AddGatewayForwardedHeaders();
 
         // Build The Application
         WebApplication application = builder.Build();
@@ -173,8 +167,9 @@ public class TRANSMUTANSTEIN
             application.UseExceptionHandler("/error");
         }
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         // Automatically Redirect HTTP Requests To HTTPS
         application.UseHttpsRedirection();

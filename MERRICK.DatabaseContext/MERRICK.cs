@@ -56,24 +56,7 @@ public class MERRICK
         builder.Services.AddHealthChecks().AddCheck<DatabaseHealthCheck>("MERRICK Database Health Check");
 
         // Configure Forwarded Headers For Reverse Proxy Support
-        builder.Services.Configure<ForwardedHeadersOptions>(options =>
-        {
-            string proxy = Environment.GetEnvironmentVariable("INFRASTRUCTURE_GATEWAY") ?? throw new NullReferenceException("Infrastructure Gateway Is NULL");
-
-            options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
-
-            IPAddress[] proxyResolvedAddresses;
-
-            try { proxyResolvedAddresses = Dns.GetHostAddresses(proxy); }
-            catch (Exception exception) { throw new InvalidOperationException($@"Failed To Resolve Proxy Host ""{proxy}""", exception); }
-
-            foreach (IPAddress proxyResolvedAddress in proxyResolvedAddresses)
-                if (proxyResolvedAddress.AddressFamily is AddressFamily.InterNetwork or AddressFamily.InterNetworkV6)
-                    options.KnownProxies.Add(proxyResolvedAddress);
-
-            // Only Trust The Last Forwarded Header In The Chain
-            options.ForwardLimit = 1;
-        });
+        builder.Services.AddGatewayForwardedHeaders();
 
         // Build The Application
         WebApplication application = builder.Build();
@@ -94,8 +77,9 @@ public class MERRICK
             application.UseExceptionHandler("/error");
         }
 
-        // Enforce HTTPS With Strict Transport Security
-        application.UseHsts();
+        // Enforce HTTPS With Strict Transport Security, But Not In Development, Where A Browser Would Remember HTTPS For A Host Which Also Answers Plain HTTP
+        if (application.Environment.IsDevelopment() is false)
+            application.UseHsts();
 
         // Automatically Redirect HTTP Requests To HTTPS
         application.UseHttpsRedirection();

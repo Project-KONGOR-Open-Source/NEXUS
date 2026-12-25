@@ -32,9 +32,13 @@ public class User
 
     public int PlinkoTickets { get; set; } = 0;
 
-    public int TotalLevel { get; set; } = 0;
-
+    /// <summary>
+    ///     The experience which the matches of all of the user's accounts have awarded.
+    /// </summary>
     public int TotalExperience { get; set; } = 0;
+
+    [NotMapped]
+    public int TotalLevel => AccountProgression.GetLevelFromExperience(TotalExperience);
 
     public List<string> OwnedStoreItems { get; set; } = ["ai.Default Icon", "cc.white", "t.Standard"];
 

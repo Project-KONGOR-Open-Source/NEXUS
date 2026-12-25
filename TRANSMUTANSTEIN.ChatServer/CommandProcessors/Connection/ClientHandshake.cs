@@ -1,9 +1,37 @@
 ﻿namespace TRANSMUTANSTEIN.ChatServer.CommandProcessors.Connection;
 
 [ChatCommand(ChatProtocol.ClientToChatServer.NET_CHAT_CL_CONNECT)]
+[CarriesSecret]
 public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheStore) : IAsynchronousCommandProcessor<ClientChatSession>
 {
+    /// <summary>
+    ///     The sender name which the notice to a session that has just been logged out elsewhere carries.
+    /// </summary>
+    internal const string LoggedInElsewhereSenderName = "Login";
+
+    /// <summary>
+    ///     The notice text for a session that has been logged out because the user logged in elsewhere, naming the account which has just logged in.
+    /// </summary>
+    internal static string LoggedInElsewhereMessage(string accountName) => $@"You have logged in as ""{accountName}"" elsewhere, so you have been logged out here. Any game in progress here carries on.";
+
     public async Task Process(ClientChatSession session, ChatBuffer buffer)
+    {
+        try
+        {
+            await LogIn(session, buffer);
+        }
+
+        catch
+        {
+            // The Game Client Connects Again After A Lost Connection, But Waits For Good On One Which Stays Open Without An Answer
+            // "Terminate" Is Not Used, Because It Would Log The Player Out Of The Whole Game
+            session.Disconnect();
+
+            throw;
+        }
+    }
+
+    private async Task LogIn(ClientChatSession session, ChatBuffer buffer)
     {
         ClientHandshakeRequestData requestData = new (buffer);
 
@@ -16,8 +44,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         // Ensure Session Cookie Exists In Cache
         if (cachedAccountName is null)
         {
-            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie ""{SessionCookie}"" Not Found In Cache",
-                requestData.AccountID, requestData.SessionCookie);
+            Log.Warning(@"Authentication Failed For Account ID ""{AccountID}"": Session Cookie Not Found In Cache", requestData.AccountID);
 
             await session
                 .Reject(ChatProtocol.ChatRejectReason.ECR_AUTH_FAILED)
@@ -29,7 +56,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
         Account? account = await merrick.Accounts
             .Include(account => account.User).ThenInclude(user => user.Accounts)
             .Include(account => account.FriendedPeers)
-            .Include(account => account.Clan).ThenInclude(clan => clan!.Members)
+            .Include(account => account.Clan)
             .SingleOrDefaultAsync(account => account.ID == requestData.AccountID);
 
         if (account is null)
@@ -70,9 +97,24 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
             return;
         }
 
+        // Validate Client Version, Before Anything Is Disconnected, So That A Client Which Is Turned Away Takes Nothing From The Account's Existing Sessions
+        if (Distributions.FormatVersion(requestData.ClientVersionMajor, requestData.ClientVersionMinor, requestData.ClientVersionPatch, requestData.ClientVersionRevision) is not Distributions.Version)
+        {
+            Log.Warning(@"Rejected Chat Connection For Account ""{AccountName}"": Version ""{Version}"" Is Not The Expected Version ""{ExpectedVersion}""",
+                account.Name, Distributions.FormatVersion(requestData.ClientVersionMajor, requestData.ClientVersionMinor, requestData.ClientVersionPatch, requestData.ClientVersionRevision), Distributions.Version);
+
+            await session
+                .Reject(ChatProtocol.ChatRejectReason.ECR_BAD_VERSION)
+                .Terminate();
+
+            return;
+        }
+
+        // The Game Client's Text For The Account Sharing Reject Talks About Sharing Linked Sub-Accounts, So A Plain Notice Precedes It
+        // The Client Handles Frames In Order And Shows The Notice In The Same Chat Panes, So It Reads Before The Reject
         // Check For Concurrent Connections: Disconnect Any Other Existing Sessions For This Account Or For Any Sub-Account Of The Same User
-        // Ignore Staff And Guest Accounts For Concurrent Connection Checks
-        if (account.Type is not AccountType.Staff and not AccountType.Guest)
+        // An Account Which Stands Alone, As A Guest Or Staff Account Does, Only Disconnects Its Own Existing Session, Below
+        if (SRPAuthenticationHandlers.LoginAffectsOtherAccounts(account.Type))
         {
             List<int> subAccountIDs = [.. account.User.Accounts.Select(subAccount => subAccount.ID)];
 
@@ -87,6 +129,7 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
                         subAccountID, existingSessionMatch.Account.Name);
 
                     await existingSessionMatch
+                        .SendNotice(LoggedInElsewhereSenderName, LoggedInElsewhereMessage(account.NameWithClanTag))
                         .Reject(ChatProtocol.ChatRejectReason.ECR_ACCOUNT_SHARING)
                         .Terminate();
                 }
@@ -98,25 +141,25 @@ public class ClientHandshake(MerrickContext merrick, IDatabase distributedCacheS
             Log.Information(@"Disconnecting Existing Session For Account ""{AccountName}"" Due To Concurrent Connection Attempt", account.Name);
 
             await existingSession
+                .SendNotice(LoggedInElsewhereSenderName, LoggedInElsewhereMessage(account.NameWithClanTag))
                 .Reject(ChatProtocol.ChatRejectReason.ECR_ACCOUNT_SHARING)
                 .Terminate();
         }
 
-        // Validate Client Version
-        if ($"{requestData.ClientVersionMajor}.{requestData.ClientVersionMinor}.{requestData.ClientVersionPatch}.{requestData.ClientVersionRevision}" is not "4.10.1.0")
-        {
-            await session
-                .Reject(ChatProtocol.ChatRejectReason.ECR_BAD_VERSION)
-                .Terminate();
-
-            return;
-        }
-
-        // Accept Connection, Send Options, Then Complete The Connection
+        // Accept Connection, Then Send Options
         session
             .Accept(account)
-            .SendOptionsAndRemoteCommands()
-            .SetOnline();
+            .SendOptionsAndRemoteCommands();
+
+        // A Friendship Can Have Begun Or Ended Since The Account Was Loaded, When There Was No Session Yet Which Could Be Told
+        await Friend.UpdateSessions(merrick, account.ID);
+
+        // Another Log-In Of The Same User Can Have Ended The Session Meanwhile, After Which The Player's Friends Must Not Be Told That They Are Connected
+        if (session.CleanupHasBegun)
+            return;
+
+        // Complete The Connection
+        session.SetOnline();
     }
 }
 

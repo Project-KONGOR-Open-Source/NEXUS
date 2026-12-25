@@ -3,7 +3,7 @@ namespace KONGOR.MasterServer.Models.RequestResponse.Stats;
 /// <summary>
 ///     Response for show_stats with table="campaign_casual" (casual ranked matchmaking statistics with cam_cs_ prefix).
 /// </summary>
-public class CampaignCasualStatisticsResponse(Account account, AccountStatistics statistics, AggregateStatistics aggregates)
+public class CampaignCasualStatisticsResponse(Account account, AccountStatistics statistics, AggregateStatistics aggregates, int? leaderboardPosition)
 {
     /// <summary>
     ///     The per-hero statistics totals for this game mode, aggregated across every hero the account has played.
@@ -637,10 +637,10 @@ public class CampaignCasualStatisticsResponse(Account account, AccountStatistics
 
     /// <summary>
     ///     The highest leaderboard ranking achieved in the current season (Immortal rank only).
-    ///     Only populated for players with Immortal rank (medal 21+).
+    ///     Always <see langword="null"/>, because nothing records a player's best leaderboard position.
     /// </summary>
     [PHPProperty("highest_ranking")]
-    public int? HighestRanking => RankExtensions.GetRank(statistics.SkillRating) is Rank.IMMORTAL ? 1 : null; // TODO: Implement Actual Leaderboard Ranking Retrieval
+    public int? HighestRanking => null;
 
     /// <summary>
     ///     The current campaign casual level (season medal) in this season, which the client translates into the rank name and the rank icon.
@@ -650,10 +650,10 @@ public class CampaignCasualStatisticsResponse(Account account, AccountStatistics
 
     /// <summary>
     ///     The current leaderboard ranking position (Immortal rank only).
-    ///     Only populated for players with Immortal rank (medal 21+).
+    ///     Only populated for players with Immortal rank (medal 20).
     /// </summary>
     [PHPProperty("current_ranking")]
-    public int? CurrentRanking => RankExtensions.GetRank(statistics.SkillRating) is Rank.IMMORTAL ? 1 : null; // TODO: Implement Actual Leaderboard Ranking Retrieval
+    public int? CurrentRanking => leaderboardPosition;
 
     /// <summary>
     ///     The percentage progress towards the next campaign casual level.
@@ -702,6 +702,18 @@ public class CampaignCasualStatisticsResponse(Account account, AccountStatistics
     /// </summary>
     [PHPProperty("curr_season_cam_cs_discos")]
     public string CurrentSeasonCampaignCasualDisconnections { get; init; } = statistics.MatchesDisconnected.ToString();
+
+    /// <summary>
+    ///     Total campaign games played in the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_games_played")]
+    public string CurrentSeasonCampaignGamesPlayed { get; init; } = aggregates.CampaignGamesPlayed.ToString();
+
+    /// <summary>
+    ///     Total disconnections in campaign games from the current season.
+    /// </summary>
+    [PHPProperty("curr_season_cam_discos")]
+    public string CurrentSeasonCampaignDisconnections { get; init; } = aggregates.CampaignDisconnections.ToString();
 
     /// <summary>
     ///     Campaign reward data including medal levels and achievement status.
