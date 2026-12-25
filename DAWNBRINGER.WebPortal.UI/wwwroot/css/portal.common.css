@@ -224,6 +224,11 @@ h1:focus {
     width: 100px;
 }
 
+.page-subtitle {
+    max-width: 720px;
+    text-wrap: balance;
+}
+
 /* --- Button Glow Effects ----------------------------------- */
 
 .glow-button {
