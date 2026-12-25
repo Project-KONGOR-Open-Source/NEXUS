@@ -141,7 +141,7 @@ public static partial class MessageOfTheDayPage
                             dots.classList.add('hidden');
                         }
 
-                        // The Average Colours Of The Picture's Upper And Lower Halves, Darkened, Become The Article's Gradient And Its Back Button, And The Upper One, Brightened, Its Edge And Its Embers
+                        // The Average Colours Of The Picture's Upper And Lower Halves Become The Colours Of The Article, Its Back Button, Its Edge, And Its Embers
                         function colourArticle(address) {
                             var picture = new Image();
                             picture.onload = function () {
@@ -166,15 +166,20 @@ public static partial class MessageOfTheDayPage
                                 }
                                 function darken(colour, factor) { return colour.map(function (value) { return Math.round(value * factor); }); }
                                 function lighten(colour, amount) { return colour.map(function (value) { return Math.round(value + (255 - value) * amount); }); }
-                                function brighten(colour) { return colour.map(function (value) { return Math.round(value * 235 / Math.max(1, colour[0], colour[1], colour[2])); }); }
+                                // Pictures Differ In Brightness And In Strength Of Colour, So Every Average Loses Half Of Its Grey And Is Brought To The Same Brightness
+                                function strengthen(colour) {
+                                    var grey = Math.min(colour[0], colour[1], colour[2]) / 2;
+                                    var highest = Math.max(1, Math.max(colour[0], colour[1], colour[2]) - grey);
+                                    return colour.map(function (value) { return Math.round((value - grey) * 235 / highest); });
+                                }
                                 function css(colour) { return 'rgb(' + colour.join(',') + ')'; }
-                                var upper = average(0, 4);
-                                var lower = average(4, 8);
-                                article.style.setProperty('--surface', 'linear-gradient(160deg, ' + css(darken(upper, 0.42)) + ' 0%, ' + css(darken(lower, 0.30)) + ' 55%, #0e0605 100%)');
-                                article.style.setProperty('--back-background', css(darken(upper, 0.28)));
-                                article.style.setProperty('--back-border', css(lighten(darken(upper, 0.9), 0.15)));
+                                var upper = strengthen(average(0, 4));
+                                var lower = strengthen(average(4, 8));
+                                article.style.setProperty('--surface', 'linear-gradient(160deg, ' + css(darken(upper, 0.3)) + ' 0%, ' + css(darken(lower, 0.17)) + ' 55%, #0e0605 100%)');
+                                article.style.setProperty('--back-background', css(darken(upper, 0.18)));
+                                article.style.setProperty('--back-border', css(lighten(darken(upper, 0.6), 0.15)));
                                 article.style.setProperty('--back-text', css(lighten(upper, 0.7)));
-                                article.style.setProperty('--glow', css(lighten(brighten(upper), 0.2)));
+                                article.style.setProperty('--glow', css(lighten(upper, 0.2)));
                             };
                             picture.src = address;
                         }
