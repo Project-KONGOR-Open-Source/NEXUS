@@ -70,18 +70,24 @@ public static partial class MessageOfTheDayPage
                     .dots span { width: 0.6vw; height: 0.6vw; border-radius: 50%; background: rgba(90, 61, 36, 0.9); box-shadow: 0 0 3px rgba(0, 0, 0, 0.9); transition: background 0.3s; }
                     .dots span.on { background: #e0b060; }
                     .hidden { display: none; }
-                    .article { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; z-index: 5; background: #160807; border-radius: 6px; }
+                    .article { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: none; flex-direction: column; z-index: 5; }
                     .article.open { display: flex; }
+                    .reading .viewport, .reading .arrow, .reading .dots { visibility: hidden; }
+                    .surface { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; background: var(--surface, #160807); }
+                    .ember { position: absolute; bottom: -1vw; border-radius: 50%; background: var(--glow, #ffb45a); box-shadow: 0 0 0.6vw 0.2vw var(--glow, #ffb45a); opacity: 0; animation: rise linear infinite; }
+                    @keyframes rise { 0% { transform: translate(0, 0); opacity: 0; } 12% { opacity: 0.7; } 60% { opacity: 0.4; } 100% { transform: translate(var(--drift), -36vw); opacity: 0; } }
+                    .edge { position: absolute; width: 100%; height: 100%; fill: none; stroke: var(--glow, #ffb45a); pointer-events: none; }
                     .back { position: absolute; top: 5%; left: 2%; z-index: 2; display: flex; align-items: center; gap: 0.4em; padding: 0.5vw 1.4vw 0.5vw 0.8vw; border-radius: 999px; background: var(--back-background, rgba(20, 8, 6, 0.6)); border: 2px solid var(--back-border, #8a6a40); color: var(--back-text, #f0d090); font-size: 1.3vw; font-weight: 500; cursor: pointer; transition: filter 0.2s; }
                     .back svg { width: 1.3em; height: 1.3em; }
                     .back:hover { filter: brightness(1.35); }
-                    .scroll { flex: 1 1 auto; overflow-y: auto; padding: 7% 0 4%; }
-                    .column { width: 50%; margin: 0 auto; }
+                    .scroll { position: relative; flex: 1 1 auto; margin: 1.2vw; overflow-y: auto; padding: 5% 0 2%; }
+                    .column { width: 66%; margin: 0 auto; }
                     .heading { padding-bottom: 1.2em; margin-bottom: 1.2em; border-bottom: 1px solid var(--back-border, #5a3d24); }
                     .heading h1 { margin-bottom: 0.2em; font-size: 2.6vw; line-height: 1.15; font-weight: 700; color: #f4dfb4; text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.6); }
                     .heading p { font-size: 1.4vw; color: #d0b890; }
                     .body { font-size: 1.3vw; line-height: 1.65; color: #ead6b4; user-select: text; }
                     .body p, .body ul, .body ol, .body pre { margin-bottom: 0.8em; }
+                    .body > :last-child { margin-bottom: 0; }
                     .body ul, .body ol { padding-left: 1.4em; }
                     .body code, .body pre { font-family: "Ubuntu Sans Mono", monospace; font-size: 0.92em; }
                     .body code { padding: 0.1em 0.35em; border-radius: 4px; background: rgba(0, 0, 0, 0.35); }
@@ -98,6 +104,8 @@ public static partial class MessageOfTheDayPage
                     <div class="arrow right"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 4 17 12 9 20"/></svg></div>
                     <div class="dots"></div>
                     <div class="article">
+                        <div class="surface"></div>
+                        <svg class="edge"><path opacity="0.22"/><path opacity="0.55"/><path/></svg>
                         <div class="back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 4 7 12 15 20"/></svg>Back</div>
                         <div class="scroll"><div class="column">
                             <div class="heading"><h1></h1><p></p></div>
@@ -114,6 +122,11 @@ public static partial class MessageOfTheDayPage
                         var dots = frame.querySelector('.dots');
                         var arrows = frame.querySelectorAll('.arrow');
                         var article = frame.querySelector('.article');
+                        var surface = article.querySelector('.surface');
+                        var edge = article.querySelectorAll('.edge path');
+                        var points = [];
+                        var waves = 0;
+                        var unit = 1;
                         var centre = 0;
                         var hovering = false;
 
@@ -128,7 +141,7 @@ public static partial class MessageOfTheDayPage
                             dots.classList.add('hidden');
                         }
 
-                        // The Average Colours Of The Picture's Upper And Lower Halves, Darkened, Become The Article's Gradient And Its Back Button
+                        // The Average Colours Of The Picture's Upper And Lower Halves Become The Colours Of The Article, Its Back Button, Its Edge, And Its Embers
                         function colourArticle(address) {
                             var picture = new Image();
                             picture.onload = function () {
@@ -153,25 +166,85 @@ public static partial class MessageOfTheDayPage
                                 }
                                 function darken(colour, factor) { return colour.map(function (value) { return Math.round(value * factor); }); }
                                 function lighten(colour, amount) { return colour.map(function (value) { return Math.round(value + (255 - value) * amount); }); }
+                                // Pictures Differ In Brightness And In Strength Of Colour, So Every Average Loses Half Of Its Grey And Is Brought To The Same Brightness
+                                function strengthen(colour) {
+                                    var grey = Math.min(colour[0], colour[1], colour[2]) / 2;
+                                    var highest = Math.max(1, Math.max(colour[0], colour[1], colour[2]) - grey);
+                                    return colour.map(function (value) { return Math.round((value - grey) * 235 / highest); });
+                                }
                                 function css(colour) { return 'rgb(' + colour.join(',') + ')'; }
-                                var upper = average(0, 4);
-                                var lower = average(4, 8);
-                                article.style.background = 'linear-gradient(160deg, ' + css(darken(upper, 0.42)) + ' 0%, ' + css(darken(lower, 0.30)) + ' 55%, #0e0605 100%)';
-                                article.style.setProperty('--back-background', css(darken(upper, 0.28)));
-                                article.style.setProperty('--back-border', css(lighten(darken(upper, 0.9), 0.15)));
+                                var upper = strengthen(average(0, 4));
+                                var lower = strengthen(average(4, 8));
+                                article.style.setProperty('--surface', 'linear-gradient(160deg, ' + css(darken(upper, 0.3)) + ' 0%, ' + css(darken(lower, 0.17)) + ' 55%, #0e0605 100%)');
+                                article.style.setProperty('--back-background', css(darken(upper, 0.18)));
+                                article.style.setProperty('--back-border', css(lighten(darken(upper, 0.6), 0.15)));
                                 article.style.setProperty('--back-text', css(lighten(upper, 0.7)));
+                                article.style.setProperty('--glow', css(lighten(upper, 0.2)));
                             };
                             picture.src = address;
                         }
 
+                        // The Edge Is A Rounded Rectangle Walked Clockwise, Kept As Points With The Directions Which Lead Out Of It
+                        function measureEdge() {
+                            var width = article.clientWidth;
+                            var margin = width * 0.007;
+                            var radius = width * 0.015;
+                            var right = width - margin;
+                            var bottom = article.clientHeight - margin;
+                            var corner = 'A' + radius + ' ' + radius + ' 0 0 1 ';
+                            var path = edge[0];
+                            path.setAttribute('d', 'M' + (margin + radius) + ' ' + margin + 'H' + (right - radius) + corner + right + ' ' + (margin + radius) + 'V' + (bottom - radius) + corner + (right - radius) + ' ' + bottom
+                                + 'H' + (margin + radius) + corner + margin + ' ' + (bottom - radius) + 'V' + (margin + radius) + corner + (margin + radius) + ' ' + margin);
+                            var length = path.getTotalLength();
+                            unit = width / 1000;
+                            waves = Math.round(length / (80 * unit));
+                            points = [];
+                            for (var index = 0; index < waves * 12; index++) {
+                                var at = length * index / (waves * 12);
+                                var point = path.getPointAtLength(at);
+                                var before = path.getPointAtLength((at - 1 + length) % length);
+                                var after = path.getPointAtLength((at + 1) % length);
+                                var distance = Math.hypot(after.x - before.x, after.y - before.y);
+                                points.push({ x: point.x, y: point.y, outX: (after.y - before.y) / distance, outY: (before.x - after.x) / distance });
+                            }
+                            edge[0].style.strokeWidth = 5 * unit;
+                            edge[1].style.strokeWidth = 1.2 * unit;
+                            edge[2].style.strokeWidth = 1.7 * unit;
+                        }
+
+                        // Two Waves Of Different Lengths Travel Clockwise Along The Edge, And Each Fits It A Whole Number Of Times, So That Its Ends Meet
+                        function rippledEdge(seconds, count, height, speed) {
+                            var slowCount = Math.round(count * 0.38);
+                            return points.map(function (point, index) {
+                                var turn = 2 * Math.PI * index / points.length;
+                                var push = unit * height * (Math.sin(count * turn - speed * seconds) + 0.62 * Math.sin(slowCount * turn - 0.58 * speed * seconds));
+                                return (index === 0 ? 'M' : 'L') + (point.x + point.outX * push).toFixed(1) + ' ' + (point.y + point.outY * push).toFixed(1);
+                            }).join('') + 'Z';
+                        }
+
+                        // The Edge Only Moves While An Article Is Open, So That The Carousel Is Not Drawn Again And Again For Nothing
+                        function ripple(time) {
+                            if (!article.classList.contains('open'))
+                                return;
+                            var outline = rippledEdge(time / 1000, waves, 2.4, 1.9);
+                            edge[0].setAttribute('d', outline);
+                            edge[1].setAttribute('d', rippledEdge(time / 1000, Math.round(waves * 0.8), 2.6, 1.3));
+                            edge[2].setAttribute('d', outline);
+                            surface.style.clipPath = 'path("' + outline + '")';
+                            requestAnimationFrame(ripple);
+                        }
+
                         function openArticle(item) {
-                            article.style.background = '';
+                            article.style.removeProperty('--surface');
                             article.querySelector('h1').textContent = item.title;
                             article.querySelector('.heading p').textContent = item.subtitle;
                             article.querySelector('.body').innerHTML = item.body;
                             article.querySelector('.scroll').scrollTop = 0;
                             colourArticle(item.picture);
                             article.classList.add('open');
+                            frame.classList.add('reading');
+                            measureEdge();
+                            requestAnimationFrame(ripple);
                         }
 
                         function move(step) {
@@ -236,7 +309,25 @@ public static partial class MessageOfTheDayPage
 
                         frame.querySelector('.arrow.left').addEventListener('click', function () { move(-1); });
                         frame.querySelector('.arrow.right').addEventListener('click', function () { move(1); });
-                        frame.querySelector('.back').addEventListener('click', function () { article.classList.remove('open'); });
+                        frame.querySelector('.back').addEventListener('click', function () {
+                            article.classList.remove('open');
+                            frame.classList.remove('reading');
+                        });
+                        window.addEventListener('resize', function () {
+                            if (article.classList.contains('open'))
+                                measureEdge();
+                        });
+
+                        for (var count = 0; count < 26; count++) {
+                            var ember = document.createElement('span');
+                            ember.className = 'ember';
+                            ember.style.left = Math.random() * 100 + '%';
+                            ember.style.width = ember.style.height = 0.1 + Math.random() * 0.22 + 'vw';
+                            ember.style.setProperty('--drift', (Math.random() - 0.4) * 9 + 'vw');
+                            ember.style.animationDuration = 7 + Math.random() * 9 + 's';
+                            ember.style.animationDelay = -Math.random() * 16 + 's';
+                            surface.appendChild(ember);
+                        }
 
                         render();
                     })();
