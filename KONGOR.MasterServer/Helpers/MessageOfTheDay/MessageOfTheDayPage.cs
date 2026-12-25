@@ -80,13 +80,14 @@ public static partial class MessageOfTheDayPage
                     .back { position: absolute; top: 5%; left: 2%; z-index: 2; display: flex; align-items: center; gap: 0.4em; padding: 0.5vw 1.4vw 0.5vw 0.8vw; border-radius: 999px; background: var(--back-background, rgba(20, 8, 6, 0.6)); border: 2px solid var(--back-border, #8a6a40); color: var(--back-text, #f0d090); font-size: 1.3vw; font-weight: 500; cursor: pointer; transition: filter 0.2s; }
                     .back svg { width: 1.3em; height: 1.3em; }
                     .back:hover { filter: brightness(1.35); }
-                    .scroll { position: relative; flex: 1 1 auto; margin: 1.2vw; overflow-y: auto; padding: 6% 0 3%; }
-                    .column { width: 50%; margin: 0 auto; }
+                    .scroll { position: relative; flex: 1 1 auto; margin: 1.2vw; overflow-y: auto; padding: 2% 0 1%; }
+                    .column { width: 66%; margin: 0 auto; }
                     .heading { padding-bottom: 1.2em; margin-bottom: 1.2em; border-bottom: 1px solid var(--back-border, #5a3d24); }
                     .heading h1 { margin-bottom: 0.2em; font-size: 2.6vw; line-height: 1.15; font-weight: 700; color: #f4dfb4; text-shadow: 1px 1px 4px rgba(0, 0, 0, 0.6); }
                     .heading p { font-size: 1.4vw; color: #d0b890; }
                     .body { font-size: 1.3vw; line-height: 1.65; color: #ead6b4; user-select: text; }
                     .body p, .body ul, .body ol, .body pre { margin-bottom: 0.8em; }
+                    .body > :last-child { margin-bottom: 0; }
                     .body ul, .body ol { padding-left: 1.4em; }
                     .body code, .body pre { font-family: "Ubuntu Sans Mono", monospace; font-size: 0.92em; }
                     .body code { padding: 0.1em 0.35em; border-radius: 4px; background: rgba(0, 0, 0, 0.35); }
