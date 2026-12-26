@@ -71,11 +71,11 @@ public sealed class MessageOfTheDayPage_Unit
     }
 
     [Test]
-    public async Task The_Release_Notes_Are_The_First_Permanent_Item()
+    public async Task The_Welcome_Is_The_First_Permanent_Item()
     {
         List<MessageOfTheDayItem> visible = MessageOfTheDayPage.Visible(JSONConfiguration.MessageOfTheDayConfiguration.Items, DateTimeOffset.UtcNow);
 
-        await Assert.That(visible[0].Title).IsEqualTo("Release Notes");
+        await Assert.That(visible[0].Title).IsEqualTo("Welcome To Project KONGOR");
     }
 
     [Test]
