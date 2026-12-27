@@ -7,6 +7,19 @@ namespace KONGOR.MasterServer.Configuration.Store;
 public class DailySpecialsConfiguration
 {
     public required List<DailySpecialEntry> Specials { get; set; }
+
+    /// <summary>
+    ///     Returns the prices of a store item, which are discounted if the item is a daily special.
+    /// </summary>
+    public (int GoldCost, int SilverCost) GetPrices(StoreItem storeItem)
+    {
+        DailySpecialEntry? special = Specials.SingleOrDefault(special => special.StoreItemID == storeItem.ID);
+
+        if (special is null)
+            return (storeItem.GoldCost, storeItem.SilverCost);
+
+        return (storeItem.GoldCost * (100 - special.DiscountPercentageGold) / 100, storeItem.SilverCost * (100 - special.DiscountPercentageSilver) / 100);
+    }
 }
 
 /// <summary>

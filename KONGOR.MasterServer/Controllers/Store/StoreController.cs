@@ -447,9 +447,14 @@ public class StoreController(MerrickContext databaseContext, IDatabase distribut
         // Apply An Owned Mastery Coupon When One Is Specified And Is Valid For The Product Being Purchased
         MasteryCoupon? appliedCoupon = MasteryCouponHelper.ResolveApplicableCoupon(user, discountCode, storeItem);
 
+        (int goldCost, int silverCost) = JSONConfiguration.DailySpecialsConfiguration.GetPrices(storeItem);
+
         // Mastery Coupons Apply A 25% Discount; Math.Floor Matches The Values Displayed By The Client
-        int goldCost   = appliedCoupon is null ? storeItem.GoldCost   : (int) Math.Floor(storeItem.GoldCost   * 0.75);
-        int silverCost = appliedCoupon is null ? storeItem.SilverCost : (int) Math.Floor(storeItem.SilverCost * 0.75);
+        if (appliedCoupon is not null)
+        {
+            goldCost   = (int) Math.Floor(goldCost   * 0.75);
+            silverCost = (int) Math.Floor(silverCost * 0.75);
+        }
 
         if (currency is "0")
         {

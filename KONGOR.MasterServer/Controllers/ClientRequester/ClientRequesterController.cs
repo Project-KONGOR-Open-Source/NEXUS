@@ -293,8 +293,7 @@ public partial class ClientRequesterController(MerrickContext databaseContext, I
                     heroName = storeItem.Code[(underscoreIndex + 1)..dotIndex];
             }
 
-            int discountedGoldCost = storeItem.GoldCost * (100 - special.DiscountPercentageGold) / 100;
-            int discountedSilverCost = storeItem.SilverCost * (100 - special.DiscountPercentageSilver) / 100;
+            (int discountedGoldCost, int discountedSilverCost) = dailySpecials.GetPrices(storeItem);
 
             dailySpecialItems.Add(new Dictionary<string, object>
             {

@@ -20,6 +20,7 @@ global using ASPIRE.Tests.KONGOR.MasterServer.Services;
 global using KONGOR.MasterServer.Attributes.Serialisation;
 global using KONGOR.MasterServer.Configuration;
 global using KONGOR.MasterServer.Configuration.Economy;
+global using KONGOR.MasterServer.Configuration.Mastery;
 global using KONGOR.MasterServer.Configuration.Plinko;
 global using KONGOR.MasterServer.Configuration.Store;
 global using KONGOR.MasterServer.Constants;
