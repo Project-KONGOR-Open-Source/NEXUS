@@ -1,39 +1,39 @@
 {
     "Specials": [
         {
-            "StoreItemID": 890,
-            "DiscountPercentageGold": 15,
-            "DiscountPercentageSilver": 0,
-            "TagTitle": "The One And Only!",
-            "TagDateLimit": ""
-        },
-        {
-            "StoreItemID": 4861,
-            "DiscountPercentageGold": 20,
-            "DiscountPercentageSilver": 0,
-            "TagTitle": "",
-            "TagDateLimit": "20% Sale"
-        },
-        {
-            "StoreItemID": 4129,
+            "StoreItemID": 5546,
             "DiscountPercentageGold": 25,
-            "DiscountPercentageSilver": 0,
+            "DiscountPercentageSilver": 25,
             "TagTitle": "",
-            "TagDateLimit": "25% Sale"
+            "TagDateLimit": "Wishes You"
         },
         {
-            "StoreItemID": 4090,
-            "DiscountPercentageGold": 30,
-            "DiscountPercentageSilver": 0,
-            "TagTitle": "",
-            "TagDateLimit": "30% Sale"
-        },
-        {
-            "StoreItemID": 3979,
+            "StoreItemID": 5530,
             "DiscountPercentageGold": 25,
-            "DiscountPercentageSilver": 0,
+            "DiscountPercentageSilver": 25,
             "TagTitle": "",
-            "TagDateLimit": ""
+            "TagDateLimit": "Development Team"
+        },
+        {
+            "StoreItemID": 5544,
+            "DiscountPercentageGold": 25,
+            "DiscountPercentageSilver": 25,
+            "TagTitle": "",
+            "TagDateLimit": "A Series Of"
+        },
+        {
+            "StoreItemID": 5542,
+            "DiscountPercentageGold": 25,
+            "DiscountPercentageSilver": 25,
+            "TagTitle": "",
+            "TagDateLimit": "The Project KONGOR"
+        },
+        {
+            "StoreItemID": 5532,
+            "DiscountPercentageGold": 25,
+            "DiscountPercentageSilver": 25,
+            "TagTitle": "",
+            "TagDateLimit": "Good Games"
         }
     ]
 }
