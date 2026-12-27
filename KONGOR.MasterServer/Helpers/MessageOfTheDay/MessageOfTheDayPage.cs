@@ -247,6 +247,11 @@ public static partial class MessageOfTheDayPage
                             requestAnimationFrame(ripple);
                         }
 
+                        function closeArticle() {
+                            article.classList.remove('open');
+                            frame.classList.remove('reading');
+                        }
+
                         function move(step) {
                             centre = (centre + step + items.length) % items.length;
                             render();
@@ -309,9 +314,10 @@ public static partial class MessageOfTheDayPage
 
                         frame.querySelector('.arrow.left').addEventListener('click', function () { move(-1); });
                         frame.querySelector('.arrow.right').addEventListener('click', function () { move(1); });
-                        frame.querySelector('.back').addEventListener('click', function () {
-                            article.classList.remove('open');
-                            frame.classList.remove('reading');
+                        frame.querySelector('.back').addEventListener('click', closeArticle);
+                        window.addEventListener('keydown', function (event) {
+                            if (event.key === 'Escape')
+                                closeArticle();
                         });
                         window.addEventListener('resize', function () {
                             if (article.classList.contains('open'))
